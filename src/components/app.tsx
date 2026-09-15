@@ -765,6 +765,7 @@ export const App = ({
         const oldSession = sessionRef.current;
         const newSession = await openSession(state.projectId);
         sessionRef.current = newSession;
+        state.sessionId = newSession.sessionId;
         if (oldSession) {
             destroyBackgroundManager(oldSession.sessionId);
             destroyBackgroundSubagentManager(oldSession.sessionId);
@@ -881,6 +882,7 @@ export const App = ({
         const newSession = await openExistingSession(state.projectId, sessionId);
         const oldSession = sessionRef.current;
         sessionRef.current = newSession;
+        state.sessionId = newSession.sessionId;
         if (oldSession) await oldSession.close().catch(() => {});
 
         state.history = [...(replayed.history as Message[])];
@@ -1879,7 +1881,10 @@ export const App = ({
                                 },
                             ]);
                         }
-                        const sessionId = sessionRef.current?.sessionId;
+                        // Usage records use SessionState.sessionId; read the
+                        // same identifier here so a session switch can never
+                        // make the live register point at an empty ledger.
+                        const sessionId = stateRef.current?.sessionId;
                         void Promise.all([
                             loadUsageTotals(),
                             sessionId ? loadSessionUsage(sessionId) : Promise.resolve(null),

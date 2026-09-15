@@ -26,7 +26,9 @@ export interface ShapingFlags {
 }
 
 export interface SessionState {
-    readonly sessionId: string;
+    // A session can be replaced by /clear or /resume. Keep this in sync with
+    // the SessionHandle so usage writers and UI readers address the same chat.
+    sessionId: string;
     readonly projectId: string;
     readonly projectRoot: string;
     mode: PermissionMode;
