@@ -54,6 +54,13 @@ mkdir -p dist
 echo "ye: building → dist/ye ($TARGET)"
 bun run scripts/build.ts "$TARGET" dist/ye
 
+# Bun 1.3.1's macOS compiled output can carry an invalid ad-hoc signature on
+# macOS 27, which causes dyld to terminate it with SIGKILL before Ye starts.
+# Re-sign the completed binary so its page hashes match its final contents.
+if [[ "$OS" == "Darwin" ]]; then
+  codesign --force --sign - dist/ye
+fi
+
 # 4. Pick a writable PATH directory and link.
 pick_link_dir() {
   local candidates=("$HOME/.local/bin" "$HOME/bin" "/usr/local/bin")
