@@ -27,6 +27,49 @@ export const createOpenRouterProvider = (deps: OpenRouterDeps): Provider => {
         authHeaders["HTTP-Referer"] = deps.referer;
     }
 
+    // The final usage chunk is normally sufficient, but OpenRouter completes
+    // server-side tool accounting asynchronously. Its generation record is the
+    // source of truth for the total charge (including server-tool fees).
+    const reconcileGenerationCost = async (
+        generationId: string | undefined,
+        fallback: number | undefined,
+    ): Promise<number | undefined> => {
+        if (!generationId) return fallback;
+        const url = `${baseUrl}/generation?${new URLSearchParams({ id: generationId }).toString()}`;
+        // The generation row occasionally lands just after the final SSE
+        // chunk. A pair of short retries avoids recording the pre-settlement
+        // token subtotal without visibly delaying a completed response.
+        for (const retryDelayMs of [0, 75, 200]) {
+            if (retryDelayMs > 0) {
+                await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs));
+            }
+            try {
+                const res = await fetch(url, { headers: authHeaders });
+                if (!res.ok) continue;
+                const json = (await res.json()) as { data?: { total_cost?: unknown } };
+                const total = json.data?.total_cost;
+                if (typeof total === "number" && Number.isFinite(total) && total >= 0) {
+                    return total;
+                }
+            } catch {
+                // Continue to the next short retry. Accounting must never make
+                // an otherwise successful model response fail.
+            }
+        }
+        return fallback;
+    };
+
+    const reconcileUsage = async (event: ProviderEvent): Promise<ProviderEvent> => {
+        if (event.type !== "usage") return event;
+        const costUsd = await reconcileGenerationCost(
+            event.usage.generationId,
+            event.usage.costUsd,
+        );
+        return costUsd === event.usage.costUsd
+            ? event
+            : { ...event, usage: { ...event.usage, costUsd } };
+    };
+
     const fetchAllModelSizes = async (): Promise<Map<string, number>> => {
         const res = await fetch(`${baseUrl}/models`, { headers: authHeaders });
         if (!res.ok) return new Map();
@@ -96,9 +139,9 @@ export const createOpenRouterProvider = (deps: OpenRouterDeps): Provider => {
 
             try {
                 if (input.stream === false) {
-                    yield* parseBatch(res);
+                    for await (const event of parseBatch(res)) yield await reconcileUsage(event);
                 } else {
-                    yield* parseStream(res);
+                    for await (const event of parseStream(res)) yield await reconcileUsage(event);
                 }
             } catch (err) {
                 if (input.signal?.aborted) {

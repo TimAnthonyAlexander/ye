@@ -189,4 +189,17 @@ describe("parseStream reasoning_details accumulation", () => {
         if (usage?.type !== "usage") throw new Error("missing usage");
         expect(usage.usage.upstream).toBeUndefined();
     });
+
+    test("keeps the generation id so final cost can be reconciled", async () => {
+        const res = sseResponse([
+            { id: "gen_123", choices: [{ delta: { content: "hi" } }] },
+            { choices: [{ finish_reason: "stop" }] },
+            { choices: [], usage: { prompt_tokens: 30, completion_tokens: 10, cost: 0.01 } },
+        ]);
+
+        const events = await collect(parseStream(res));
+        const usage = events.find((e) => e.type === "usage");
+        if (usage?.type !== "usage") throw new Error("missing usage");
+        expect(usage.usage.generationId).toBe("gen_123");
+    });
 });

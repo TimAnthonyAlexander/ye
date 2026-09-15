@@ -88,6 +88,7 @@ import {
     getProjectId,
     listProjectSessions,
     loadHistory,
+    loadSessionUsage,
     loadUsageTotals,
     openExistingSession,
     openSession,
@@ -1878,14 +1879,27 @@ export const App = ({
                                 },
                             ]);
                         }
-                        void loadUsageTotals()
-                            .then((totals) => {
+                        const sessionId = sessionRef.current?.sessionId;
+                        void Promise.all([
+                            loadUsageTotals(),
+                            sessionId ? loadSessionUsage(sessionId) : Promise.resolve(null),
+                        ])
+                            .then(([totals, sessionUsage]) => {
                                 setTokenUsage({
-                                    input: totals.inputTokens,
+                                    input: billableInputTokens(totals),
                                     output: totals.outputTokens,
                                     cached: totals.cacheReadTokens,
                                     costUsd: totals.costUsd,
                                 });
+                                if (sessionUsage) {
+                                    const session = sessionUsage.totals;
+                                    setSessionTokenUsage({
+                                        input: billableInputTokens(session),
+                                        output: session.outputTokens,
+                                        cached: session.cacheReadTokens,
+                                        costUsd: session.costUsd,
+                                    });
+                                }
                             })
                             .catch(() => {});
                         break;

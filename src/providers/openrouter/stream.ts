@@ -233,7 +233,11 @@ interface OpenRouterUsage {
     };
 }
 
-const buildOpenRouterUsageEvent = (u: OpenRouterUsage, upstream?: string): ProviderEvent | null => {
+const buildOpenRouterUsageEvent = (
+    u: OpenRouterUsage,
+    upstream?: string,
+    generationId?: string,
+): ProviderEvent | null => {
     const totalIn = u.prompt_tokens ?? 0;
     const out = u.completion_tokens ?? 0;
     if (totalIn === 0 && out === 0) return null;
@@ -249,12 +253,14 @@ const buildOpenRouterUsageEvent = (u: OpenRouterUsage, upstream?: string): Provi
             ...(cached > 0 ? { cacheReadTokens: cached } : {}),
             ...(cacheWrite > 0 ? { cacheCreationTokens: cacheWrite } : {}),
             ...(typeof u.cost === "number" && u.cost >= 0 ? { costUsd: u.cost } : {}),
+            ...(generationId ? { generationId } : {}),
             ...(upstream ? { upstream } : {}),
         },
     };
 };
 
 interface ChunkPayload {
+    id?: string;
     choices?: ReadonlyArray<ChunkChoice>;
     usage?: OpenRouterUsage;
     error?: OpenRouterErrorPayload;
@@ -332,6 +338,7 @@ interface NonStreamChoice {
 }
 
 interface NonStreamResponse {
+    id?: string;
     choices?: ReadonlyArray<NonStreamChoice>;
     usage?: OpenRouterUsage;
     error?: OpenRouterErrorPayload;
@@ -411,7 +418,7 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
     }
 
     if (json.usage) {
-        const ev = buildOpenRouterUsageEvent(json.usage, json.provider);
+        const ev = buildOpenRouterUsageEvent(json.usage, json.provider, json.id);
         if (ev) yield ev;
     }
 
@@ -423,6 +430,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
     const reasoningAcc = new ReasoningDetailsAccumulator();
     const annotationsAcc: WireAnnotation[] = [];
     let upstreamProvider: string | undefined;
+    let generationId: string | undefined;
     let stopReason: StopReason = "end_turn";
     let errorPayload: ProviderError | undefined;
     let pendingUsage: OpenRouterUsage | undefined;
@@ -441,6 +449,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
         if (typeof chunk.provider === "string" && chunk.provider.length > 0) {
             upstreamProvider = chunk.provider;
         }
+        if (typeof chunk.id === "string" && chunk.id.length > 0) generationId = chunk.id;
 
         const choice = chunk.choices?.[0];
         if (!choice) continue;
@@ -526,7 +535,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
     }
 
     if (pendingUsage) {
-        const ev = buildOpenRouterUsageEvent(pendingUsage, upstreamProvider);
+        const ev = buildOpenRouterUsageEvent(pendingUsage, upstreamProvider, generationId);
         if (ev) yield ev;
     }
 

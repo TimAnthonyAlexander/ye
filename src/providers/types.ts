@@ -115,6 +115,10 @@ export interface ProviderUsage {
     // For Anthropic / OpenAI direct, left undefined here and computed from
     // the local pricing table at storage time.
     readonly costUsd?: number;
+    // Provider generation identifier, when one is available. OpenRouter's
+    // generation endpoint exposes the final authoritative charge after all
+    // server-side tools have completed.
+    readonly generationId?: string;
     // Upstream provider name when the route is multi-tenant (e.g. OpenRouter's
     // top-level `provider` field: "DeepSeek", "DeepInfra", "Novita", etc).
     // Captured for sticky routing — Ye pins to whatever upstream served the
