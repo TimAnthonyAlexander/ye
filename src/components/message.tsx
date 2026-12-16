@@ -1,7 +1,8 @@
 import { Box, Text, useStdout } from "ink";
 import { memo } from "react";
 import type { Message } from "../providers/index.ts";
-import { InlineMarkdown } from "./markdown.tsx";
+import { InlineMarkdown, MarkdownTable } from "./markdown.tsx";
+import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
 
 interface MessageViewProps {
@@ -69,14 +70,43 @@ export const AssistantLine = ({
 }: {
     content: string;
     continues?: boolean;
-}) => (
-    <Box marginBottom={1}>
-        <Text>
-            {!continues && <Text color={theme.success}>{"● "}</Text>}
-            <InlineMarkdown content={content} />
-        </Text>
-    </Box>
-);
+}) => {
+    const { stdout } = useStdout();
+    const cols = stdout?.columns ?? 80;
+    const blocks = splitBlocks(content);
+    const bullet = <Text color={theme.success}>{"● "}</Text>;
+    if (!blocks.some((b) => b.kind === "table")) {
+        return (
+            <Box marginBottom={1}>
+                <Text>
+                    {!continues && bullet}
+                    <InlineMarkdown content={content} />
+                </Text>
+            </Box>
+        );
+    }
+    return (
+        <Box marginBottom={1} flexDirection="column">
+            {blocks.map((block, i) => {
+                const lead = i === 0 && !continues;
+                if (block.kind === "text") {
+                    return (
+                        <Text key={i}>
+                            {lead && bullet}
+                            <InlineMarkdown content={block.text} />
+                        </Text>
+                    );
+                }
+                return (
+                    <Box key={i}>
+                        {lead && bullet}
+                        <MarkdownTable table={block.table} width={cols - 2} />
+                    </Box>
+                );
+            })}
+        </Box>
+    );
+};
 
 export const MessageView = memo(({ message }: MessageViewProps) => {
     if (message.role === "tool" || message.role === "system") return null;

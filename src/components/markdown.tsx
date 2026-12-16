@@ -1,45 +1,7 @@
-import { Text } from "ink";
+import { Box, Text } from "ink";
 import { memo } from "react";
 import { theme } from "../ui/theme.ts";
-
-type Run = { readonly text: string; readonly bold: boolean; readonly code: boolean };
-
-// Splits assistant text into bold (`**...**`) and inline-code (`` `...` ``) runs.
-// During streaming an unclosed `**` keeps `bold` on through end-of-buffer; the
-// next chunk re-parses cleanly when the closing marker arrives.
-const parseInline = (s: string): readonly Run[] => {
-    const out: Run[] = [];
-    let buf = "";
-    let bold = false;
-    let i = 0;
-    const flush = () => {
-        if (buf.length > 0) {
-            out.push({ text: buf, bold, code: false });
-            buf = "";
-        }
-    };
-    while (i < s.length) {
-        if (s[i] === "`") {
-            const end = s.indexOf("`", i + 1);
-            if (end > i) {
-                flush();
-                out.push({ text: s.slice(i + 1, end), bold, code: true });
-                i = end + 1;
-                continue;
-            }
-        }
-        if (s[i] === "*" && s[i + 1] === "*") {
-            flush();
-            bold = !bold;
-            i += 2;
-            continue;
-        }
-        buf += s[i];
-        i++;
-    }
-    flush();
-    return out;
-};
+import { layoutTable, parseInline, type Table } from "./markdownBlocks.ts";
 
 interface InlineMarkdownProps {
     readonly content: string;
@@ -58,3 +20,41 @@ export const InlineMarkdown = memo(({ content }: InlineMarkdownProps) => {
     );
 });
 InlineMarkdown.displayName = "InlineMarkdown";
+
+interface MarkdownTableProps {
+    readonly table: Table;
+    readonly width: number;
+}
+
+// A table too wide for the terminal even at its narrowest columns is drawn as
+// the model wrote it.
+export const MarkdownTable = memo(({ table, width }: MarkdownTableProps) => {
+    const lines = layoutTable(table, width);
+    if (lines === null) {
+        return (
+            <Text>
+                <InlineMarkdown content={table.source} />
+            </Text>
+        );
+    }
+    return (
+        <Box flexDirection="column">
+            {lines.map((line, i) => (
+                <Text key={i} wrap="truncate-end">
+                    {line.map((piece, j) => (
+                        <Text
+                            key={j}
+                            bold={piece.bold}
+                            color={
+                                piece.border ? theme.muted : piece.code ? theme.accent : undefined
+                            }
+                        >
+                            {piece.text}
+                        </Text>
+                    ))}
+                </Text>
+            ))}
+        </Box>
+    );
+});
+MarkdownTable.displayName = "MarkdownTable";

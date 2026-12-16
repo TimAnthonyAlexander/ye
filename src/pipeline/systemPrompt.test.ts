@@ -103,14 +103,23 @@ describe("output register", () => {
         buildSmallSystemPrompt(env({ providerId: "ollama", model: "llama3.1:70b" })),
     ];
 
-    // The renderer parses `**bold**` and backticks only (components/markdown.tsx),
-    // so a single asterisk reaches the terminal as a literal asterisk. The prompt
-    // used to model `*italic*` 19 times while banning it once, and the models
-    // copied the prompt rather than the rule.
+    // The renderer parses `**bold**`, backticks and tables only
+    // (components/markdownBlocks.ts), so a single asterisk reaches the terminal as
+    // a literal asterisk. The prompt used to model `*italic*` 19 times while
+    // banning it once, and the models copied the prompt rather than the rule.
     test("R21 no prompt variant uses single-asterisk italics", () => {
         for (const out of variants()) {
             const bare = out.replace(/`[^`]*`/g, "").replaceAll("**", "");
             expect(bare).not.toContain("*");
+        }
+    });
+
+    // Tables render as a grid since the renderer learned them; a prompt that still
+    // bans them keeps the model from using the one structure that now draws well.
+    test("R23 every variant says tables render and none bans them", () => {
+        for (const out of variants()) {
+            expect(out).toMatch(/renders[^.\n]*tables/);
+            expect(out).not.toMatch(/no tables/i);
         }
     });
 

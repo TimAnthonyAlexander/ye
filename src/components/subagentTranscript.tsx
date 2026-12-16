@@ -2,6 +2,7 @@ import { Box, Text, useInput, useStdout } from "ink";
 import { useState } from "react";
 import type { MailboxMessage } from "../subagents/mailbox.ts";
 import { RenderUnitView, type ChatItem } from "./chat.tsx";
+import { messageRows } from "./markdownBlocks.ts";
 import { expandedTextLines } from "./toolResult.ts";
 import { toolCallRows } from "./toolCall.tsx";
 import { blankBefore, groupItems, type RenderUnit } from "./transcriptLayout.ts";
@@ -43,6 +44,7 @@ const unitRows = (unit: RenderUnit, cols: number, verbose: boolean): number => {
     const item = unit.item;
     switch (item.kind) {
         case "message":
+            return messageRows(item.content, cols) + 1;
         case "system": {
             let lines = 0;
             for (const para of item.content.split("\n")) {
