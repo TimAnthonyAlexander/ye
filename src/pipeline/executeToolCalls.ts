@@ -247,11 +247,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                     signal,
                 );
             }
-            state.history.push({
-                role: "tool",
-                tool_call_id: call.id,
-                content: renderToolResult(result),
-            });
+            state.history.push(toolResultMessage(call.id, result));
             if (state.mode === "PLAN") resetDenialTrail(state);
             continue;
         }

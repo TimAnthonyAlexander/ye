@@ -413,6 +413,40 @@ describe("sequential loop — parallel already-handled", () => {
         // No assertion on hook call itself (it's void), but we verify no throw.
         expect(deps.state.history.length).toBe(1);
     });
+
+    // An image Read is read-only and allowed, so it always runs here. This
+    // branch once JSON-stringified the result, so the model got the path and
+    // size but never the pixels until a resume rebuilt history from disk.
+    test("an image result keeps its image on both the parallel and the sequential path", async () => {
+        const image = {
+            path: "/tmp/img.png",
+            mediaType: "image/png" as const,
+            width: 855,
+            height: 324,
+            originalWidth: 855,
+            originalHeight: 324,
+        };
+        const t = mkTool({
+            name: "img_tool",
+            execute: async () =>
+                ({
+                    ok: true,
+                    value: { kind: "image", text: "png image 855x324", image },
+                }) as ToolResult,
+        });
+        toolMap.set("img_tool", t);
+
+        const deps = baseDeps({
+            toolCalls: [mkCall("par", "img_tool"), mkCall("seq", "img_tool")],
+            parallelIds: ["par"],
+        });
+        await collect(executeToolCalls(deps));
+
+        expect(deps.state.history).toEqual([
+            { role: "tool", tool_call_id: "par", content: "png image 855x324", images: [image] },
+            { role: "tool", tool_call_id: "seq", content: "png image 855x324", images: [image] },
+        ]);
+    });
 });
 
 // ===========================================================================
