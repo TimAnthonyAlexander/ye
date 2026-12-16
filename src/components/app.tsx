@@ -2435,7 +2435,12 @@ export const App = ({
                 signal: ctrl.signal,
             });
             if (result?.status === "compacted" && !ctrl.signal.aborted) {
-                const delay = idleCompactDelayMs(cfgRef.current) ?? 0;
+                const delay =
+                    idleCompactDelayMs(
+                        cfgRef.current,
+                        p.id,
+                        s.activeModel ?? cfgRef.current.defaultModel.model,
+                    ) ?? 0;
                 addSystemMessage(
                     formatIdleCompactNotice(
                         result.beforeTokens - result.afterTokens,
@@ -2457,7 +2462,11 @@ export const App = ({
             idleCompactRef.current?.abort();
             return;
         }
-        const delay = idleCompactDelayMs(cfgRef.current);
+        const delay = idleCompactDelayMs(
+            cfgRef.current,
+            providerRef.current?.id ?? cfgRef.current.defaultModel.provider,
+            stateRef.current?.activeModel ?? cfgRef.current.defaultModel.model,
+        );
         if (delay === null) return;
         const timer = setTimeout(() => void compactWhileIdle(), delay);
         timer.unref?.();

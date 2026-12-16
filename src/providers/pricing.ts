@@ -144,8 +144,18 @@ export const apiEquivalentCostUsd = (
         "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens"
     >,
 ): number | undefined => {
-    if (providerId === "dario")
-        return computeCostUsd("anthropic", model.replace(/\[1m\]$/, ""), usage);
+    if (providerId === "dario") {
+        // dario stamps Claude Code's 1-hour breakpoints, written at 2x input.
+        const p = ANTHROPIC_PRICING[model.replace(/\[1m\]$/, "")];
+        if (!p) return undefined;
+        return (
+            (usage.inputTokens * p.input +
+                usage.outputTokens * p.output +
+                (usage.cacheReadTokens ?? 0) * (p.cacheRead ?? 0) +
+                (usage.cacheCreationTokens ?? 0) * p.input * 2) /
+            1_000_000
+        );
+    }
     if (providerId === "dario-openai")
         return computeCostUsd("openai", model.replace(/^(?:codex|chatgpt):/, ""), usage);
     return undefined;

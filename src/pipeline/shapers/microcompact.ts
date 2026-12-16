@@ -1,4 +1,5 @@
 import type { Message } from "../../providers/index.ts";
+import { isClaudeRoute } from "../../providers/promptCache.ts";
 import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
 import { SNIP_PREFIX } from "./snip.ts";
 import { describeToolCall } from "./toolCallLookup.ts";
@@ -24,6 +25,8 @@ const isAlreadyShaped = (content: string): boolean =>
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     const { state, messages, config, budget } = ctx;
     if (state.shapingFlags.microcompact) return "skip";
+    // Same cache cost as snip; see there.
+    if (isClaudeRoute(ctx.provider.id, ctx.model)) return "skip";
 
     const threshold = config.compact?.microcompactThreshold ?? DEFAULT_THRESHOLD;
     const hotTail = config.compact?.microcompactHotTail ?? DEFAULT_HOT_TAIL;

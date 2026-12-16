@@ -105,6 +105,12 @@ describe("apiEquivalentCostUsd", () => {
         expect(apiEquivalentCostUsd("dario", "claude-opus-5-5[1m]", usage)).toBe(4);
     });
 
+    test("dario cache writes price at the 1-hour rate, 2x input", () => {
+        const writes = { ...usage, inputTokens: 0, cacheCreationTokens: 1_000_000 };
+        expect(apiEquivalentCostUsd("dario", "claude-opus-5-5", writes)).toBe(8);
+        expect(computeCostUsd("anthropic", "claude-opus-5-5", writes)).toBe(5);
+    });
+
     test("a dario ChatGPT id prices as the OpenAI id", () => {
         expect(apiEquivalentCostUsd("dario-openai", "codex:gpt-6.2-sol", usage)).toBe(2);
         expect(apiEquivalentCostUsd("dario-openai", "gpt-6.2-sol", usage)).toBe(2);

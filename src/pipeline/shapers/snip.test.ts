@@ -111,6 +111,25 @@ describe("snip", () => {
         expect(ctx.budget.tokensFreedThisTurn).toBeGreaterThan(0);
     });
 
+    it("never snips on a Claude route, where it would break the prompt cache", async () => {
+        const history: Message[] = [
+            userMsg(),
+            asstMsg(),
+            big("call_1", 4000),
+            ...Array.from({ length: 9 }, () => userMsg()),
+        ];
+        for (const [id, model] of [
+            ["anthropic", "claude-opus-5-5"],
+            ["dario", "claude-opus-5-5"],
+            ["openrouter", "anthropic/claude-opus-5.5"],
+        ] as const) {
+            const state = makeState([...history], 1000);
+            const ctx = { ...makeCtx(state), provider: { id } as Provider, model };
+            expect(await snip.run(ctx)).toBe("skip");
+            expect(isStub(state.history[2]?.content)).toBe(false);
+        }
+    });
+
     it("preserves tool_call_id (orphan-pairing regression guard)", async () => {
         const history: Message[] = [
             userMsg(),

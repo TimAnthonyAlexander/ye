@@ -230,9 +230,9 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         path: "compact.idleMinutes",
         section: "compact",
         label: "idleMinutes",
-        description: "Compact a large context after this many idle minutes. 0 disables.",
+        description:
+            "Compact a large context after this many idle minutes. 0 disables. Unset: the Claude cache lifetime (5, dario 60), else 54.",
         spec: int(0, 1440, 1),
-        defaultValue: 54,
     },
     {
         path: "compact.idleMinTokens",

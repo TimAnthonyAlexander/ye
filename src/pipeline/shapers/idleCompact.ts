@@ -1,19 +1,25 @@
 import { DEFAULT_COMPACT_THRESHOLD, type Config } from "../../config/index.ts";
 import type { Provider } from "../../providers/index.ts";
+import { promptCacheTtlMs } from "../../providers/promptCache.ts";
 import type { SessionState } from "../state.ts";
 import { runManualCompact, type ManualCompactResult } from "./manualCompact.ts";
 import { estimateTokens } from "./tokens.ts";
 
-// Claude Code's numbers. The prompt cache outlives a short pause but not an
-// hour, so a session left alone that long pays full price to re-send its whole
-// prefix on the next prompt. Compacting while idle swaps that for one summary
-// call on the cheap model.
+// Once the prompt cache has expired, the next prompt re-sends the whole prefix
+// at full price, so that is when one summary call on the cheap model pays.
+// Before it, compacting would break a cache that still works. On Claude the
+// delay is the cache lifetime itself; elsewhere it is Claude Code's 54 minutes.
 export const DEFAULT_IDLE_COMPACT_MINUTES = 54;
 export const DEFAULT_IDLE_COMPACT_MIN_TOKENS = 200_000;
 
-export const idleCompactDelayMs = (config: Config): number | null => {
-    const minutes = config.compact?.idleMinutes ?? DEFAULT_IDLE_COMPACT_MINUTES;
-    return minutes > 0 ? minutes * 60_000 : null;
+export const idleCompactDelayMs = (
+    config: Config,
+    providerId: string,
+    model: string,
+): number | null => {
+    const configured = config.compact?.idleMinutes;
+    if (configured !== undefined) return configured > 0 ? configured * 60_000 : null;
+    return promptCacheTtlMs(providerId, model) ?? DEFAULT_IDLE_COMPACT_MINUTES * 60_000;
 };
 
 // Never above the compaction trigger: a context the shapers would already
@@ -26,8 +32,13 @@ export const idleCompactFloor = (config: Config, contextWindow: number): number 
     return Math.min(config.compact?.idleMinTokens ?? DEFAULT_IDLE_COMPACT_MIN_TOKENS, trigger);
 };
 
-export const shouldIdleCompact = (state: SessionState, config: Config): boolean =>
-    idleCompactDelayMs(config) !== null &&
+export const shouldIdleCompact = (
+    state: SessionState,
+    config: Config,
+    providerId: string,
+    model: string,
+): boolean =>
+    idleCompactDelayMs(config, providerId, model) !== null &&
     state.history.length > 0 &&
     estimateTokens(state.history) >= idleCompactFloor(config, state.contextWindow);
 
@@ -45,6 +56,6 @@ export interface IdleCompactInput {
 export const runIdleCompact = async (
     input: IdleCompactInput,
 ): Promise<ManualCompactResult | null> => {
-    if (!shouldIdleCompact(input.state, input.config)) return null;
+    if (!shouldIdleCompact(input.state, input.config, input.provider.id, input.model)) return null;
     return runManualCompact({ ...input, focus: "" });
 };

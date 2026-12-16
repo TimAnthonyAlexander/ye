@@ -1,4 +1,5 @@
 import type { Message } from "../../providers/index.ts";
+import { isClaudeRoute } from "../../providers/promptCache.ts";
 import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
 import { describeToolCall } from "./toolCallLookup.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
@@ -30,6 +31,9 @@ interface Candidate {
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     const { state, messages, config, budget } = ctx;
     if (state.shapingFlags.snip) return "skip";
+    // Each snip re-sends half the window at the write rate, which cheap Claude
+    // cache reads take 30–120 calls to earn back; compaction breaks it less often.
+    if (isClaudeRoute(ctx.provider.id, ctx.model)) return "skip";
 
     const threshold = config.compact?.snipThreshold ?? DEFAULT_THRESHOLD;
     const floor = config.compact?.snipFloor ?? DEFAULT_FLOOR;

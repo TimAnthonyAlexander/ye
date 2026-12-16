@@ -94,6 +94,23 @@ describe("microcompact", () => {
         expect(ctx.budget.tokensFreedThisTurn).toBeGreaterThan(0);
     });
 
+    it("never runs on a Claude route, where it would break the prompt cache", async () => {
+        const history: Message[] = [
+            userMsg(),
+            asstWithCall("c1", "Read"),
+            toolResult("c1", "x".repeat(4000)),
+            ...Array.from({ length: 6 }, () => userMsg()),
+        ];
+        const state = makeState(history, 1000);
+        const ctx = {
+            ...makeCtx(state),
+            provider: { id: "anthropic" } as Provider,
+            model: "claude-opus-5-5",
+        };
+        expect(await microcompact.run(ctx)).toBe("skip");
+        expect(state.history[2]?.content).toBe("x".repeat(4000));
+    });
+
     it("honors hot tail (recent tool results untouched)", async () => {
         const history: Message[] = [
             userMsg(),
