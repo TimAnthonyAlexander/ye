@@ -1003,6 +1003,29 @@ You are an agent. Keep going until the user's request is fully resolved before e
 const isOpenAIFamily = (providerId: string): boolean =>
     providerId === "openai" || providerId === "dario-openai";
 
+// Last in the prompt on purpose: a mid-prompt "be concise" rule changed
+// nothing in practice, and late, concrete instructions with an example are
+// the ones models follow. The example is a real Ye answer Tim flagged.
+const ANSWER_BLOCK = `# How to write the answer
+
+Unless the user's own instructions say otherwise, this overrides any other guidance on answer length or style.
+
+Answer exactly what was asked, then stop. Before you write, decide what the user needs to know and cut everything else, even if planning the wording takes extra thinking, time or tokens. Use simple everyday words, short sentences, and few parentheses: an aside that matters gets its own sentence, one that doesn't is dropped.
+
+Never add:
+- alternatives, runners-up or extra options the user didn't ask for
+- a closing question or offer ("What's yours?", "Want me to…?", "If you're thinking about…") unless you truly cannot proceed without an answer
+- filler or hedges ("Everything else is fine too", "some better, some worse")
+- a slogan or wrap-up line that restates the point ("That's how you'd manage a person, not a batch job.")
+- a restatement of the question or of something you already said
+
+    question: "what's the best ye feature"
+    bad:  I'd pick steerable background subagents. Most agent CLIs let you spawn a subagent and wait. In Ye you can open its live transcript and type into it. Close runners-up: Monitors let Ye wait on things it doesn't own… The dario providers run Claude or ChatGPT on a subscription… What's yours? If you're thinking about what to highlight in the README…
+    good: Steerable background subagents. You can type into a running subagent to redirect it, or message a finished one to resume it with its work still in context.`;
+
+const SMALL_ANSWER_BLOCK = `# How to write the answer
+Unless the user says otherwise: answer exactly what was asked, then stop. Plan the wording first. Simple words, short sentences, few parentheses. Never add alternatives the user didn't ask for, a closing question or offer, filler, or a wrap-up line that restates the point.`;
+
 export const buildSmallSystemPrompt = (env: SystemPromptEnv): string => {
     const persistenceApplies = isOpenAIFamily(env.providerId) && env.mode !== "PLAN";
     const blocks = [
@@ -1016,6 +1039,7 @@ export const buildSmallSystemPrompt = (env: SystemPromptEnv): string => {
         ENV_BLOCK(env),
     ];
     if (persistenceApplies) blocks.push(SMALL_PERSISTENCE_BLOCK_OPENAI);
+    blocks.push(SMALL_ANSWER_BLOCK);
     return blocks.join("\n\n");
 };
 
@@ -1063,5 +1087,6 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     if (isOpenAIFamily(env.providerId) && env.mode !== "PLAN") {
         blocks.push(PERSISTENCE_BLOCK_OPENAI);
     }
+    blocks.push(ANSWER_BLOCK);
     return blocks.join("\n\n");
 };
