@@ -205,7 +205,7 @@ describe("adjust", () => {
         expect(adjust(f, 100, 1)).toBe(105);
         expect(adjust(f, 100, -1)).toBe(95);
         expect(adjust(f, 500, 1)).toBe(500);
-        expect(adjust(f, 1, -1)).toBe(1);
+        expect(adjust(f, 0, -1)).toBe(0);
     });
 
     test("fractional steps stay on the grid", () => {

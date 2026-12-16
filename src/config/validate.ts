@@ -308,8 +308,10 @@ const validateMaxTurnsConfig = (value: unknown): MaxTurnsConfig => {
     if (!isObject(value)) {
         throw new ConfigValidationError("maxTurns must be an object");
     }
-    if (typeof value.master !== "number" || !Number.isInteger(value.master) || value.master <= 0) {
-        throw new ConfigValidationError("maxTurns.master must be a positive integer");
+    if (typeof value.master !== "number" || !Number.isInteger(value.master) || value.master < 0) {
+        throw new ConfigValidationError(
+            "maxTurns.master must be 0 (no limit) or a positive integer",
+        );
     }
     if (
         typeof value.subagent !== "number" ||

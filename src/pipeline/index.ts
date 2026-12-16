@@ -74,6 +74,15 @@ export interface QueryLoopInput {
     readonly mailbox?: MailboxDrain;
 }
 
+// The main chain runs until the work is done, as Claude Code's does: a default
+// ceiling of 100 calls stopped long builds mid-edit after ~17 minutes with no
+// word of why. `maxTurns.master` set above 0 still caps it; the spend cap is
+// `budget.maxUsd`.
+export const mainChainTurnCap = (config: Config): number => {
+    const master = config.maxTurns?.master ?? 0;
+    return master > 0 ? master : Infinity;
+};
+
 // Drives turns until a terminal stop reason fires. Yields all turn events
 // to the caller.
 export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
@@ -92,7 +101,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         preview: input.userPrompt.slice(0, 80),
     });
 
-    const maxTurns = input.maxTurnsOverride ?? input.config.maxTurns?.master ?? 100;
+    const maxTurns = input.maxTurnsOverride ?? mainChainTurnCap(input.config);
     const signal = input.signal ?? new AbortController().signal;
 
     // Read/Edit/Write hash tracking and TodoWrite list live on SessionState

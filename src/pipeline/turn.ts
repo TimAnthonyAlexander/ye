@@ -484,7 +484,15 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         clearVerifyChain(state.sessionId);
     }
 
-    const turnEnd: Event = { type: "turn.end", stopReason };
+    // A cap the user set stops the chain mid-task; say so, or it reads as a crash.
+    const turnEnd: Event =
+        stopReason === "max_turns" && state.parentSessionId === undefined
+            ? {
+                  type: "turn.end",
+                  stopReason,
+                  message: `Stopped at the turn limit of ${maxTurns} model calls (maxTurns.master). Send a message to continue.`,
+              }
+            : { type: "turn.end", stopReason };
     yield turnEnd;
     await session.appendEvent(transcriptable(turnEnd));
 

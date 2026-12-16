@@ -55,7 +55,7 @@ export const DEFAULT_CONFIG: Config = {
         minReplyTokens: 1024,
     },
     maxTurns: {
-        master: 100,
+        master: 0,
         subagent: 100,
     },
     permissions: {

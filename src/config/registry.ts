@@ -441,9 +441,9 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         path: "maxTurns.master",
         section: "maxTurns",
         label: "master",
-        description: "Turn ceiling for the main chain.",
-        spec: int(1, 500, 5),
-        defaultValue: 100,
+        description: "Turn ceiling for the main chain; 0 means no limit.",
+        spec: int(0, 500, 5),
+        defaultValue: 0,
     },
     {
         path: "maxTurns.subagent",
