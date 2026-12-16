@@ -13,7 +13,7 @@ import type { RequestBudget, Shaper, ShaperContext } from "./types.ts";
 
 export type { RequestBudget, Shaper, ShaperContext } from "./types.ts";
 
-const DEFAULT_MAX_TOKENS = 16_384;
+const DEFAULT_MAX_TOKENS = 32_000;
 
 // Hard cap on history-mutating shaper applications per turn. Belt-and-
 // suspenders against any future bug where one-shot flags fail to stick — direct

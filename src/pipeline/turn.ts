@@ -55,6 +55,10 @@ export interface TurnDeps {
     readonly loadSpentUsd?: (sessionId: string) => Promise<number>;
 }
 
+const MAX_CUTOFF_CONTINUES = 2;
+const OUTPUT_CUTOFF_REMINDER =
+    "<system-reminder>Your last reply was cut off at the output token limit before it finished, so any tool call you were writing was lost and nothing ran. Continue from where you stopped. Keep each reply well under the limit: think less per step, and write a large file in parts (Write the first part, then Edit to append the rest).</system-reminder>";
+
 const buildAssistantMessage = (
     text: string,
     toolCalls: readonly CollectedToolCall[],
@@ -290,11 +294,13 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     let modelText = "";
     let toolCalls: readonly CollectedToolCall[] = [];
     let reasoningDetails: readonly ReasoningDetail[] | undefined;
+    let cutOff = false;
 
     while (true) {
         const next = await recoveryGen.next();
         if (next.done) {
             const out = next.value;
+            cutOff = out.result.stopReason === "max_tokens";
             modelText = out.result.text;
             toolCalls = out.result.toolCalls;
             reasoningDetails = out.result.reasoningDetails;
@@ -410,6 +416,29 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     if (shouldNudgePlanStart(planAcceptedComingIn, stopReason)) {
         state.history.push({ role: "user", content: PLAN_START_REMINDER });
         stopReason = "continue";
+    }
+
+    // A reply cut off at the output limit is not a finished answer: any tool
+    // call still being written was lost, so ending the chain here left the
+    // work silently undone. Tell the model and continue, twice in a row at
+    // most, so a model that keeps overrunning cannot loop.
+    if (cutOff && stopReason === "end_turn") {
+        const inARow = (state.outputCutoffsInARow ?? 0) + 1;
+        state.outputCutoffsInARow = inARow;
+        if (inARow <= MAX_CUTOFF_CONTINUES) {
+            state.history.push({ role: "user", content: OUTPUT_CUTOFF_REMINDER });
+            const notice: Event = {
+                type: "recovery.retry",
+                attempt: inARow,
+                kind: "output_limit",
+                action: "continued",
+            };
+            yield notice;
+            await session.appendEvent(transcriptable(notice));
+            stopReason = "continue";
+        }
+    } else if (!cutOff) {
+        state.outputCutoffsInARow = 0;
     }
 
     // The model said it is waiting but nothing is actually running. Nudge it:

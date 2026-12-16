@@ -46,7 +46,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     compact: {
         threshold: 0.5,
-        defaultMaxTokens: 16_384,
+        defaultMaxTokens: 32_000,
         minReplyTokens: 1024,
     },
     maxTurns: {

@@ -1853,9 +1853,9 @@ export const App = ({
                         );
                         noticesRef.current = step.state;
                         if (step.line !== null) addSystemMessage(step.line);
-                        if (evt.kind === "refusal") {
-                            // The declining model's half-streamed tool calls never
-                            // run; drop their placeholder rows (args not yet known).
+                        if (evt.kind === "refusal" || evt.kind === "output_limit") {
+                            // Half-streamed tool calls from a declining or cut-off
+                            // reply never run; drop their placeholder rows.
                             setItems((prev) =>
                                 prev.filter(
                                     (it) =>

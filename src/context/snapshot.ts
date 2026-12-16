@@ -118,7 +118,7 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
     const contextWindow = state.contextWindow;
     const threshold = config.compact?.threshold ?? 0.5;
     const autocompactWindow = Math.floor(contextWindow * threshold);
-    const desiredReserve = config.compact?.defaultMaxTokens ?? 16_384;
+    const desiredReserve = config.compact?.defaultMaxTokens ?? 32_000;
     // Don't let the reserve eat more than half the working window — on tiny
     // models the configured 16k default would otherwise dominate the grid.
     const outputReserve = Math.min(desiredReserve, Math.floor(autocompactWindow / 2));

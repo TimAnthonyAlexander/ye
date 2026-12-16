@@ -86,7 +86,8 @@ export type Event =
               | "non_streaming"
               | "force_shaper"
               | "fallback_model"
-              | "backoff";
+              | "backoff"
+              | "continued";
           readonly waitMs?: number;
           // Set only for action "fallback_model": the model the call moved to.
           // Switching model silently is the one recovery step a user must see.

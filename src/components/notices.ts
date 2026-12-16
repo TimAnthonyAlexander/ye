@@ -58,6 +58,9 @@ export const formatRetryNotice = (event: RetryEvent, limits: RetryLimits): strin
         }
         return `${RETRY_GLYPH} fell back to ${target}`;
     }
+    if (event.action === "continued") {
+        return `${RETRY_GLYPH} reply cut off at the output limit · continuing`;
+    }
     const label = kindLabel(event.kind);
     if (event.action === "non_streaming") {
         return `${RETRY_GLYPH} ${label} · retrying without streaming`;
