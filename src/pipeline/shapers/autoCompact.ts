@@ -1,3 +1,4 @@
+import { DEFAULT_COMPACT_THRESHOLD } from "../../config/index.ts";
 import { estimateTokens } from "./tokens.ts";
 import { runSummarizeAndReplace } from "./summarize.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
@@ -12,7 +13,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
 
     if (state.compactedThisTurn || state.shapingFlags.autoCompact) return "skip";
 
-    const threshold = config.compact?.threshold ?? 0.5;
+    const threshold = config.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD;
     const tokens = estimateTokens(messages);
     if (tokens / state.contextWindow < threshold) return "skip";
 

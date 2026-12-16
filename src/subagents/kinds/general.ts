@@ -10,6 +10,4 @@ export const GENERAL_TOOLS: readonly string[] = [
     "TodoWrite",
 ];
 
-export const generalTurnBudget = 25;
-
 export const generalSystemPrompt = (cwd: string): string => buildGeneralPrompt(cwd, GENERAL_TOOLS);

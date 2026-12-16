@@ -3,7 +3,10 @@ import type { Config } from "../../config/index.ts";
 import type { Message, Provider } from "../../providers/index.ts";
 import type { SessionState } from "../state.ts";
 import { newShapingFlags } from "../state.ts";
-import { SNIP_STUB, snip } from "./snip.ts";
+import { SNIP_PREFIX, snip, snipStub } from "./snip.ts";
+
+const SNIP_STUB = snipStub("Read a.ts");
+const isStub = (c: unknown): boolean => typeof c === "string" && c.startsWith(SNIP_PREFIX);
 import type { RequestBudget, ShaperContext } from "./types.ts";
 
 const stubProvider: Provider = {
@@ -36,7 +39,17 @@ const makeBudget = (): RequestBudget => ({
     tokensFreedThisTurn: 0,
 });
 
-const makeCtx = (state: SessionState, config: Config = {} as unknown as Config): ShaperContext => ({
+const TEST_CONFIG = {
+    compact: {
+        threshold: 0.5,
+        snipThreshold: 0.35,
+        snipFloor: 0.3,
+        snipProtectedTail: 8,
+        snipMaxPerTurn: 10,
+    },
+} as unknown as Config;
+
+const makeCtx = (state: SessionState, config: Config = TEST_CONFIG): ShaperContext => ({
     state,
     messages: state.history,
     provider: stubProvider,
@@ -93,7 +106,7 @@ describe("snip", () => {
         expect(state.shapingFlags.snip).toBe(true);
         const snippedMsg = state.history[2];
         expect(snippedMsg?.role).toBe("tool");
-        expect(snippedMsg?.content).toBe(SNIP_STUB);
+        expect(isStub(snippedMsg?.content)).toBe(true);
         expect(snippedMsg?.tool_call_id).toBe("call_1");
         expect(ctx.budget.tokensFreedThisTurn).toBeGreaterThan(0);
     });
@@ -122,11 +135,16 @@ describe("snip", () => {
         ];
         const state = makeState(history, 500);
         const config = {
-            compact: { threshold: 0.5, snipMaxPerTurn: 3 },
+            compact: {
+                snipThreshold: 0.35,
+                snipFloor: 0.3,
+                snipProtectedTail: 8,
+                snipMaxPerTurn: 3,
+            },
         } as unknown as Config;
         const result = await snip.run(makeCtx(state, config));
         expect(result).toBe("applied");
-        const snippedCount = state.history.filter((m) => m.content === SNIP_STUB).length;
+        const snippedCount = state.history.filter((m) => isStub(m.content)).length;
         expect(snippedCount).toBe(3);
     });
 
@@ -177,6 +195,39 @@ describe("snip", () => {
         await snip.run(makeCtx(state));
         expect(state.history[2]?.content).toBe(SNIP_STUB);
         expect(state.history[2]?.tool_call_id).toBe("old_stub");
-        expect(state.history[3]?.content).toBe(SNIP_STUB);
+        expect(isStub(state.history[3]?.content)).toBe(true);
+    });
+
+    it("names the dropped call in the stub so the model can fetch it again", async () => {
+        const history: Message[] = [
+            userMsg(),
+            {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                    {
+                        id: "call_r",
+                        type: "function",
+                        function: { name: "Read", arguments: '{"path":"src/app.tsx"}' },
+                    },
+                ],
+            },
+            big("call_r", 4000),
+            ...Array.from({ length: 8 }, () => userMsg()),
+        ];
+        const state = makeState(history, 1000);
+        await snip.run(makeCtx(state));
+        expect(state.history[2]?.content).toContain("Read src/app.tsx");
+        expect(state.history[2]?.content).toContain("run it again");
+    });
+
+    it("leaves a mid-sized session alone at the default thresholds", async () => {
+        const history: Message[] = [
+            ...Array.from({ length: 20 }, (_, i) => big(`call_${i}`, 4000)),
+            ...Array.from({ length: 30 }, () => userMsg()),
+        ];
+        // ~20K tokens in a 40K window: half full, under the 0.7 default trigger.
+        const state = makeState(history, 40_000);
+        expect(await snip.run(makeCtx(state, {} as unknown as Config))).toBe("skip");
     });
 });

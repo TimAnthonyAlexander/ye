@@ -10,15 +10,15 @@ export const EXPLORE_TOOLS: readonly string[] = [
     "SymbolSearch",
 ];
 
-export const exploreTurnBudget = (thoroughness: ExploreThoroughness | undefined): number => {
+// Guidance, not a cap: the turn ceiling is the same for every kind.
+export const thoroughnessHint = (thoroughness: ExploreThoroughness | undefined): string | null => {
     switch (thoroughness) {
         case "quick":
-            return 5;
+            return "Thoroughness: quick. A few targeted searches, then report.";
         case "very_thorough":
-            return 25;
-        case "medium":
+            return "Thoroughness: very thorough. Check every relevant place before you report.";
         default:
-            return 15;
+            return null;
     }
 };
 

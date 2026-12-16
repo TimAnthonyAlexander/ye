@@ -13,6 +13,7 @@ const chat = (items: readonly ChatItem[], columns = 80, verbose = false): string
             <Chat
                 items={items}
                 streamingText=""
+                streamingContinues={false}
                 streaming={false}
                 committedCount={items.length}
                 verbose={verbose}
@@ -44,6 +45,19 @@ describe("Chat spacing", () => {
         expect(lines[first + 1]).toContain("Edit · /tmp/a.ts");
         expect(lines[first + 2]).toBe("");
         expect(lines[first + 3]).toContain("done");
+    });
+
+    test("a reply committed a paragraph at a time reads as one reply", () => {
+        const whole = chat([
+            { kind: "message", id: "a", role: "assistant", content: "First.\n\nSecond.\n\nThird." },
+        ]);
+        const pieces = chat([
+            { kind: "message", id: "a1", role: "assistant", content: "First." },
+            { kind: "message", id: "a2", role: "assistant", content: "Second.", continues: true },
+            { kind: "message", id: "a3", role: "assistant", content: "Third.", continues: true },
+        ]);
+        expect(pieces).toEqual(whole);
+        expect(pieces.filter((l) => l.includes("●"))).toHaveLength(1);
     });
 
     test("a short think folds into the next tool line", () => {
@@ -129,6 +143,7 @@ describe("Chat runs", () => {
                 <Chat
                     items={items}
                     streamingText=""
+                    streamingContinues={false}
                     streaming={true}
                     committedCount={0}
                     verbose={false}

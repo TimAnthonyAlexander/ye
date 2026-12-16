@@ -20,6 +20,8 @@ export interface SubagentSpec {
     readonly kind: SubagentKind;
     readonly prompt: string;
     readonly options?: ExploreOptions;
+    // Turn budget chosen by the caller; beats the agent's own and the config default.
+    readonly maxTurns?: number;
     // fork only: the parent conversation the fork starts from. Deep-copied
     // during resolution so the fork's shapers can never write back into it.
     readonly seedHistory?: readonly Message[];

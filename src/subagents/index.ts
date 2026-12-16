@@ -17,6 +17,7 @@ export type {
 export { BUILTIN_KINDS, SubagentError } from "./types.ts";
 export {
     CUSTOM_AGENT_TOOL_CEILING,
+    MAX_SUBAGENT_TURNS,
     buildAgentCatalogue,
     getAgentCatalogue,
     isKnownKind,
@@ -45,7 +46,7 @@ export interface SpawnContext {
     readonly onChildEvent?: (evt: Event) => void;
 }
 
-export const subagentBudgetFor = (config: Config): number => config.maxTurns?.subagent ?? 25;
+export const subagentBudgetFor = (config: Config): number => config.maxTurns?.subagent ?? 100;
 
 export const spawn = async (spec: SubagentSpec, ctx: SpawnContext): Promise<SubagentResult> => {
     if (typeof spec.prompt !== "string" || spec.prompt.trim().length === 0) {

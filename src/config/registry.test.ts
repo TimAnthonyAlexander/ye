@@ -127,7 +127,7 @@ describe("resolveField origin", () => {
 
     test("neither present falls back to the registry default", () => {
         const row = resolveField(field("compact.threshold"), {}, {});
-        expect(row.value).toBe(0.5);
+        expect(row.value).toBe(0.8);
         expect(row.origin).toBe("default");
     });
 

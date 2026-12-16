@@ -1,5 +1,10 @@
 import type { Config } from "./types.ts";
 
+// Fraction of the context window at which full compaction runs. The cheaper
+// shapers start a little below it. Claude Code compacts close to the full
+// window; 0.5 here made a session shape itself every few reads.
+export const DEFAULT_COMPACT_THRESHOLD = 0.8;
+
 export const DEFAULT_CONFIG: Config = {
     defaultProvider: "openrouter",
     providers: {
@@ -45,13 +50,13 @@ export const DEFAULT_CONFIG: Config = {
         routing: "cheapest",
     },
     compact: {
-        threshold: 0.5,
+        threshold: DEFAULT_COMPACT_THRESHOLD,
         defaultMaxTokens: 32_000,
         minReplyTokens: 1024,
     },
     maxTurns: {
         master: 100,
-        subagent: 25,
+        subagent: 100,
     },
     permissions: {
         defaultMode: "NORMAL",

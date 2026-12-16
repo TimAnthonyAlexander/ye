@@ -1,4 +1,4 @@
-import type { Config } from "../config/index.ts";
+import { DEFAULT_COMPACT_THRESHOLD, type Config } from "../config/index.ts";
 import { readNotesHierarchy } from "../memory/index.ts";
 import type { SessionState } from "../pipeline/state.ts";
 import { estimateTokens } from "../pipeline/shapers/tokens.ts";
@@ -116,7 +116,7 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
 
     const totalUsed = systemTokens + toolsTokens + memoryTokens + skillsTokens + messagesTokens;
     const contextWindow = state.contextWindow;
-    const threshold = config.compact?.threshold ?? 0.5;
+    const threshold = config.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD;
     const autocompactWindow = Math.floor(contextWindow * threshold);
     const desiredReserve = config.compact?.defaultMaxTokens ?? 32_000;
     // Don't let the reserve eat more than half the working window — on tiny

@@ -71,14 +71,21 @@ describe("custom agents", () => {
         );
     });
 
-    test("maxTurns stays clamped by the config ceiling", async () => {
+    test("a markdown maxTurns beats the default and is clamped to the hard ceiling", async () => {
         await writeAgent(
             projectAgentsDir(),
             "greedy",
             agentFile("name: greedy\ndescription: Wants more.\nmaxTurns: 999", "Do the thing."),
         );
         expect(buildAgentCatalogue(root).byName.get("greedy")?.maxTurns).toBe(999);
-        expect(resolveAgent({ kind: "greedy", prompt: "go" }, root, 25).maxTurns).toBe(25);
+        expect(resolveAgent({ kind: "greedy", prompt: "go" }, root, 25).maxTurns).toBe(500);
+        expect(
+            resolveAgent({ kind: "greedy", prompt: "go", maxTurns: 40 }, root, 25).maxTurns,
+        ).toBe(40);
+        expect(resolveAgent({ kind: "general", prompt: "go" }, root, 100).maxTurns).toBe(100);
+        expect(
+            resolveAgent({ kind: "explore", prompt: "go", maxTurns: 200 }, root, 100).maxTurns,
+        ).toBe(200);
     });
 
     test("the body becomes the system prompt", async () => {

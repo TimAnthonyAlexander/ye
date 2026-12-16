@@ -241,7 +241,9 @@ describe("queryLoop steering mailbox", () => {
         );
 
         expect(events.filter((e) => e.type === "turn.start")).toHaveLength(2);
-        expect(userTexts(state)).toEqual(["start working", "just in time"]);
+        const texts = userTexts(state);
+        expect(texts.slice(0, 2)).toEqual(["start working", "just in time"]);
+        expect(texts[2]).toContain("This is your last turn");
         expect(mailbox.rejected()).toHaveLength(0);
     });
 

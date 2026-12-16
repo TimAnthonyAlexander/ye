@@ -1,13 +1,21 @@
 import type { Message } from "../../providers/index.ts";
 import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
+import { describeToolCall } from "./toolCallLookup.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
-const DEFAULT_THRESHOLD = 0.35;
-const DEFAULT_FLOOR = 0.3;
-const DEFAULT_PROTECTED_TAIL = 8;
-const DEFAULT_MAX_PER_TURN = 10;
+// The trigger and the floor sit far apart on purpose. With 0.35 → 0.3 a snip
+// freed a sliver, the next few reads crossed the trigger again, and a session
+// snipped every other turn, each time destroying results the model then had to
+// re-read.
+const DEFAULT_THRESHOLD = 0.7;
+const DEFAULT_FLOOR = 0.5;
+const DEFAULT_PROTECTED_TAIL = 30;
+const DEFAULT_MAX_PER_TURN = 30;
 
-export const SNIP_STUB = "[snipped: stale tool result]";
+export const SNIP_PREFIX = "[snipped:";
+
+export const snipStub = (what: string): string =>
+    `${SNIP_PREFIX} ${what} — old result dropped to save context; run it again if you need it]`;
 
 interface Candidate {
     readonly index: number;
@@ -39,7 +47,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
         const m = state.history[i];
         if (!m || m.role !== "tool") continue;
         if (m.tool_call_id === undefined) continue;
-        if (m.content === SNIP_STUB) continue;
+        if (typeof m.content === "string" && m.content.startsWith(SNIP_PREFIX)) continue;
         candidates.push({ index: i, size: estimateMessageTokens(m) });
     }
     if (candidates.length === 0) return "skip";
@@ -47,12 +55,6 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     candidates.sort((a, b) => b.size - a.size);
 
     const floorTokens = floor * state.contextWindow;
-    const stubProbeSize = estimateMessageTokens({
-        role: "tool",
-        tool_call_id: "x",
-        content: SNIP_STUB,
-    });
-
     let current = tokens;
     let snipped = 0;
     let freed = 0;
@@ -65,10 +67,10 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
         const stub: Message = {
             role: "tool",
             tool_call_id: m.tool_call_id,
-            content: SNIP_STUB,
+            content: snipStub(describeToolCall(state.history, m.tool_call_id)),
         };
         state.history[cand.index] = stub;
-        const delta = cand.size - stubProbeSize;
+        const delta = cand.size - estimateMessageTokens(stub);
         current -= delta;
         freed += delta;
         snipped += 1;

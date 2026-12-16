@@ -4,7 +4,9 @@ import type { Message, Provider } from "../../providers/index.ts";
 import type { SessionState } from "../state.ts";
 import { newShapingFlags } from "../state.ts";
 import { MICROCOMPACT_PREFIX, microcompact } from "./microcompact.ts";
-import { SNIP_STUB } from "./snip.ts";
+import { snipStub } from "./snip.ts";
+
+const SNIP_STUB = snipStub("Read a.ts");
 import type { RequestBudget, ShaperContext } from "./types.ts";
 
 const stubProvider = {} as unknown as Provider;
@@ -33,7 +35,16 @@ const makeBudget = (): RequestBudget => ({
     tokensFreedThisTurn: 0,
 });
 
-const makeCtx = (state: SessionState, config: Config = {} as Config): ShaperContext => ({
+const TEST_CONFIG = {
+    compact: {
+        threshold: 0.5,
+        microcompactThreshold: 0.42,
+        microcompactHotTail: 6,
+        microcompactMinBytes: 1024,
+    },
+} as unknown as Config;
+
+const makeCtx = (state: SessionState, config: Config = TEST_CONFIG): ShaperContext => ({
     state,
     messages: state.history,
     provider: stubProvider,
@@ -78,9 +89,8 @@ describe("microcompact", () => {
         expect(truncated?.role).toBe("tool");
         expect(truncated?.tool_call_id).toBe("c1");
         expect(truncated?.content).toContain(MICROCOMPACT_PREFIX);
-        expect(truncated?.content).toContain("tool=Read");
-        expect(truncated?.content).toContain("id=c1");
-        expect(truncated?.content).toContain("size≈4000B");
+        expect(truncated?.content).toContain("Read");
+        expect(truncated?.content).toContain("4000 chars");
         expect(ctx.budget.tokensFreedThisTurn).toBeGreaterThan(0);
     });
 
@@ -121,7 +131,7 @@ describe("microcompact", () => {
         ];
         const state = makeState(history, 800);
         await microcompact.run(makeCtx(state));
-        expect(state.history[2]?.content).toContain("tool=Bash");
+        expect(state.history[2]?.content).toContain("Bash");
     });
 
     it("skips already-shaped messages (snipped or microcompacted)", async () => {
@@ -154,7 +164,7 @@ describe("microcompact", () => {
         expect(second).toBe("skip");
     });
 
-    it("falls back to 'unknown' when tool name lookup fails", async () => {
+    it("falls back to a generic label when the call is not found", async () => {
         const history: Message[] = [
             userMsg(),
             // No assistant tool_calls preceded — orphan tool message (degenerate
@@ -164,6 +174,6 @@ describe("microcompact", () => {
         ];
         const state = makeState(history, 800);
         await microcompact.run(makeCtx(state));
-        expect(state.history[1]?.content).toContain("tool=unknown");
+        expect(state.history[1]?.content).toContain("tool result");
     });
 });

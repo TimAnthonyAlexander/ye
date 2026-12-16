@@ -8,7 +8,5 @@ export const VERIFICATION_TOOLS: readonly string[] = [
     "Diagnostics",
 ];
 
-export const verificationTurnBudget = 12;
-
 export const verificationSystemPrompt = (cwd: string): string =>
     buildVerificationPrompt(cwd, VERIFICATION_TOOLS);

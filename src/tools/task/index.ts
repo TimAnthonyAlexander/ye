@@ -3,6 +3,7 @@ import type { ExploreThoroughness, SubagentKind, SubagentSpec } from "../../suba
 import {
     isKnownKind,
     listAgents,
+    MAX_SUBAGENT_TURNS,
     resolveKind,
     spawn,
     SubagentError,
@@ -17,6 +18,7 @@ interface TaskArgs {
     readonly kind: SubagentKind;
     readonly prompt: string;
     readonly thoroughness?: ExploreThoroughness;
+    readonly max_turns?: number;
     readonly run_in_background?: boolean;
 }
 
@@ -33,7 +35,7 @@ const PROGRESS_TAIL = 5;
 
 const STATIC_DESCRIPTION =
     "Spawn a subagent to investigate or perform a task. Each agent type has its own tool " +
-    "whitelist and turn budget, listed below; pick the one that matches the work. " +
+    "whitelist, listed below; pick the one that matches the work. " +
     'kind="fork" is the exception to "fresh context": it inherits a copy of your current ' +
     "conversation, so use it when the task only makes sense with everything you already " +
     "know, and describe the task in the prompt anyway. " +
@@ -47,14 +49,18 @@ const STATIC_DESCRIPTION =
     "inspected (TaskOutput errors until it finishes). Pass run_in_background: false " +
     "ONLY when you need the subagent's result before your next action — it then blocks " +
     "and streams progress until done. " +
-    'For kind="explore", thoroughness (quick|medium|very_thorough) sets the turn budget.';
+    "A subagent gets 100 turns (one turn = one model call) unless you pass max_turns: " +
+    "lower it (e.g. 30) for a small lookup, raise it (e.g. 200) for a long job. On its last " +
+    "turn it is told to stop and write its report, and a finished subagent can be resumed " +
+    "with SendMessage. " +
+    'For kind="explore", thoroughness (quick|medium|very_thorough) says how deep to search.';
 
 const buildDescription = (): string => {
     const lines = listAgents().map(
         (a) =>
             `- ${a.name} [${a.source}]: ${a.description} (tools: ${
                 a.tools.length > 0 ? a.tools.join(", ") : "none"
-            }; turns: ${a.turnsLabel})`,
+            }${a.maxTurns !== undefined ? `; turns: ${a.maxTurns}` : ""})`,
     );
     return `${STATIC_DESCRIPTION}\n\n<available_agents>\n${lines.join("\n")}\n</available_agents>`;
 };
@@ -71,6 +77,10 @@ const buildSchema = (kinds: readonly string[] | null): object => ({
         thoroughness: {
             type: "string",
             enum: ["quick", "medium", "very_thorough"],
+        },
+        max_turns: {
+            type: "integer",
+            description: `Turn budget for this subagent. Default 100, max ${MAX_SUBAGENT_TURNS}.`,
         },
         run_in_background: {
             type: "boolean",
@@ -109,6 +119,17 @@ const execute = async (
         };
     }
 
+    const maxTurns = v.value.max_turns;
+    if (
+        maxTurns !== undefined &&
+        (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > MAX_SUBAGENT_TURNS)
+    ) {
+        return {
+            ok: false,
+            error: `max_turns must be an integer from 1 to ${MAX_SUBAGENT_TURNS}`,
+        };
+    }
+
     let seedHistory: SubagentSpec["seedHistory"];
     if (kind === "fork") {
         seedHistory = subagentCtx.parentHistory;
@@ -124,6 +145,7 @@ const execute = async (
         kind,
         prompt,
         ...(thoroughness ? { options: { thoroughness } } : {}),
+        ...(maxTurns !== undefined ? { maxTurns } : {}),
         ...(seedHistory ? { seedHistory } : {}),
     };
 

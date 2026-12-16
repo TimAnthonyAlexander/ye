@@ -2,11 +2,11 @@ import { runSummarizeAndReplace } from "./summarize.ts";
 import { estimateTokens } from "./tokens.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
-const DEFAULT_THRESHOLD = 0.48;
+const DEFAULT_THRESHOLD = 0.78;
 const DEFAULT_PRESERVE_RECENT = 12;
 
 // Wider preserveRecent window than autoCompact (12 vs. 4) and a lower trigger
-// threshold (0.48 vs. 0.5) — fires earlier with less commitment, leaving the
+// threshold (0.78 vs. 0.8) — fires earlier with less commitment, leaving the
 // nuclear-option autoCompact as the true last resort. Mechanically identical
 // to autoCompact: one model call to summarize older history, replace with a
 // single system message. The shared helper handles the tool-call/tool-result

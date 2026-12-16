@@ -61,10 +61,18 @@ const UserBubble = ({ content }: { content: string }) => {
 
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.
-export const AssistantLine = ({ content }: { content: string }) => (
+// A reply reaches scrollback a paragraph at a time; every piece after the
+// first `continues` it and draws no bullet, so the pieces read as one reply.
+export const AssistantLine = ({
+    content,
+    continues = false,
+}: {
+    content: string;
+    continues?: boolean;
+}) => (
     <Box marginBottom={1}>
         <Text>
-            <Text color={theme.success}>{"● "}</Text>
+            {!continues && <Text color={theme.success}>{"● "}</Text>}
             <InlineMarkdown content={content} />
         </Text>
     </Box>

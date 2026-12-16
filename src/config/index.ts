@@ -1,4 +1,4 @@
-export { DEFAULT_CONFIG, FALLBACK_CONTEXT_WINDOW } from "./defaults.ts";
+export { DEFAULT_COMPACT_THRESHOLD, DEFAULT_CONFIG, FALLBACK_CONTEXT_WINDOW } from "./defaults.ts";
 export { applyConfigEdits, readRawConfig, type ConfigEdit } from "./edit.ts";
 export {
     buildRows,

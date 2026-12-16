@@ -52,6 +52,7 @@ import {
     type Config,
     type ConfigEdit,
     type ConfigRow,
+    DEFAULT_COMPACT_THRESHOLD,
     loadConfig,
     type LoadResult,
     type PermissionMode,
@@ -153,6 +154,8 @@ import { ConfigEditor } from "./configEditor.tsx";
 import { SubagentTabBar } from "./subagentTabBar.tsx";
 import { planUsageBlock } from "./planUsageLayout.ts";
 import { SubagentTranscript } from "./subagentTranscript.tsx";
+import { dropLeadingBlankLines, splitFinished } from "./streamBlocks.ts";
+import { LiveRegion } from "./liveRegion.tsx";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
 import { type PlanReading, StatusBar } from "./statusBar.tsx";
@@ -363,6 +366,7 @@ export const App = ({
     const [homeTip, setHomeTip] = useState<string>(() => pickTip(projectHasNotes(process.cwd())));
     const homeUsername = useMemo<string | null>(() => getUsername(), []);
     const [streamingText, setStreamingText] = useState("");
+    const [streamingContinues, setStreamingContinues] = useState(false);
     const [streaming, setStreaming] = useState(false);
     const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
     const [pendingUserQuestion, setPendingUserQuestion] = useState<PendingUserQuestion | null>(
@@ -1754,29 +1758,55 @@ export const App = ({
             }
         };
 
-        // Promote streaming text to a scrollback message item. Only fires at
-        // the genuine end of a text block — model.toolCall or turn.end —
-        // never on a mid-stream timer. computeDynamicStart treats assistant
-        // messages as committed-eligible the instant they appear in items,
-        // and Ink's <Static> is append-only, so any commit that happens
-        // before the text block is fully done freezes a half-written row in
-        // scrollback and silently swallows everything that arrives after.
-        const commitText = (): void => {
-            cancelPendingFlush();
-            if (currentText.length === 0) return;
-            const committed = currentText.replace(/\s+$/, "");
-            currentText = "";
-            setStreamingText("");
-            if (committed.length === 0) return;
+        // True once a paragraph of the current text block is in scrollback.
+        let blockCommitted = false;
+
+        const pushAssistantText = (content: string, continues: boolean): void => {
             setItems((prev) => [
                 ...prev,
                 {
                     kind: "message",
                     id: newChatItemId(),
                     role: "assistant",
-                    content: committed,
+                    content,
+                    ...(continues ? { continues: true as const } : {}),
                 },
             ]);
+        };
+
+        // Promote streaming text to a scrollback message item at the genuine
+        // end of a text block — model.toolCall or turn.end — never on a
+        // mid-stream timer. computeDynamicStart treats assistant messages as
+        // committed-eligible the instant they appear in items, and Ink's
+        // <Static> is append-only, so a commit before the text is done would
+        // freeze a half-written row in scrollback.
+        const commitText = (): void => {
+            cancelPendingFlush();
+            if (currentText.length === 0 && !blockCommitted) return;
+            const committed = currentText.replace(/\s+$/, "");
+            const continues = blockCommitted;
+            currentText = "";
+            blockCommitted = false;
+            setStreamingText("");
+            setStreamingContinues(false);
+            if (committed.length === 0) return;
+            pushAssistantText(committed, continues);
+        };
+
+        // Paragraphs above the last blank line can no longer change, so they
+        // go to scrollback as they finish. Held back until the block ends, a
+        // long reply grew the live region past the terminal height, and Ink's
+        // fallback for that case left a stale copy of it above the real one.
+        const commitFinishedParagraphs = (): void => {
+            const { done, rest } = splitFinished(currentText);
+            if (done.length === 0) return;
+            const continues = blockCommitted;
+            currentText = rest;
+            blockCommitted = true;
+            cancelPendingFlush();
+            setStreamingText(rest);
+            setStreamingContinues(true);
+            pushAssistantText(done, continues);
         };
 
         // Reasoning ("thinking") accumulator. Mirrors the text accumulator but
@@ -1894,6 +1924,8 @@ export const App = ({
                     case "model.text": {
                         finalizeThinking();
                         currentText += evt.delta;
+                        if (blockCommitted) currentText = dropLeadingBlankLines(currentText);
+                        if (evt.delta.includes("\n")) commitFinishedParagraphs();
                         scheduleStreamFlush();
                         break;
                     }
@@ -2489,7 +2521,7 @@ export const App = ({
         !pendingKeyPrompt;
 
     return (
-        <Box flexDirection="column">
+        <LiveRegion maxRows={Math.max(1, termRows - 1)}>
             {showHome && (
                 <Home
                     version={pkg.version}
@@ -2518,6 +2550,7 @@ export const App = ({
                 key={chatKey}
                 items={viewedSubagent ? NO_CHAT_ITEMS : items}
                 streamingText={viewedSubagent ? "" : streamingText}
+                streamingContinues={streamingContinues}
                 streaming={
                     !viewedSubagent &&
                     streaming &&
@@ -2654,7 +2687,7 @@ export const App = ({
                 contextPct={contextPct(
                     usedTokens,
                     contextWindow,
-                    cfgRef.current.compact?.threshold ?? 0.5,
+                    cfgRef.current.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD,
                 )}
                 {...statusCost(providerId, sessionCost, cfgRef.current.ui?.showApiEquivalentCost)}
                 branch={gitInfo?.branch ?? null}
@@ -2686,6 +2719,6 @@ export const App = ({
                     }}
                 />
             )}
-        </Box>
+        </LiveRegion>
     );
 };

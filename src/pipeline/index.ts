@@ -7,6 +7,9 @@ import { dropGhostWaitNudge } from "./ghostWait.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
 
+const FINAL_TURN_NOTE =
+    "<system-note>This is your last turn: your turn budget is used up after this reply. Do not call any more tools. Write your final report now from what you have found so far, and say plainly what you did not get to. This reply is the only thing the parent agent receives.</system-note>";
+
 export type { Event, StopReason } from "./events.ts";
 export { newShapingFlags, newTurnState, resetShapingFlags } from "./state.ts";
 export type { SessionState } from "./state.ts";
@@ -107,6 +110,16 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         for (const steer of input.mailbox?.drain() ?? []) {
             input.state.history.push({ role: "user", content: steer.text });
             await input.session.appendEvent({ type: "user.message", content: steer.text });
+        }
+
+        // A subagent that hits its ceiling mid-investigation would otherwise hand
+        // back whatever it last said, often a "Let me check X" with no report.
+        if (
+            input.state.parentSessionId !== undefined &&
+            maxTurns > 1 &&
+            turnIndex === maxTurns - 1
+        ) {
+            input.state.history.push({ role: "user", content: FINAL_TURN_NOTE });
         }
 
         const turn = runTurn({

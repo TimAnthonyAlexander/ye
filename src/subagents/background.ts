@@ -314,13 +314,6 @@ class BackgroundSubagentManager {
                 error: `${task.id} finished but its result has not been delivered yet; it arrives at the start of the next turn. Send the message after reading it.`,
             };
         }
-        const remaining = task.resolved.maxTurns - task.turnCount;
-        if (remaining <= 0) {
-            return {
-                ok: false,
-                error: `${task.id} already used all ${task.resolved.maxTurns} of its turns (maxTurns.subagent), so it cannot be resumed. Start a fresh subagent.`,
-            };
-        }
         if (task.transcriptPath.length === 0) {
             return { ok: false, error: `${task.id} has no transcript to resume from.` };
         }
@@ -332,7 +325,11 @@ class BackgroundSubagentManager {
         task.mailbox.reopen();
         pushItem(task.items, { kind: "user", id: nextItemId(), content: text });
         this.ensureSweep();
-        this.run(task, ctx, { prompt: text, replayPath: task.transcriptPath, maxTurns: remaining });
+        this.run(task, ctx, {
+            prompt: text,
+            replayPath: task.transcriptPath,
+            maxTurns: task.resolved.maxTurns,
+        });
         return { ok: true, kind: "resumed", task };
     }
 

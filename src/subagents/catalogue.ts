@@ -2,14 +2,10 @@ import type { ReasoningEffort } from "../config/index.ts";
 import type { Message } from "../providers/index.ts";
 import { loadCustomAgents } from "./custom/load.ts";
 import { copyForkHistory } from "./forkSeed.ts";
-import { EXPLORE_TOOLS, exploreSystemPrompt, exploreTurnBudget } from "./kinds/explore.ts";
-import { FORK_TOOLS, forkSystemPrompt, forkTaskMessage, forkTurnBudget } from "./kinds/fork.ts";
-import { GENERAL_TOOLS, generalSystemPrompt, generalTurnBudget } from "./kinds/general.ts";
-import {
-    VERIFICATION_TOOLS,
-    verificationSystemPrompt,
-    verificationTurnBudget,
-} from "./kinds/verification.ts";
+import { EXPLORE_TOOLS, exploreSystemPrompt, thoroughnessHint } from "./kinds/explore.ts";
+import { FORK_TOOLS, forkSystemPrompt, forkTaskMessage } from "./kinds/fork.ts";
+import { GENERAL_TOOLS, generalSystemPrompt } from "./kinds/general.ts";
+import { VERIFICATION_TOOLS, verificationSystemPrompt } from "./kinds/verification.ts";
 import { buildCustomAgentPrompt } from "./systemPrompts.ts";
 import { SubagentError, type AgentSource, type SubagentSpec } from "./types.ts";
 
@@ -18,10 +14,9 @@ export interface AgentEntry {
     readonly description: string;
     readonly source: AgentSource;
     readonly tools: readonly string[];
-    readonly maxTurns: number;
-    // Display-only. `explore` is the one kind whose budget depends on an
-    // argument, so a single number can't describe it.
-    readonly turnsLabel: string;
+    // Only a markdown agent can carry its own budget; everything else gets
+    // maxTurns.subagent unless the Task call names one.
+    readonly maxTurns?: number;
     readonly path: string | null;
     readonly model?: string;
     readonly body?: string;
@@ -53,10 +48,6 @@ const builtinEntries = (): readonly AgentEntry[] => [
         description: "Read-only codebase search. Returns a written summary.",
         source: "builtin",
         tools: EXPLORE_TOOLS,
-        maxTurns: exploreTurnBudget(undefined),
-        turnsLabel: `${exploreTurnBudget("quick")} quick / ${exploreTurnBudget(
-            "medium",
-        )} medium / ${exploreTurnBudget("very_thorough")} very_thorough`,
         path: null,
     },
     {
@@ -64,8 +55,6 @@ const builtinEntries = (): readonly AgentEntry[] => [
         description: "Full subagent toolset, AUTO mode, fresh context.",
         source: "builtin",
         tools: GENERAL_TOOLS,
-        maxTurns: generalTurnBudget,
-        turnsLabel: String(generalTurnBudget),
         path: null,
     },
     {
@@ -73,8 +62,6 @@ const builtinEntries = (): readonly AgentEntry[] => [
         description: "Adversarial post-change verification (typecheck, tests, diff).",
         source: "builtin",
         tools: VERIFICATION_TOOLS,
-        maxTurns: verificationTurnBudget,
-        turnsLabel: String(verificationTurnBudget),
         path: null,
     },
     {
@@ -82,8 +69,6 @@ const builtinEntries = (): readonly AgentEntry[] => [
         description: "Same toolset as general, but starts from a copy of this conversation.",
         source: "builtin",
         tools: FORK_TOOLS,
-        maxTurns: forkTurnBudget,
-        turnsLabel: String(forkTurnBudget),
         path: null,
     },
 ];
@@ -99,8 +84,7 @@ export const buildAgentCatalogue = (projectRoot: string): AgentCatalogue => {
                 agent.tools !== undefined
                     ? intersectTools(agent.tools, CUSTOM_AGENT_TOOL_CEILING)
                     : CUSTOM_AGENT_TOOL_CEILING,
-            maxTurns: agent.maxTurns ?? generalTurnBudget,
-            turnsLabel: String(agent.maxTurns ?? generalTurnBudget),
+            ...(agent.maxTurns !== undefined ? { maxTurns: agent.maxTurns } : {}),
             path: agent.path,
             ...(agent.model !== undefined ? { model: agent.model } : {}),
             ...(agent.effort !== undefined ? { effort: agent.effort } : {}),
@@ -181,10 +165,14 @@ export interface ResolvedAgent {
     readonly includeNotes: boolean;
 }
 
+// Hard ceiling on a model-chosen budget. A runaway agent with no human watching
+// is the one thing the turn count still guards against.
+export const MAX_SUBAGENT_TURNS = 500;
+
 export const resolveAgent = (
     spec: SubagentSpec,
     cwd: string,
-    subagentBudget: number,
+    defaultBudget: number,
 ): ResolvedAgent => {
     const entry = getAgentCatalogue(cwd).byName.get(spec.kind);
     if (entry === undefined) {
@@ -193,7 +181,7 @@ export const resolveAgent = (
 
     const base = {
         allowedTools: entry.tools,
-        maxTurns: Math.min(entry.maxTurns, subagentBudget),
+        maxTurns: Math.min(spec.maxTurns ?? entry.maxTurns ?? defaultBudget, MAX_SUBAGENT_TURNS),
         userPrompt: spec.prompt,
         seedHistory: [] as readonly Message[],
         includeNotes: false,
@@ -210,12 +198,11 @@ export const resolveAgent = (
     }
 
     switch (entry.name) {
-        case "explore":
-            return {
-                ...base,
-                systemPrompt: exploreSystemPrompt(cwd),
-                maxTurns: Math.min(exploreTurnBudget(spec.options?.thoroughness), subagentBudget),
-            };
+        case "explore": {
+            const hint = thoroughnessHint(spec.options?.thoroughness);
+            const prompt = exploreSystemPrompt(cwd);
+            return { ...base, systemPrompt: hint === null ? prompt : `${prompt}\n\n${hint}` };
+        }
         case "verification":
             return { ...base, systemPrompt: verificationSystemPrompt(cwd) };
         case "fork":

@@ -1,4 +1,4 @@
-import type { Config } from "../../config/index.ts";
+import { DEFAULT_COMPACT_THRESHOLD, type Config } from "../../config/index.ts";
 import type { Provider } from "../../providers/index.ts";
 import type { SessionState } from "../state.ts";
 import { runManualCompact, type ManualCompactResult } from "./manualCompact.ts";
@@ -20,7 +20,9 @@ export const idleCompactDelayMs = (config: Config): number | null => {
 // compact on the next turn is worth compacting now, on a 128K model as much as
 // on a 1M one.
 export const idleCompactFloor = (config: Config, contextWindow: number): number => {
-    const trigger = Math.floor(contextWindow * (config.compact?.threshold ?? 0.5));
+    const trigger = Math.floor(
+        contextWindow * (config.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD),
+    );
     return Math.min(config.compact?.idleMinTokens ?? DEFAULT_IDLE_COMPACT_MIN_TOKENS, trigger);
 };
 

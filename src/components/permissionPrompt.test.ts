@@ -6,7 +6,13 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { previewBash, previewEdit, previewWrite, renderArgs } from "./permissionPrompt.tsx";
+import {
+    fitPlan,
+    previewBash,
+    previewEdit,
+    previewWrite,
+    renderArgs,
+} from "./permissionPrompt.tsx";
 
 describe("previewBash", () => {
     test("formats a command with $ prefix", () => {
@@ -89,5 +95,22 @@ describe("renderArgs", () => {
         obj["self"] = obj;
         // JSON.stringify throws on circular refs; fallback is String()
         expect(renderArgs("Unknown", obj)).toBe("[object Object]");
+    });
+});
+
+describe("fitPlan", () => {
+    test("a plan that fits is unchanged", () => {
+        expect(fitPlan("a\nb\nc", 40, 10)).toBe("a\nb\nc");
+    });
+
+    test("keeps the leading lines and counts the rest", () => {
+        const plan = Array.from({ length: 10 }, (_, i) => `step ${i + 1}`).join("\n");
+        expect(fitPlan(plan, 40, 4)).toBe("step 1\nstep 2\nstep 3\n… 7 more lines");
+    });
+
+    test("a wrapped line costs every row it takes", () => {
+        expect(fitPlan(`${"x".repeat(25)}\nnext\nlast`, 10, 4)).toBe(
+            `${"x".repeat(25)}\n… 2 more lines`,
+        );
     });
 });

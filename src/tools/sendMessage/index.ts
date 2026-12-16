@@ -64,7 +64,7 @@ export const SendMessageTool: Tool = {
         "earlier conversation with your message as the next prompt, under the same id, and its new " +
         "result is delivered to you like the first one. Use this for a follow-up question or a " +
         "correction instead of starting a fresh subagent that would have to redo the work. A failed " +
-        "or stopped subagent cannot be resumed, and the subagent's total turn budget still applies.",
+        "or stopped subagent cannot be resumed. A resumed run gets the full turn budget again.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",

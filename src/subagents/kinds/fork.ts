@@ -1,11 +1,9 @@
 import { buildForkPrompt } from "../systemPrompts.ts";
-import { GENERAL_TOOLS, generalTurnBudget } from "./general.ts";
+import { GENERAL_TOOLS } from "./general.ts";
 
 // Same surface as `general` — a fork is a general-purpose agent that happens to
 // start with the parent's context. Task stays out of it, so a fork cannot fork.
 export const FORK_TOOLS: readonly string[] = GENERAL_TOOLS;
-
-export const forkTurnBudget = generalTurnBudget;
 
 export const forkSystemPrompt = (cwd: string): string => buildForkPrompt(cwd, FORK_TOOLS);
 

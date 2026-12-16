@@ -1,19 +1,20 @@
 import type { Message } from "../../providers/index.ts";
 import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
-import { findToolNameForCallId } from "./toolCallLookup.ts";
+import { SNIP_PREFIX } from "./snip.ts";
+import { describeToolCall } from "./toolCallLookup.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
-const DEFAULT_THRESHOLD = 0.42;
-const DEFAULT_HOT_TAIL = 6;
-const DEFAULT_MIN_BYTES = 1024;
+const DEFAULT_THRESHOLD = 0.75;
+const DEFAULT_HOT_TAIL = 30;
+const DEFAULT_MIN_BYTES = 4096;
 
 export const MICROCOMPACT_PREFIX = "[microcompacted:";
 
-const stubFor = (toolName: string, callId: string, originalChars: number): string =>
-    `${MICROCOMPACT_PREFIX} tool=${toolName}, id=${callId}, size≈${originalChars}B]`;
+const stubFor = (what: string, originalChars: number): string =>
+    `${MICROCOMPACT_PREFIX} ${what}, ${originalChars} chars — old result dropped to save context; run it again if you need it]`;
 
 const isAlreadyShaped = (content: string): boolean =>
-    content.startsWith("[snipped:") || content.startsWith(MICROCOMPACT_PREFIX);
+    content.startsWith(SNIP_PREFIX) || content.startsWith(MICROCOMPACT_PREFIX);
 
 // Truncates every old tool result outside the hot tail whose content exceeds
 // minBytes. Broader and shallower than Snip: replaces the body wholesale with
@@ -46,11 +47,10 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
         if (isAlreadyShaped(m.content)) continue;
 
         const oldSize = estimateMessageTokens(m);
-        const toolName = findToolNameForCallId(state.history, m.tool_call_id) ?? "unknown";
         const stub: Message = {
             role: "tool",
             tool_call_id: m.tool_call_id,
-            content: stubFor(toolName, m.tool_call_id, m.content.length),
+            content: stubFor(describeToolCall(state.history, m.tool_call_id), m.content.length),
         };
         state.history[i] = stub;
         freed += oldSize - estimateMessageTokens(stub);

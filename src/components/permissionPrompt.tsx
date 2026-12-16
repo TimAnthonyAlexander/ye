@@ -1,10 +1,11 @@
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, useStdout } from "ink";
 import {
     deriveAlwaysRule,
     type PermissionPromptPayload,
     type PromptResponse,
 } from "../permissions/index.ts";
 import { prettyPath } from "../ui/path.ts";
+import { cellWidth } from "../ui/textWidth.ts";
 import { theme } from "../ui/theme.ts";
 
 interface PermissionPromptProps {
@@ -49,7 +50,31 @@ export const renderArgs = (name: string, args: unknown): string => {
 
 const truncate = (s: string, max = 200): string => (s.length > max ? `${s.slice(0, max)}…` : s);
 
+// Rows the plan prompt needs besides the plan (border, header, path, gaps, the
+// y/n line) plus what App draws around it: the tool line above, the status
+// bar and the plan usage block below. Generous on purpose, since wrapping is
+// estimated: a plan that does not fit loses its tail here, where it says so,
+// rather than its header to the frame cap.
+const PLAN_CHROME_ROWS = 16;
+
+// The plan's leading lines that fit in `maxRows` terminal rows at `width`,
+// with a closing line counting what was left out.
+export const fitPlan = (plan: string, width: number, maxRows: number): string => {
+    const lines = plan.split("\n");
+    const kept: string[] = [];
+    let used = 0;
+    for (const line of lines) {
+        const rows = Math.max(1, Math.ceil(cellWidth(line) / Math.max(1, width)));
+        if (used + rows > maxRows - 1) break;
+        kept.push(line);
+        used += rows;
+    }
+    if (kept.length === lines.length) return plan;
+    return `${kept.join("\n")}\n… ${lines.length - kept.length} more lines`;
+};
+
 export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) => {
+    const { stdout } = useStdout();
     const always = payload.reason === "tool_use" ? deriveAlwaysRule(payload.toolCall) : null;
 
     useInput((input, key) => {
@@ -67,11 +92,11 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
 
     if (payload.reason === "exit_plan_mode") {
         const planText = (payload.toolCall.args as { plan?: string } | null)?.plan ?? "";
-        const MAX_PLAN_CHARS = 8000;
-        const planDisplay =
-            planText.length > MAX_PLAN_CHARS
-                ? `${planText.slice(0, MAX_PLAN_CHARS)}\n\n… (${planText.length - MAX_PLAN_CHARS} more chars — full plan in the saved file)`
-                : planText;
+        const planDisplay = fitPlan(
+            planText,
+            (stdout?.columns ?? 80) - 4,
+            Math.max(3, (stdout?.rows ?? 24) - PLAN_CHROME_ROWS),
+        );
         return (
             <Box
                 flexDirection="column"

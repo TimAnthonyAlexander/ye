@@ -162,6 +162,7 @@ export const BashTool: Tool = {
         "Execute a shell command via the system shell (`sh -c` on macOS/Linux, `cmd.exe /c` on Windows). Default 120s timeout, max 900s (15 min) via the optional `timeout` arg (ms); " +
         "background tasks default to the 900s maximum instead. " +
         "Do NOT use this to start dev servers, watchers, or any command that runs indefinitely — those will hang the turn until timeout. " +
+        "Never use this to change a file (`sed -i`, `perl -i`, scripts that write files, heredocs, `>` redirects): every file change goes through Edit or Write. " +
         "For long-running commands (builds, test suites, installs), set `run_in_background: true` to start the command as a background task and continue working while it runs. " +
         "Its output is then delivered to you automatically in a system-reminder when it finishes, even while you are idle — so end your turn and wait rather than checking on it. " +
         "BashOutput reads a running task's partial output when you need it to decide something you cannot defer (never to check whether it is done); KillShell stops a task. " +

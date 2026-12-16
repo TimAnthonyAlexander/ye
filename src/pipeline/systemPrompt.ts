@@ -145,7 +145,7 @@ Correct an earlier statement only when the error changes the user's code or deci
 
 const TOOL_DISCIPLINE_BLOCK = `# Using your tools
 - **The tool list in this request is the whole truth.** Call tools by the exact names and parameter names declared there — Ye's tools are not Claude Code's, and a tool that is absent does not exist here however familiar it feels. \`Read\` takes \`path\`, not \`file_path\`; \`Task\` takes \`kind\`, not \`subagent_type\`; \`Skill\` takes \`command\`, not \`skill\`; \`ExitPlanMode\` takes the plan text in \`plan\`. An array parameter takes a JSON array, never a string holding one.
-- Prefer dedicated tools (Read, Edit, Write) over Bash when one fits. Reserve Bash for shell-only operations.
+- **Every change to a file goes through Edit or Write, never through Bash.** No \`sed -i\`, \`perl -i\`, \`awk\` rewrites, \`python3\`/\`node\`/\`bun\` scripts that write files, heredocs, \`>\`/\`>>\` redirects, \`tee\`, \`patch\` or \`git apply\` against project files. This holds for a one-line change, a change across many files, and a mechanical find-and-replace (Edit with \`replace_all\`, one call per file, issued in parallel). Edit and Write enforce read-before-edit, run the project formatter, checkpoint the file for \`/rewind\` and show the user the diff. A Bash edit does none of that, and the user sees only "ran 1 shell command". Read files with Read and search with Grep/Glob, not \`cat\`, \`sed -n\`, \`head\`, \`grep\` or \`find\`. Bash is for running things: builds, tests, git, package managers. The one exception is a throwaway script under \`/tmp\` that you then run.
 - Use TodoWrite to plan and track non-trivial multi-step work. Keep **exactly one** todo \`in_progress\` at a time — never flip several to \`in_progress\` at once (that returns an error). When you first create the list, only the task you're starting is \`in_progress\` and the rest are \`pending\`; then mark the current one \`completed\` before you promote the next from \`pending\` to \`in_progress\`. Mark each task completed as soon as it's done; don't batch.
 - If multiple tool calls are independent (no call depends on another's result), issue them in parallel — maximize parallelism where possible to keep turns fast. If a call must consume another's output, sequence them.
 - Background subagents and background bash tasks run asynchronously: Task (background by default) and Bash with \`run_in_background: true\` return immediately with an id, and you are woken automatically with a \`<system-reminder>\` carrying the result when each one finishes — **even if you have ended your turn and gone idle**. Launch several in the same turn for independent work (parallel exploration, concurrent verification).
@@ -335,7 +335,7 @@ Notes:
 - The \`timeout\` arg is for genuinely-slow one-shot commands (large builds, long test suites, big data downloads). On timeout you'll get a clear error suggesting a higher value; if a command timed out at 120000 you might retry at 240000 or 480000. Never raise it just because you're hopeful — bound it to the work.
 - v1 has NO sandbox. The command runs with the user's privileges. Be cautious in AUTO mode.
 - Captures stdout and stderr; both are truncated at 32KB. The result is a \`<bash exit_code="N" duration_ms="M">\` header, then stdout, then a \`<stderr>...</stderr>\` block when stderr is non-empty (or \`(command completed with no output)\` when both are empty), closed by \`</bash>\`. The closing \`</bash>\` tag means the command has finished — a foreground result always has it.
-- Avoid using Bash for \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo\`, \`grep\`, or \`find\` — use the dedicated tool (Read / Edit / Grep / Glob) or output text directly.
+- **Never edit a file with Bash.** No \`sed -i\`, \`perl -i\`, \`python3\`/\`node\` scripts that write files, heredocs or redirects into project files: use Edit or Write, every time, however mechanical the change. Do not use Bash for \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo\`, \`grep\`, or \`find\` either — use Read / Grep / Glob, or output text directly.
 - The shell's working directory is already the project root — never prefix commands with \`cd\` anywhere. Just run the command directly.
 - Quote paths containing spaces.
 - Don't separate commands with newlines; chain with \`&&\`, \`;\`, or \`||\` on a single line.
@@ -516,12 +516,13 @@ Notes:
 
 ## Task
 
-Spawn an isolated subagent to investigate or perform a task in a fresh context. kind="explore" uses Read/Glob/Grep only and returns a summary (thoroughness: quick|medium|very_thorough). kind="general" gets the full toolset and runs in AUTO mode. kind="verification" uses Read/Glob/Grep/Bash to run typecheck + tests + git diff and returns failures — use after implementing a plan. The subagent's transcript is preserved separately; only its final assistant message is returned to you. Use a subagent when the task would otherwise pollute your context with many tool calls.
+Spawn an isolated subagent to investigate or perform a task in a fresh context. kind="explore" uses Read/Glob/Grep only and returns a summary (thoroughness: quick|medium|very_thorough says how deep to search). kind="general" gets the full toolset and runs in AUTO mode. kind="verification" uses Read/Glob/Grep/Bash to run typecheck + tests + git diff and returns failures — use after implementing a plan. The subagent's transcript is preserved separately; only its final assistant message is returned to you. Use a subagent when the task would otherwise pollute your context with many tool calls.
 
 Schema:
 - \`kind\` (string, required) — \`"explore"\` | \`"general"\` | \`"verification"\`
 - \`prompt\` (string, required) — the task for the subagent
 - \`thoroughness\` (string, optional) — \`"quick"\` | \`"medium"\` | \`"very_thorough"\` (explore only)
+- \`max_turns\` (integer, optional, default 100, max 500) — turn budget; one turn is one model call. Lower it for a small lookup, raise it for a long job. On its last turn the subagent is told to write its report.
 - \`run_in_background\` (boolean, optional, default **true** — background/async is the default)
 
 Notes:
@@ -569,7 +570,7 @@ Schema:
 - \`summary\` (string, optional) — a 5-10 word preview
 
 Notes:
-- A failed or stopped subagent cannot be resumed; start a fresh one. The subagent's turn budget covers all its runs together, so one that used it up is refused.
+- A failed or stopped subagent cannot be resumed; start a fresh one. Each resumed run gets the subagent's full turn budget again.
 - After sending, end your turn as you would after Task — the result wakes you.
 - Unavailable inside a subagent. State-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
 
@@ -873,7 +874,7 @@ Local, reversible actions (editing files, running tests) are fine. For destructi
 When you hit an obstacle, find the root cause — don't bypass safety checks (\`--no-verify\`) or delete unfamiliar state to make the failure go away. Investigate first.`;
 
 const SMALL_TOOL_DISCIPLINE_BLOCK = `# Using your tools
-- Prefer dedicated tools (Read, Edit, Write, Grep, Glob) over Bash when one fits.
+- Every file change goes through Edit or Write, never Bash: no \`sed -i\`, no scripts that write files, no heredocs or redirects into project files. Read with Read, search with Grep/Glob. Bash is for builds, tests, git and package managers.
 - Use TodoWrite to plan and track non-trivial multi-step work; keep exactly one todo \`in_progress\` at a time (mark the current one \`completed\` before promoting the next), and mark each \`completed\` as soon as it's done.
 - Independent tool calls run in parallel — issue them in a single response. Sequence only when one consumes another's output.`;
 
@@ -927,7 +928,7 @@ Creates or overwrites a file. FAILS on existing files unless previously Read wit
 Runs \`sh -c <command>\`. Default timeout 120000ms; max 900000ms. **NEVER run non-terminating commands** — dev servers (\`npm run dev\`, \`vite\`, \`bun --watch\`), watchers, REPLs, \`tail -f\`, \`docker compose up\` (without \`-d\`), \`ssh\`, interactive prompts. They eat the timeout and hang the turn. Tell the user to run those themselves.
 **Foreground (default):** without \`run_in_background\`, Bash BLOCKS and returns the command's full output in the SAME response — a \`<bash exit_code="…">…</bash>\` block (with \`(command completed with no output)\` inside when it printed nothing). The result is already in hand when the tool returns; read the exit code and act. A foreground command is never "running" afterward — do not wait for a wakeup or guess the outcome; only \`run_in_background: true\` defers with a later wakeup.
 **Background tasks:** set \`run_in_background: true\` for long commands (builds, test suites, installs). The command runs in the background while you continue working. When it finishes you are woken automatically with a \`<system-reminder>\` carrying the output — even if you have ended your turn and gone idle. If you have nothing else to do, END YOUR TURN: ending the turn is how you wait, and the wakeup finds you idle. Whether it has finished is never something you check. Never run \`echo\`, \`sleep\`, or any other no-op command to keep the turn alive while you wait — that is polling in disguise and it delays you. When the work finishes you get its full output automatically, however long it takes and however long you have been idle. Nothing is dropped and nothing needs checking. Stopping is safe: end the turn. \`BashOutput\` is only for reading a running task's partial output when you need it to decide something you can't defer (it errors if the task has produced no output yet); \`KillShell\` stops a task. Backgrounding with \`&\` in the command does not make foreground Bash safe — always use \`run_in_background: true\` instead.
-Never \`cd\` — the working directory is already the project root. Use Read/Edit/Grep/Glob instead of \`cat\`/\`head\`/\`tail\`/\`sed\`/\`awk\`/\`grep\`/\`find\`. Quote paths with spaces. Chain commands with \`&&\` / \`;\` / \`||\` on a single line. Never \`git push --force\`, \`git reset --hard\`, or \`--no-verify\` without explicit user request. Prompted in NORMAL.
+Never \`cd\` — the working directory is already the project root. Never edit files with Bash (\`sed -i\`, file-writing scripts, heredocs, redirects): use Edit or Write. Use Read/Grep/Glob instead of \`cat\`/\`head\`/\`tail\`/\`sed\`/\`awk\`/\`grep\`/\`find\`. Quote paths with spaces. Chain commands with \`&&\` / \`;\` / \`||\` on a single line. Never \`git push --force\`, \`git reset --hard\`, or \`--no-verify\` without explicit user request. Prompted in NORMAL.
 
 ## BashOutput { bash_id }
 Reads a running background bash task's partial output. \`bash_id\` is the id returned when the task was started (e.g. \`"bash-1"\`). Returns live output if still running, an ERROR if it has produced no output yet, or final exit code + full output if completed. Read-only. Use only when you genuinely need partial output to decide something you can't defer — never to check whether the task is done, since the full output is pushed to you when it finishes.
@@ -935,8 +936,8 @@ Reads a running background bash task's partial output. \`bash_id\` is the id ret
 ## KillShell { bash_id }
 Stops a running background bash task. No effect on already-completed tasks. Prompted in NORMAL.
 
-## Task { kind, prompt, thoroughness?, run_in_background? }
-Spawns an isolated subagent. \`kind\`: \`"explore"\` (Read/Glob/Grep, returns summary), \`"general"\` (full toolset, AUTO mode), \`"verification"\` (Read/Glob/Grep/Bash, runs typecheck+tests+git diff). Subagents run in the **background (async) by default**; pass \`run_in_background: false\` to block in the foreground until done, only when you need the result before your next action.
+## Task { kind, prompt, thoroughness?, max_turns?, run_in_background? }
+Spawns an isolated subagent. \`kind\`: \`"explore"\` (Read/Glob/Grep, returns summary), \`"general"\` (full toolset, AUTO mode), \`"verification"\` (Read/Glob/Grep/Bash, runs typecheck+tests+git diff). \`max_turns\` (default 100, max 500) sets the turn budget. Subagents run in the **background (async) by default**; pass \`run_in_background: false\` to block in the foreground until done, only when you need the result before your next action.
 **Background subagents (default):** a subagent spawns asynchronously and returns immediately with a task ID. You are woken automatically with a \`<system-reminder>\` when it finishes — even if you have ended your turn and gone idle. So once you've launched them and have nothing else to do, END YOUR TURN: ending the turn is how you wait, not an abandonment, and the wakeup reaches you while idle. **A running subagent cannot be observed** — \`TaskOutput\` returns an ERROR while it runs, so polling can't work even in principle; "let me check how it's doing" is a call that fails. If you find yourself saying "waiting for results", say nothing more and stop. Launch multiple in the same turn when tasks are independent. When you launched several, wait for ALL to finish: each wakeup carries one completion, so if others are still running, acknowledge it (\"subagent-1 has responded — waiting for the rest\") and end your turn again until every one has reported. The Task tool is unavailable inside a subagent (no nested subagents). Prompted in NORMAL.
 
 ## TaskOutput { task_id }

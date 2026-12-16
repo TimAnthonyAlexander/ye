@@ -29,6 +29,8 @@ export type ChatItem =
           readonly id: string;
           readonly role: "user" | "assistant";
           readonly content: string;
+          // A later paragraph of the assistant reply in the item before it.
+          readonly continues?: true;
       }
     | { readonly kind: "system"; readonly id: string; readonly content: string }
     | { readonly kind: "toolCall"; readonly entry: ToolCallEntry }
@@ -46,6 +48,9 @@ export type ChatItem =
 interface ChatProps {
     readonly items: readonly ChatItem[];
     readonly streamingText: string;
+    // True once an earlier paragraph of the reply being streamed is in
+    // scrollback, so the rest continues it without a second bullet.
+    readonly streamingContinues: boolean;
     readonly streaming: boolean;
     // Index up to which `items` are eligible for Static (scrollback) commit.
     // Advanced by App as runs end; never shrunk except on rotateSession.
@@ -73,6 +78,7 @@ interface RenderItemProps {
 // is what we want; messages and system items never mutate after creation.
 export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) => {
     if (item.kind === "message") {
+        if (item.continues) return <AssistantLine content={item.content} continues />;
         return <MessageView message={{ role: item.role, content: item.content }} />;
     }
     if (item.kind === "system") {
@@ -195,7 +201,14 @@ export const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
     </Box>
 );
 
-const ChatInner = ({ items, streamingText, streaming, committedCount, verbose }: ChatProps) => {
+const ChatInner = ({
+    items,
+    streamingText,
+    streamingContinues,
+    streaming,
+    committedCount,
+    verbose,
+}: ChatProps) => {
     // Stable commit boundary: items[0..committedCount) are eligible for Ink's
     // <Static> (scrollback). Static is append-only — re-rendering a previously
     // rendered item is a no-op — so we hold the boundary back until the
@@ -265,7 +278,7 @@ const ChatInner = ({ items, streamingText, streaming, committedCount, verbose }:
                 ))}
                 {showStreamingText ? (
                     <Box marginTop={afterTool ? 1 : 0}>
-                        <AssistantLine content={streamingText} />
+                        <AssistantLine content={streamingText} continues={streamingContinues} />
                     </Box>
                 ) : showThinking ? (
                     <Thinking />

@@ -43,16 +43,16 @@ describe("idle compaction", () => {
 
     test("I2 the floor is 200K or the compaction trigger, whichever is lower", () => {
         expect(idleCompactFloor(config(), 1_000_000)).toBe(DEFAULT_IDLE_COMPACT_MIN_TOKENS);
-        expect(idleCompactFloor(config(), 200_000)).toBe(100_000);
+        expect(idleCompactFloor(config(), 100_000)).toBe(80_000);
         expect(idleCompactFloor(config({ threshold: 0.8, idleMinTokens: 50_000 }), 128_000)).toBe(
             50_000,
         );
     });
 
     test("I3 runs only at or above the floor", () => {
-        // estimateTokens is chars/4: 400K chars ~ 100K tokens, the floor for a 200K window.
-        expect(shouldIdleCompact(stateWith(400_000, 200_000), config())).toBe(true);
-        expect(shouldIdleCompact(stateWith(300_000, 200_000), config())).toBe(false);
+        // estimateTokens is chars/4: 320K chars ~ 80K tokens, the floor for a 100K window.
+        expect(shouldIdleCompact(stateWith(320_000, 100_000), config())).toBe(true);
+        expect(shouldIdleCompact(stateWith(300_000, 100_000), config())).toBe(false);
         expect(
             shouldIdleCompact(
                 stateWith(400_000, 200_000),

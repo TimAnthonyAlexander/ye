@@ -542,7 +542,7 @@ describe("message", () => {
         await rm(dir, { recursive: true, force: true });
     });
 
-    test("M4 an agent that spent its whole turn budget is not resumed", () => {
+    test("M4 an agent that spent its whole turn budget is still resumed", () => {
         const mgr = getBackgroundSubagentManager(sid);
         const id = mgr.start({ kind: "general", prompt: "go" }, ctx);
         const task = mgr.poll(id)!;
@@ -551,9 +551,9 @@ describe("message", () => {
         task.transcriptPath = "/tmp/none.jsonl";
         task.turnCount = task.resolved.maxTurns;
         const result = mgr.message(id, "more", ctx);
-        expect(result.ok).toBe(false);
-        if (!result.ok) expect(result.error).toContain("maxTurns.subagent");
-        expect(task.status).toBe("completed");
+        expect(result.ok).toBe(true);
+        expect(mgr.poll(id)!.status).toBe("running");
+        mgr.kill(id);
     });
 
     test("M4b a finished agent whose result is not yet drained is not resumed", () => {

@@ -101,7 +101,7 @@ describe("editFor", () => {
 describe("ensureInvariants", () => {
     test("a partial block gets the keys the validator demands", () => {
         const out = ensureInvariants({ maxTurns: { master: 40 } });
-        expect(out["maxTurns"]).toEqual({ master: 40, subagent: 25 });
+        expect(out["maxTurns"]).toEqual({ master: 40, subagent: 100 });
     });
 
     test("permissions gets a defaultMode and a rules array", () => {
@@ -116,7 +116,7 @@ describe("ensureInvariants", () => {
     test("compact gets its threshold", () => {
         expect(ensureInvariants({ compact: { snipFloor: 0.4 } })["compact"]).toEqual({
             snipFloor: 0.4,
-            threshold: 0.5,
+            threshold: 0.8,
         });
     });
 
@@ -175,8 +175,8 @@ describe("applyConfigEdits", () => {
         const config = validateConfig(await readJson());
         expect(config.permissions?.defaultMode).toBe("AUTO");
         expect(config.permissions?.rules).toEqual([]);
-        expect(config.maxTurns).toEqual({ master: 40, subagent: 25 });
-        expect(config.compact?.threshold).toBe(0.5);
+        expect(config.maxTurns).toEqual({ master: 40, subagent: 100 });
+        expect(config.compact?.threshold).toBe(0.8);
         expect(config.compact?.snipFloor).toBe(0.4);
     });
 
