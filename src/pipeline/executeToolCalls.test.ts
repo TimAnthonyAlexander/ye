@@ -274,6 +274,7 @@ describe("parallel execution", () => {
             type: "tool.end",
             id: "b1",
             result: { ok: false, error: "parallel blocked" },
+            refusal: "blocked",
         });
     });
 
@@ -439,6 +440,7 @@ describe("permission gate — deny", () => {
         expect(ends[0]).toMatchObject({
             id: "d1",
             result: { ok: false, error: "blocked by rule" },
+            refusal: "denied",
         });
 
         expect(deps.state.history.length).toBe(1);
@@ -500,6 +502,7 @@ describe("permission gate — prompt", () => {
         expect(ends[0]).toMatchObject({
             id: "pt1",
             result: { ok: false, error: "User denied this action." },
+            refusal: "denied",
         });
 
         expect(deps.state.history.length).toBe(1);
@@ -697,6 +700,7 @@ describe("PreToolUse hook block", () => {
         expect(ends[0]).toMatchObject({
             id: "h1",
             result: { ok: false, error: "not allowed by hook" },
+            refusal: "blocked",
         });
 
         expect(deps.state.history.length).toBe(1);
@@ -804,6 +808,7 @@ describe("normal execution", () => {
             id: "ft1",
             result: { ok: false, error: "something went wrong" },
         });
+        expect(ends[0]).not.toHaveProperty("refusal");
     });
 });
 

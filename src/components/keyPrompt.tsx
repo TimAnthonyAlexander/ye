@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from "ink";
 import { useState } from "react";
 import type { KeyPromptPayload } from "../providers/index.ts";
+import { theme } from "../ui/theme.ts";
 
 interface KeyPromptProps {
     readonly payload: KeyPromptPayload;
@@ -60,16 +61,16 @@ export const KeyPrompt = ({ payload, onRespond }: KeyPromptProps) => {
         <Box
             flexDirection="column"
             borderStyle="round"
-            borderColor="cyan"
+            borderColor={theme.accent}
             paddingX={1}
             marginBottom={1}
         >
-            <Text bold color="cyan">
+            <Text bold color={theme.accent}>
                 {payload.title}
             </Text>
             <Text dimColor>{payload.description}</Text>
             <Box marginTop={1}>
-                <Text color="cyan">›</Text>
+                <Text color={theme.accent}>›</Text>
                 <Text> {MASK_CHAR.repeat(buffer.length)}</Text>
                 <Text inverse> </Text>
             </Box>

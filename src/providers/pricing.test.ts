@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeCostUsd, lookupPricing } from "./pricing.ts";
+import { apiEquivalentCostUsd, computeCostUsd, lookupPricing } from "./pricing.ts";
 
 describe("lookupPricing", () => {
     test("anthropic models resolve", () => {
@@ -89,5 +89,29 @@ describe("computeCostUsd", () => {
             outputTokens: 1000,
         });
         expect(c).toBeUndefined();
+    });
+});
+
+describe("apiEquivalentCostUsd", () => {
+    const usage = {
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+    };
+
+    test("a dario Claude id prices as the API id, [1m] label and all", () => {
+        expect(apiEquivalentCostUsd("dario", "claude-opus-5-5", usage)).toBe(4);
+        expect(apiEquivalentCostUsd("dario", "claude-opus-5-5[1m]", usage)).toBe(4);
+    });
+
+    test("a dario ChatGPT id prices as the OpenAI id", () => {
+        expect(apiEquivalentCostUsd("dario-openai", "codex:gpt-6.2-sol", usage)).toBe(2);
+        expect(apiEquivalentCostUsd("dario-openai", "gpt-6.2-sol", usage)).toBe(2);
+    });
+
+    test("metered providers and unknown models have no equivalent", () => {
+        expect(apiEquivalentCostUsd("anthropic", "claude-opus-5-5", usage)).toBeUndefined();
+        expect(apiEquivalentCostUsd("dario", "claude-unknown", usage)).toBeUndefined();
     });
 });

@@ -21,6 +21,7 @@ import type {
     RecoveryFallbackModel,
     RoutingStrategy,
     SuggestionsConfig,
+    UiConfig,
     VerifyConfig,
     WebSearchBrowser,
     WebSearchFallback,
@@ -725,6 +726,20 @@ const validateSuggestionsConfig = (value: unknown): SuggestionsConfig => {
     return out;
 };
 
+const validateUiConfig = (value: unknown): UiConfig => {
+    if (!isObject(value)) {
+        throw new ConfigValidationError("ui must be an object");
+    }
+    const out: { showApiEquivalentCost?: boolean } = {};
+    if (value.showApiEquivalentCost !== undefined) {
+        out.showApiEquivalentCost = validateBoolean(
+            "ui.showApiEquivalentCost",
+            value.showApiEquivalentCost,
+        );
+    }
+    return out;
+};
+
 const validateLspServerConfig = (path: string, value: unknown): LspServerConfig => {
     if (!isObject(value)) {
         throw new ConfigValidationError(`${path} must be an object`);
@@ -798,6 +813,7 @@ export const validateConfig = (raw: unknown): Config => {
         ...(raw.suggestions !== undefined
             ? { suggestions: validateSuggestionsConfig(raw.suggestions) }
             : {}),
+        ...(raw.ui !== undefined ? { ui: validateUiConfig(raw.ui) } : {}),
         ...(raw.lsp !== undefined ? { lsp: validateLspConfig(raw.lsp) } : {}),
         ...(raw.autoDetect !== undefined
             ? { autoDetect: validateBoolean("autoDetect", raw.autoDetect) }

@@ -1,0 +1,318 @@
+import { describe, expect, test } from "bun:test";
+import { advanceClock, AnimationClockProvider } from "../ui/clock.ts";
+import { mountFrame, renderFrame } from "../ui/renderFrame.ts";
+import { Chat, type ChatItem } from "./chat.tsx";
+import { ToolCallView, type ToolCallEntry } from "./toolCall.tsx";
+
+const ANSI = new RegExp("\\u001b\\[[0-9;]*m", "g");
+const plain = (s: string): string => s.replace(ANSI, "");
+
+const chat = (items: readonly ChatItem[], columns = 80, verbose = false): string[] =>
+    plain(
+        renderFrame(
+            <Chat
+                items={items}
+                streamingText=""
+                streaming={false}
+                committedCount={items.length}
+                verbose={verbose}
+            />,
+            columns,
+        ),
+    )
+        .split("\n")
+        .map((l) => l.trimEnd());
+
+const tool = (id: string, name: string, args: unknown, extra: Partial<ToolCallEntry> = {}) =>
+    ({ kind: "toolCall", entry: { id, name, args, status: "done", ...extra } }) as ChatItem;
+
+const view = (entry: ToolCallEntry, columns: number, verbose = false): string[] =>
+    plain(renderFrame(<ToolCallView entry={entry} verbose={verbose} />, columns))
+        .split("\n")
+        .map((l) => l.trimEnd())
+        .filter((l) => l.length > 0);
+
+describe("Chat spacing", () => {
+    test("tool lines stack tight and prose gets a blank line before it", () => {
+        const lines = chat([
+            { kind: "message", id: "u", role: "user", content: "go" },
+            tool("1", "Bash", { command: "ls" }),
+            tool("2", "Edit", { path: "/tmp/a.ts" }, { status: "error" }),
+            { kind: "message", id: "a", role: "assistant", content: "done" },
+        ]);
+        const first = lines.findIndex((l) => l.includes("Bash · ls"));
+        expect(lines[first + 1]).toContain("Edit · /tmp/a.ts");
+        expect(lines[first + 2]).toBe("");
+        expect(lines[first + 3]).toContain("done");
+    });
+
+    test("a short think folds into the next tool line", () => {
+        const lines = chat([
+            {
+                kind: "thinking",
+                id: "k",
+                content: "hmm",
+                status: "done",
+                startedAt: 0,
+                elapsedMs: 5200,
+            },
+            tool("1", "Bash", { command: "ls" }),
+        ]);
+        expect(lines.some((l) => l.includes("Thought"))).toBe(false);
+        expect(lines.find((l) => l.includes("Bash"))).toContain("Bash · ls · 5s thought");
+    });
+
+    test("verbose shows the think and its text", () => {
+        const lines = chat(
+            [
+                {
+                    kind: "thinking",
+                    id: "k",
+                    content: "weighing options",
+                    status: "done",
+                    startedAt: 0,
+                    elapsedMs: 300,
+                },
+                tool("1", "Bash", { command: "ls" }),
+            ],
+            80,
+            true,
+        );
+        expect(lines.some((l) => l.includes("✻ Thought"))).toBe(true);
+        expect(lines.some((l) => l.includes("Thought for 0s"))).toBe(false);
+        expect(lines.some((l) => l.includes("weighing options"))).toBe(true);
+    });
+});
+
+const think = (id: string, elapsedMs: number): ChatItem => ({
+    kind: "thinking",
+    id,
+    content: "hmm",
+    status: "done",
+    startedAt: 0,
+    elapsedMs,
+});
+
+describe("Chat runs", () => {
+    const run: ChatItem[] = [
+        { kind: "message", id: "u", role: "user", content: "go" },
+        think("k1", 3000),
+        tool("1", "Read", { path: "/x/a.ts" }),
+        think("k2", 4000),
+        tool("2", "Grep", { pattern: "foo" }),
+        tool("3", "Read", { path: "/x/b.ts" }),
+        tool("4", "Edit", { path: "/x/a.ts" }, { status: "error" }),
+    ];
+
+    test("a finished run is one line with its thinking summed", () => {
+        const lines = chat(run).filter((l) => l.length > 0);
+        expect(lines.slice(1)).toEqual([
+            "✓ Read 2 files · searched 1 pattern · 7s thought · ctrl+o",
+            "✗ Edit · /x/a.ts",
+        ]);
+    });
+
+    test("Ctrl+O expands the run into its calls", () => {
+        const lines = chat(run, 80, true);
+        expect(lines.some((l) => l.startsWith("✓ Read · /x/a.ts"))).toBe(true);
+        expect(lines.some((l) => l.startsWith("✓ Grep · foo"))).toBe(true);
+        expect(lines.some((l) => l.includes("Read 2 files"))).toBe(false);
+    });
+
+    test("a run in progress names the running call", () => {
+        const items: ChatItem[] = [
+            tool("1", "Read", { path: "/x/a.ts" }),
+            tool("2", "Bash", { command: "bun test" }, { status: "running" }),
+        ];
+        const lines = plain(
+            renderFrame(
+                <Chat
+                    items={items}
+                    streamingText=""
+                    streaming={true}
+                    committedCount={0}
+                    verbose={false}
+                />,
+                80,
+            ),
+        )
+            .split("\n")
+            .filter((l) => l.trim().length > 0);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^. Running bun test… · Read 1 file · ran 1 shell command$/);
+    });
+
+    test("a summary is cut to the width", () => {
+        const items: ChatItem[] = [
+            tool("1", "Read", {}),
+            tool("2", "Grep", {}),
+            tool("3", "Glob", {}),
+            tool("4", "Bash", {}),
+            tool("5", "WebFetch", {}),
+        ];
+        const lines = chat(items, 40).filter((l) => l.length > 0);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]!.length).toBeLessThanOrEqual(40);
+        expect(lines[0]).toEndWith("… · ctrl+o");
+    });
+});
+
+describe("ToolCallView", () => {
+    test("the argument is cut so the size stays on one line", () => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Read",
+                args: { path: `/very/long/${"segment/".repeat(10)}file.ts` },
+                status: "done",
+                result: { ok: true, value: '<read path="/x" lines="412" range="1-412">' },
+            },
+            50,
+        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^✓ Read · \/very.*… · 412 lines$/);
+        expect(lines[0]!.length).toBeLessThanOrEqual(50);
+    });
+
+    test.each([
+        [undefined, "✗"],
+        ["denied", "⊘"],
+        ["blocked", "⊗"],
+    ] as const)("a %s failure is one header and one error line with %s", (refusal, glyph) => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Bash",
+                args: { command: "rm -rf build" },
+                status: "error",
+                result: { ok: false, error: `${"reason ".repeat(30)}\nsecond line` },
+                ...(refusal !== undefined ? { refusal } : {}),
+            },
+            60,
+        );
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toBe(`${glyph} Bash · rm -rf build`);
+        expect(lines[1]).toEndWith("… · ctrl+o");
+        expect(lines[1]!.length).toBeLessThanOrEqual(60);
+    });
+
+    test("an Edit shows +N −M and caps its diff with an explicit marker", () => {
+        const oldStr = Array.from({ length: 30 }, (_, i) => `old line ${i}`).join("\n");
+        const newStr = Array.from({ length: 30 }, (_, i) => `new line ${i}`).join("\n");
+        const entry: ToolCallEntry = {
+            id: "1",
+            name: "Edit",
+            args: { path: "/tmp/a.ts", old_string: oldStr, new_string: newStr },
+            status: "done",
+            result: { ok: true, value: "ok" },
+        };
+        const collapsed = view(entry, 80);
+        expect(collapsed[0]).toEndWith("+30 −30");
+        expect(collapsed.at(-1)).toBe("… 40 more lines · ctrl+o");
+        const verbose = view(entry, 80, true);
+        expect(verbose.some((l) => l.includes("more lines"))).toBe(false);
+        expect(verbose.filter((l) => l.startsWith("- old line")).length).toBe(30);
+    });
+
+    test("a CJK argument is cut in cells and the line stays one row", () => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Read",
+                args: {
+                    path: "/tmp/日本語のファイル名がとても長い場合のテスト/日本語のファイル.ts",
+                },
+                status: "done",
+                result: { ok: true, value: '<read path="x" lines="10" range="1-10">' },
+            },
+            40,
+        );
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/^✓ Read · .*… · 10 lines$/);
+        expect(Bun.stringWidth(lines[0]!)).toBeLessThanOrEqual(40);
+    });
+
+    test("a replace_all Edit counts every occurrence it replaced", () => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Edit",
+                args: {
+                    path: "/tmp/a.ts",
+                    old_string: "foo",
+                    new_string: "bar",
+                    replace_all: true,
+                },
+                status: "done",
+                result: { ok: true, value: '<edit replacements="12" line="3">\n     3\tbar' },
+            },
+            80,
+        );
+        expect(lines[0]).toEndWith("+12 −12");
+    });
+
+    test("a running call past 1000s keeps its line on one row", async () => {
+        const realNow = Date.now;
+        const start = realNow();
+        let offset = 0;
+        Date.now = () => start + offset;
+        try {
+            const mounted = mountFrame(
+                <AnimationClockProvider>
+                    <ToolCallView
+                        entry={{
+                            id: "1",
+                            name: "Bash",
+                            args: { command: `sleep 5000 && ${"echo done; ".repeat(10)}` },
+                            status: "running",
+                        }}
+                        verbose={false}
+                    />
+                </AnimationClockProvider>,
+                60,
+            );
+            await Bun.sleep(0);
+            offset = 12_345_000;
+            advanceClock();
+            await Bun.sleep(0);
+            const lines = plain(mounted.frame())
+                .split("\n")
+                .map((l) => l.trimEnd())
+                .filter((l) => l.length > 0);
+            mounted.unmount();
+            expect(lines).toHaveLength(1);
+            expect(lines[0]).toContain("(12345s) Bash · sleep");
+            expect(Bun.stringWidth(lines[0]!)).toBeLessThanOrEqual(60);
+        } finally {
+            Date.now = realNow;
+        }
+    });
+
+    test("a Write over an existing file shows its stat", () => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Write",
+                args: { path: "/tmp/a.ts", content: "x" },
+                status: "done",
+                result: { ok: true, value: { bytes: 1, added: 5, removed: 2 } },
+            },
+            80,
+        );
+        expect(lines[0]).toEndWith("+5 −2");
+    });
+
+    test("a non-zero Bash exit is shown", () => {
+        const lines = view(
+            {
+                id: "1",
+                name: "Bash",
+                args: { command: "false" },
+                status: "done",
+                result: { ok: true, value: '<bash exit_code="1" duration_ms="3">\n</bash>' },
+            },
+            80,
+        );
+        expect(lines[0]).toBe("✓ Bash · false · exit 1");
+    });
+});

@@ -6,28 +6,28 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { formatK, formatPct, formatUsd, usageColor } from "./statusBar.tsx";
+import { formatK, formatPct, formatUsd, usageRole } from "./statusBar.tsx";
 
-describe("usageColor", () => {
+describe("usageRole", () => {
     test("green for < 50%", () => {
-        expect(usageColor(0)).toBe("green");
-        expect(usageColor(25)).toBe("green");
-        expect(usageColor(49.9)).toBe("green");
+        expect(usageRole(0)).toBe("success");
+        expect(usageRole(25)).toBe("success");
+        expect(usageRole(49.9)).toBe("success");
     });
 
     test("yellow for 50-74%", () => {
-        expect(usageColor(50)).toBe("yellow");
-        expect(usageColor(74.9)).toBe("yellow");
+        expect(usageRole(50)).toBe("warning");
+        expect(usageRole(74.9)).toBe("warning");
     });
 
     test("orange for 75-89%", () => {
-        expect(usageColor(75)).toBe("#ff8800");
-        expect(usageColor(89.9)).toBe("#ff8800");
+        expect(usageRole(75)).toBe("caution");
+        expect(usageRole(89.9)).toBe("caution");
     });
 
     test("red for >= 90%", () => {
-        expect(usageColor(90)).toBe("red");
-        expect(usageColor(100)).toBe("red");
+        expect(usageRole(90)).toBe("danger");
+        expect(usageRole(100)).toBe("danger");
     });
 });
 

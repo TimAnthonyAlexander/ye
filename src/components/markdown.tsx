@@ -1,5 +1,6 @@
 import { Text } from "ink";
 import { memo } from "react";
+import { theme } from "../ui/theme.ts";
 
 type Run = { readonly text: string; readonly bold: boolean; readonly code: boolean };
 
@@ -49,7 +50,7 @@ export const InlineMarkdown = memo(({ content }: InlineMarkdownProps) => {
     return (
         <>
             {runs.map((run, idx) => (
-                <Text key={idx} bold={run.bold} color={run.code ? "cyan" : undefined}>
+                <Text key={idx} bold={run.bold} color={run.code ? theme.accent : undefined}>
                     {run.text}
                 </Text>
             ))}

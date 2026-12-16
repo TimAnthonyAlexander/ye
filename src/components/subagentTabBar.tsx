@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import type { BackgroundSubagentTask } from "../subagents/background.ts";
+import { theme } from "../ui/theme.ts";
 
 interface SubagentTabBarProps {
     readonly tasks: readonly BackgroundSubagentTask[];
@@ -31,13 +32,13 @@ const kindLabel = (kind: string): string => {
 const statusColor = (status: string): string | undefined => {
     switch (status) {
         case "running":
-            return "yellow";
+            return theme.warning;
         case "completed":
-            return "green";
+            return theme.success;
         case "failed":
-            return "red";
+            return theme.danger;
         case "killed":
-            return "magenta";
+            return theme.highlight;
         default:
             return undefined;
     }
@@ -127,13 +128,13 @@ export const SubagentTabBar = ({
                             {kindLabel(task.kind)} {elapsedStr}
                         </Text>
                         <Text dimColor> · {task.status}</Text>
-                        {queued > 0 && <Text color="cyan"> +{queued}</Text>}
+                        {queued > 0 && <Text color={theme.accent}> +{queued}</Text>}
                     </Box>
                 );
             })}
             {pendingTask && (
                 <Box>
-                    <Text color="red">
+                    <Text color={theme.danger}>
                         stop {kindLabel(pendingTask.kind)} ({pendingTask.id})?
                     </Text>
                     <Text dimColor> y to confirm, any other key cancels</Text>

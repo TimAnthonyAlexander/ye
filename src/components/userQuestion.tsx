@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from "ink";
 import { useMemo, useState } from "react";
 import type { UserQuestionOption } from "../tools/index.ts";
+import { theme } from "../ui/theme.ts";
 
 export interface UserQuestionPayload {
     readonly question: string;
@@ -157,11 +158,11 @@ export const UserQuestion = ({ payload, onRespond }: UserQuestionProps) => {
         <Box
             flexDirection="column"
             borderStyle="round"
-            borderColor="cyan"
+            borderColor={theme.accent}
             paddingX={1}
             marginBottom={1}
         >
-            <Text bold color="cyan">
+            <Text bold color={theme.accent}>
                 {payload.question}
             </Text>
             {allOptions.map((opt, i) => {
@@ -174,13 +175,13 @@ export const UserQuestion = ({ payload, onRespond }: UserQuestionProps) => {
                 return (
                     <Box key={i} flexDirection="column">
                         <Box>
-                            <Text color={isActive ? "cyan" : undefined}>
+                            <Text color={isActive ? theme.accent : undefined}>
                                 {prefix} {indexLabel}{" "}
                             </Text>
                             {isTypeOption(i) ? (
                                 renderTypeBody(isActive)
                             ) : (
-                                <Text color={isActive ? "cyan" : undefined}>{opt.label}</Text>
+                                <Text color={isActive ? theme.accent : undefined}>{opt.label}</Text>
                             )}
                         </Box>
                         {opt.description && !isTypeOption(i) && (

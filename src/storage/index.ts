@@ -64,7 +64,7 @@ export {
     recordSessionTitle,
     resetTerminalTitle,
     resolveTitleCall,
-    sanitizeTitle,
     titleModelFor,
     writeTerminalTitle,
 } from "./title.ts";
+export { fallbackTitle, looksLikeReply, resolveTitle, sanitizeTitle } from "./titleText.ts";

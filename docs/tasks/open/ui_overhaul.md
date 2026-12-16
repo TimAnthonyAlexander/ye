@@ -14,6 +14,7 @@ Phases are ordered by dependency, not size. Phase 0 is two bugs that need nothin
 | 3. Transcript | T1, T2, T3, T6 | |
 | 4. Edit diffs | D1, D2, D3, D8 | Uses F2 diff roles |
 | 5. Statusline and header | S1–S6, H3, H4 | S1's width logic and H4's one-line header share code |
+| 5b. Collapsed summaries | T10 | Tim's pick after comparing with Claude Code (2026-12-16); replaces the same-tool grouping |
 | 6. Last | F1-lite, F3, D4 | Moved to the end of the priority list; not planned for this round |
 
 Each phase ends with `bun run check` green and a manual look in a real terminal (dark and light background, 80 and 200+ columns, inside tmux).
@@ -179,24 +180,49 @@ Today the bar is three stacked lines on the left (`~/ye`; `0% | all-time ↑28M 
   |---|---|---|---|
   | mode | `AUTO` | `A` | must |
   | model | `Opus 5.5 · dario` | `O5.5` | must |
-  | context | `ctx ▓▓░░ 12%` | `12%` | high |
-  | plan | `plan 5h 1% · 7d 99% ↺3h` | `7d 99%` | medium |
-  | cost | `$0.09` / `≈$0.09 API` | dropped | low |
+  | context | `ctx 12%` | `12%` | high |
+    | cost | `$0.09` / `≈$0.09 API` | dropped | low |
   | branch | `main ●` | `●` | low |
   | cwd | `~/ye` | dropped | lowest |
 
 - Fill from highest priority; when something doesn't fit, use short forms from the lowest priority upward, then drop from the lowest. Model and mode never drop.
 - Two lines are fine when the width allows (S9 deferred: fixed at two lines for now if one doesn't fit).
 
-### S2. Plan usage with its reset time
+### S2. Plan usage: one aligned line per account
 
-- `plan 5h 1% · 7d 99% ↺3h`, from the fields `dario/usage.ts` already parses (`resetAt`).
-- **Color:** high usage alone is not alarming when the window is about to reset. Use `warning` only when usage is at least 80% *and* the reset is more than 24h away (or more than 2h away for 5h), and `danger` at 95% or more with the same condition. The 99% on 2026-12-16 was the end of the week, correctly reported.
-- Still labelled as dario's reading (`plan`), never computed by Ye.
+The format shipped in 3.9.0 (`AUTO · plan 5h 26% 7d 76% pace -100%`, all gray) is replaced. It named no account (with two seats it silently showed only dario's lead seat), printed dario's internal pace number (clamped at ±100, unreadable as a figure), had no reset time, and never changed color. Tim picked this layout (2026-12-16):
 
-### S3. A labelled context bar
+```
+work   5h ▓▓░░░ 26%  ·  7d ▓▓▓▓░ 76% ↺3d
+login  5h ░░░░░  3%  ·  7d ▓▓▓▓▓ 99% ↺50m
+```
 
-- `ctx ▓▓░░░░ 12%`: a 6-cell bar plus the percentage, against the compaction trigger, as `/context` reports it. Use the theme's green, yellow, orange and red for the same thresholds `usageColor` uses.
+- **One line per seat,** from dario's `GET /usage` (`dario/usage.ts` already parses it). The seat in use first (`summary.claude.lead`), its alias in normal weight; the others follow in dario's order with a dim alias.
+- **Alias column padded** to the longest alias, so the windows line up as a table.
+- **Each window:** the name, a 5-cell bar, the percentage right-aligned to 3 characters, and the reset (`↺50m`, `↺3h`, `↺3d`, from `resetAt`; omitted when null).
+- **A window that wasn't measured is left out,** and a seat with no reading at all shows `alias  …` dim (see refresh timing below).
+- **No pace number.** `pace7d` only drives the 7d color:
+  - Dim by default.
+  - `warning` when the seat is burning the week faster than time passes (pace below about −30) **and** more than 24h remain.
+  - `danger` at 90% or more used **and** more than 6h to the reset.
+  - The same thresholds apply to 5h, scaled: `danger` at 90% or more with more than 1h left.
+  - 99% with 50 minutes to the reset stays dim: a week ending is not a problem.
+- **These lines sit under the main statusline,** not inside it. They are their own block, so S1's one-line layout logic doesn't have to fit them.
+- **Narrow (under about 70 columns):** bars drop first (`work   5h 26% · 7d 76% ↺3d`), then the 5h window (`work   7d 76% ↺3d`).
+- **More than 3 seats:** show 3 lines plus `+N more · /status`.
+- **ChatGPT seats** (`dario-openai`) use the same format, with their own windows.
+- Still dario's reading, never computed by Ye; `/status` keeps the full per-seat detail.
+- **Refresh timing:**
+  - Read at startup (already done).
+  - Force a read at every `turn.end` (`readPlanUsage(..., { force: true })`, a local call).
+  - Slow the idle timer from 60s to 120s.
+
+  dario knows a Claude seat's usage only from responses it served (docs/limits-and-pace.md: a Claude seat has no reading "until it serves a response"). So after a proxy restart the startup read is empty, and the first reply is the moment real numbers exist. The 60s-only timer left the part missing for up to a minute after that reply (seen 2026-12-16).
+
+### S3. A labelled context figure
+
+- `ctx 12%`, against the compaction trigger, as `/context` reports it, colored with the theme's green, yellow, orange and red for the thresholds `usageColor` used.
+- No bar: Tim dropped it (2026-12-16). A bar on the first line sits at a column set by the mode and model lengths, and landed beside the plan block's aligned bars, reading as misaligned. The bars live only in the plan block.
 
 ### S4. Drop the all-time totals
 
@@ -225,6 +251,38 @@ Today the bar is three stacked lines on the left (`~/ye`; `0% | all-time ↑28M 
 - Once a conversation starts, replace the big logo (`chatBanner.tsx`) with one dim line: `YE v3.9.0 · dario · Opus 5.5 · ~/ye`. That frees about 5 lines, and gives the model name a home on narrow screens.
 
 ---
+
+## Phase 5b: collapsed summaries
+
+### T10. One line for a run of routine calls
+
+Modelled on Claude Code's `Ran 1 shell command` / `Read 3 files` lines. It replaces today's grouping in `transcriptLayout.ts` (`groupItems`), which only folds consecutive calls of the *same* tool (Read/Glob/Grep).
+
+- **Routine tools:** Read, Glob, Grep, Bash, BashOutput, WebSearch, WebFetch, Definition, References, SymbolSearch, Diagnostics, TaskOutput. Consecutive routine calls with no model text between them form one run.
+- **A finished run collapses to one dim line,** counts per verb in first-seen order:
+
+  | Tool | Verb |
+  |---|---|
+  | Read | `Read 3 files` |
+  | Grep | `searched 2 patterns` |
+  | Glob | `listed 1 pattern` |
+  | Bash | `ran 1 shell command` |
+  | WebSearch | `searched the web 2×` |
+  | WebFetch | `fetched 1 page` |
+  | LSP | `looked up 2 symbols` |
+  | Diagnostics | `checked diagnostics` |
+  | BashOutput / TaskOutput | `read 1 output` |
+
+  Joined with ` · `, first word capitalised. A run of exactly one call keeps its normal single tool line, because a summary of one hides the argument for nothing.
+- **While a run is in progress,** the line shows the current call live (`Reading src/app.tsx…`, the running glyph from the shared clock), then turns into the summary when the run ends: model text, a non-routine call, or the end of the turn.
+- **These break a run and render on their own:**
+  - Edit and Write, so their diffs stay visible.
+  - Any failed, denied or hook-blocked call (T6's kinds), so an error is never hidden in a count.
+  - Task / agent calls, permission prompts, AskUserQuestion and anything with an answer line.
+  - Thinking folded into a tool line (T1) attaches to the run's summary instead, as `· 5s thought` summed over the run.
+- **Ctrl+O** expands every run back into individual lines with their verbose results, as the current groups do.
+- **`<Static>` safety:** a run is only committed once it has ended, so a committed summary never changes. Keep the append-only `extendCommitted` invariant agent 2 introduced (no regrouping of committed units). The live in-progress line stays in the dynamic region.
+- **Tests:** the run boundaries table (text breaks, Edit breaks, a failure breaks, a single call stays single), the summary text, the thought sum, and the commit-only-when-ended rule, all as pure functions on `ChatItem[]`.
 
 ## Phase 6: last
 

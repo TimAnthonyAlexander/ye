@@ -1,7 +1,12 @@
 import { Box, Text, useInput, useStdout } from "ink";
 import { useState } from "react";
 import type { MailboxMessage } from "../subagents/mailbox.ts";
-import { itemKey, RenderItem, type ChatItem } from "./chat.tsx";
+import { RenderUnitView, type ChatItem } from "./chat.tsx";
+import { expandedTextLines } from "./toolResult.ts";
+import { toolCallRows } from "./toolCall.tsx";
+import { blankBefore, groupItems, type RenderUnit } from "./transcriptLayout.ts";
+import { cellWidth } from "../ui/textWidth.ts";
+import { theme } from "../ui/theme.ts";
 
 interface SubagentTranscriptProps {
     readonly title: string;
@@ -14,6 +19,8 @@ interface SubagentTranscriptProps {
     // Rows the agent list below this view occupies, so the window this view
     // fills leaves room for it. The list is one row per agent plus its hint.
     readonly listRows: number;
+    // Rows of the plan usage block App draws under the status bar.
+    readonly planRows: number;
     // True while the list is asking whether to stop an agent. The confirm key
     // is a bare letter, so the composer has to stand down or it would swallow
     // the answer into the draft.
@@ -22,20 +29,48 @@ interface SubagentTranscriptProps {
 }
 
 // Rows reserved for the header, the truncation marker, the composer, the hint,
-// and everything App draws below the transcript (cwd line, status bar).
+// and everything App draws below the transcript (cwd line, status bar) other
+// than the agent list and the plan block, which are passed in.
 const CHROME_ROWS = 12;
 
-const estimateHeight = (item: ChatItem, cols: number): number => {
-    if (item.kind === "message" || item.kind === "system") {
-        let lines = 0;
-        for (const para of item.content.split("\n")) {
-            lines += Math.max(1, Math.ceil(para.length / Math.max(1, cols)));
-        }
-        return lines + 1;
+const THINKING_TAIL_ROWS = 5;
+
+const unitRows = (unit: RenderUnit, cols: number, verbose: boolean): number => {
+    if (unit.kind === "run") {
+        const running = unit.entries.find((e) => e.status === "running");
+        return 1 + (running?.progress?.length ?? 0);
     }
-    if (item.kind === "toolCall") return 2 + (item.entry.progress?.length ?? 0);
-    return 2;
+    const item = unit.item;
+    switch (item.kind) {
+        case "message":
+        case "system": {
+            let lines = 0;
+            for (const para of item.content.split("\n")) {
+                lines += Math.max(1, Math.ceil(cellWidth(para) / Math.max(1, cols)));
+            }
+            return lines + 1;
+        }
+        case "toolCall":
+            return toolCallRows(item.entry, cols, verbose);
+        case "thinking":
+            if (item.status === "live") {
+                const tail = item.content.split("\n").filter((l) => l.trim().length > 0);
+                return 1 + Math.min(THINKING_TAIL_ROWS, tail.length);
+            }
+            return 1 + (verbose ? expandedTextLines(item.content).length : 0);
+        default:
+            return 2;
+    }
 };
+
+// Rows a unit takes as RenderUnitView draws it, including the blank line
+// above it. An estimate only where text wraps at word boundaries.
+export const estimateUnitHeight = (
+    unit: RenderUnit,
+    prev: RenderUnit | undefined,
+    cols: number,
+    verbose: boolean,
+): number => unitRows(unit, cols, verbose) + (blankBefore(prev, unit) ? 1 : 0);
 
 // Fills a line budget backwards from `offset` items above the newest one. Always
 // yields at least one item so a single item taller than the viewport still shows.
@@ -65,6 +100,7 @@ export const SubagentTranscript = ({
     rejected,
     onSend,
     listRows,
+    planRows,
     composerDisabled,
     verbose,
 }: SubagentTranscriptProps) => {
@@ -101,11 +137,19 @@ export const SubagentTranscript = ({
         setDraft((d) => d + input);
     });
 
-    const heights = items.map((item) => estimateHeight(item, cols));
+    // Grouped the way the main chat is, so an explore agent's thirty Reads are
+    // one line here too. Nothing here is committed to <Static>, so the whole
+    // list is regrouped on every render.
+    const units = groupItems(items, verbose);
+    const heights = units.map((unit, i) => estimateUnitHeight(unit, units[i - 1], cols, verbose));
     // Always the newest output — the view follows the agent instead of being
     // scrolled, so offset is pinned at 0.
-    const { start, end } = windowFromBottom(heights, 0, Math.max(4, rows - CHROME_ROWS - listRows));
-    const visible = items.slice(start, end);
+    const { start, end } = windowFromBottom(
+        heights,
+        0,
+        Math.max(4, rows - CHROME_ROWS - listRows - planRows),
+    );
+    const visible = units.slice(start, end);
 
     return (
         <Box flexDirection="column">
@@ -117,14 +161,19 @@ export const SubagentTranscript = ({
             {visible.length === 0 ? (
                 <Text dimColor>(no output yet)</Text>
             ) : (
-                visible.map((item) => (
-                    <RenderItem key={itemKey(item)} item={item} verbose={verbose} />
+                visible.map((unit, i) => (
+                    <RenderUnitView
+                        key={unit.key}
+                        unit={unit}
+                        prev={visible[i - 1]}
+                        expanded={verbose}
+                    />
                 ))
             )}
             {rejected.length > 0 && (
                 <Box flexDirection="column">
                     {rejected.map((message) => (
-                        <Text key={message.id} color="red">
+                        <Text key={message.id} color={theme.danger}>
                             ↳ {message.text} — {message.rejection}
                         </Text>
                     ))}
@@ -133,7 +182,7 @@ export const SubagentTranscript = ({
             {queued.length > 0 && (
                 <Box flexDirection="column">
                     {queued.map((message) => (
-                        <Text key={message.id} color="cyan">
+                        <Text key={message.id} color={theme.accent}>
                             <Text dimColor>↳ queued </Text>
                             {message.text}
                         </Text>
@@ -141,9 +190,9 @@ export const SubagentTranscript = ({
                     <Text dimColor>delivered at the next turn boundary</Text>
                 </Box>
             )}
-            {notice.length > 0 && <Text color="red">{notice}</Text>}
+            {notice.length > 0 && <Text color={theme.danger}>{notice}</Text>}
             <Box>
-                <Text color="cyan">{"› "}</Text>
+                <Text color={theme.accent}>{"› "}</Text>
                 {draft.length > 0 ? <Text>{draft}</Text> : <Text dimColor>steer this agent…</Text>}
             </Box>
             <Text dimColor>type to steer · enter send · ↑↓ switch agent</Text>

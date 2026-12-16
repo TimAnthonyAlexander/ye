@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import { useMemo, useRef, useState } from "react";
+import { theme } from "../ui/theme.ts";
 
 // Visible-window cap. Pickers with more matches scroll within the window;
 // "↑ N more" / "↓ N more" hints flag the offscreen items.
@@ -157,15 +158,15 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
         <Box
             flexDirection="column"
             borderStyle="round"
-            borderColor="cyan"
+            borderColor={theme.accent}
             paddingX={1}
             marginBottom={1}
         >
-            <Text bold color="cyan">
+            <Text bold color={theme.accent}>
                 {payload.title}
             </Text>
             <Box>
-                <Text color="cyan">›</Text>
+                <Text color={theme.accent}>›</Text>
                 <Text> {query}</Text>
                 <Text inverse> </Text>
             </Box>
@@ -192,7 +193,7 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
                         return (
                             <Box key={opt.id} flexDirection="column">
                                 <Box>
-                                    <Text color={isActive ? "cyan" : undefined}>
+                                    <Text color={isActive ? theme.accent : undefined}>
                                         {prefix} {marker} {opt.label}
                                     </Text>
                                     {opt.label !== opt.id && <Text dimColor> — {opt.id}</Text>}

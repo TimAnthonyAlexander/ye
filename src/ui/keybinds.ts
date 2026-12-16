@@ -1,4 +1,5 @@
 import type { PermissionMode } from "../config/index.ts";
+import { theme } from "./theme.ts";
 
 export const MODE_CYCLE: readonly PermissionMode[] = ["NORMAL", "AUTO", "PLAN"];
 
@@ -8,13 +9,13 @@ export const cycleMode = (current: PermissionMode): PermissionMode => {
     return next ?? "NORMAL";
 };
 
-export const modeColor = (mode: PermissionMode): string => {
+export const modeColor = (mode: PermissionMode): string | undefined => {
     switch (mode) {
         case "AUTO":
-            return "yellow";
+            return theme.modeAuto;
         case "PLAN":
-            return "magenta";
+            return theme.modePlan;
         case "NORMAL":
-            return "cyan";
+            return theme.modeNormal;
     }
 };

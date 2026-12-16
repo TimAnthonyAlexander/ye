@@ -11,6 +11,7 @@ import {
     type ConfigValue,
     type FieldRow,
 } from "../config/registry.ts";
+import { theme } from "../ui/theme.ts";
 
 const MAX_VISIBLE = 14;
 
@@ -178,11 +179,11 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
         <Box
             flexDirection="column"
             borderStyle="round"
-            borderColor="cyan"
+            borderColor={theme.accent}
             paddingX={1}
             marginBottom={1}
         >
-            <Text bold color="cyan">
+            <Text bold color={theme.accent}>
                 Settings
             </Text>
             {windowStart > 0 && <Text dimColor>↑ {windowStart} more</Text>}
@@ -212,11 +213,11 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
                 const isEditing = editing !== null && editing.path === row.field.path;
                 return (
                     <Box key={row.field.path}>
-                        <Text color={isActive ? "cyan" : undefined}>
+                        <Text color={isActive ? theme.accent : undefined}>
                             {isActive ? "▸" : " "}
                             {changed ? "·" : " "}{" "}
                         </Text>
-                        <Text color={isActive ? "cyan" : undefined}>
+                        <Text color={isActive ? theme.accent : undefined}>
                             {row.field.label.padEnd(labelWidth)}
                         </Text>
                         {isEditing ? (
@@ -238,7 +239,7 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
             {rows.length - windowEnd > 0 && <Text dimColor>↓ {rows.length - windowEnd} more</Text>}
             <Box marginTop={1} flexDirection="column">
                 {notice !== null ? (
-                    <Text color="red">{notice}</Text>
+                    <Text color={theme.danger}>{notice}</Text>
                 ) : (
                     <Text dimColor>{description}</Text>
                 )}

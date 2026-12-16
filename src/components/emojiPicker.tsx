@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { theme } from "../ui/theme.ts";
 
 interface EmojiPickerProps {
     readonly matches: readonly { char: string; code: string }[];
@@ -22,9 +23,9 @@ export const EmojiPicker = ({ matches, activeIndex }: EmojiPickerProps) => {
                 const prefix = isActive ? "▸ " : "  ";
                 return (
                     <Box key={opt.char}>
-                        <Text color={isActive ? "yellow" : undefined}>{prefix}</Text>
+                        <Text color={isActive ? theme.warning : undefined}>{prefix}</Text>
                         <Text bold={isActive}>{opt.char}</Text>
-                        <Text color={isActive ? "cyan" : undefined} dimColor={!isActive}>
+                        <Text color={isActive ? theme.accent : undefined} dimColor={!isActive}>
                             {" "}
                             :{opt.code}
                         </Text>

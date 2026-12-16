@@ -118,6 +118,15 @@ describe("WriteTool", () => {
         expect(await readFile(path, "utf8")).toBe("fresh content");
     });
 
+    test("W4b a new file reports no line counts; an overwrite reports them", async () => {
+        const path = join(workDir, "counts.txt");
+        const ctx = makeCtx();
+        const created = await WriteTool.execute({ path, content: "a\nb\nc" }, ctx);
+        expect(created).toEqual({ ok: true, value: { bytes: 5 } });
+        const r = await WriteTool.execute({ path, content: "a\nB\nc\nd" }, ctx);
+        expect(r).toEqual({ ok: true, value: { bytes: 7, added: 2, removed: 1 } });
+    });
+
     test("W5 new-file checkpoint records null-snapshot marker", async () => {
         const path = join(workDir, "fresh.txt");
         const ctx = makeCtx();

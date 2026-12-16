@@ -1,3 +1,4 @@
+import { countLineChanges } from "../../diff/lineOps.ts";
 import { checkpointFile } from "../../storage/index.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { runFormatter } from "../format.ts";
@@ -13,6 +14,10 @@ interface WriteArgs {
 
 interface WriteValue {
     readonly bytes: number;
+    // Line counts against the file this Write replaced; absent for a new file.
+    // They are what the transcript's `+N −M` header shows.
+    readonly added?: number;
+    readonly removed?: number;
     readonly note?: string;
 }
 
@@ -24,6 +29,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
 
     const file = Bun.file(path);
     const fileExists = await file.exists();
+    let original: string | null = null;
     if (fileExists) {
         const display = prettyPath(path, ctx.cwd);
         const entry = ctx.turnState.readFiles.get(path);
@@ -33,7 +39,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
                 error: `Read ${display} before overwriting it.`,
             };
         }
-        const original = await file.text();
+        original = await file.text();
         if (hashContent(original) !== entry.hash) {
             return {
                 ok: false,
@@ -53,8 +59,10 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
     ctx.turnState.readFiles.set(path, { hash: hashContent(content) });
 
     const { content: formatted, note } = await runFormatter(path, content, ctx);
-    const bytes = Buffer.byteLength(formatted ?? content, "utf8");
-    return { ok: true, value: note === null ? { bytes } : { bytes, note } };
+    const written = formatted ?? content;
+    const bytes = Buffer.byteLength(written, "utf8");
+    const counts = original === null ? {} : countLineChanges(original, written);
+    return { ok: true, value: { bytes, ...counts, ...(note === null ? {} : { note }) } };
 };
 
 export const WriteTool: Tool = {

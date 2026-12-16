@@ -84,21 +84,31 @@ export const parsePlanUsage = (body: unknown): PlanUsage | null => {
 
 // Null on anything but a parsable answer: a proxy that is down, keyed against
 // us, or older than the endpoint (a 403/404) simply has nothing to show.
-export const fetchPlanUsage = async (
+type UsageResult = { readonly ok: true; readonly usage: PlanUsage | null } | { readonly ok: false };
+
+const fetchUsageResult = async (
     proxyUrl: string,
-    opts: { fetch?: Fetcher; apiKey?: string; timeoutMs?: number } = {},
-): Promise<PlanUsage | null> => {
+    opts: { fetch?: Fetcher; apiKey?: string; timeoutMs?: number },
+): Promise<UsageResult> => {
     const f = opts.fetch ?? ((url, init) => fetch(url, init));
     try {
         const res = await f(`${proxyUrl.replace(/\/+$/, "")}/usage`, {
             headers: opts.apiKey ? { "x-api-key": opts.apiKey } : {},
             signal: AbortSignal.timeout(opts.timeoutMs ?? USAGE_TIMEOUT_MS),
         });
-        if (!res.ok) return null;
-        return parsePlanUsage(await res.json());
+        if (!res.ok) return { ok: false };
+        return { ok: true, usage: parsePlanUsage(await res.json()) };
     } catch {
-        return null;
+        return { ok: false };
     }
+};
+
+export const fetchPlanUsage = async (
+    proxyUrl: string,
+    opts: { fetch?: Fetcher; apiKey?: string; timeoutMs?: number } = {},
+): Promise<PlanUsage | null> => {
+    const result = await fetchUsageResult(proxyUrl, opts);
+    return result.ok ? result.usage : null;
 };
 
 export const seatProviderFor = (providerId: string): SeatProvider | null =>
@@ -125,12 +135,6 @@ const windowText = (w: SeatWindow): string => `${w.name} ${Math.round(w.usedPerc
 
 const seatsOf = (usage: PlanUsage, provider: SeatProvider): readonly Seat[] =>
     usage.seats.filter((s) => s.provider === provider);
-
-const leadSeat = (usage: PlanUsage, provider: SeatProvider): Seat | undefined => {
-    const seats = seatsOf(usage, provider);
-    const lead = usage.lead[provider];
-    return seats.find((s) => s.alias === lead) ?? seats[0];
-};
 
 // Multi-line, one row per seat, for /status and /usage.
 export const planUsageLines = (
@@ -168,26 +172,12 @@ export const planUsageLines = (
     return lines;
 };
 
-// The lead seat in a few characters, for the status bar.
-export const planUsageCompact = (
-    usage: PlanUsage | null,
-    provider: SeatProvider,
-): string | null => {
-    if (usage === null) return null;
-    const seat = leadSeat(usage, provider);
-    if (!seat || seat.windows.length === 0) return null;
-    const parts = seat.windows.map(windowText);
-    if (seat.pace7d !== null) {
-        const rounded = Math.round(seat.pace7d);
-        parts.push(`pace ${rounded > 0 ? "+" : ""}${rounded}%`);
-    }
-    if (seat.limitReached) parts.push("limit");
-    return parts.join(" ");
-};
-
-// At most one /usage read a minute, shared by the status bar and the commands.
-// A read in flight is joined, never duplicated, and nothing awaits it on the
-// turn path.
+// Unforced, at most one /usage read a minute, shared by the status bar and the
+// commands; `force` (every turn.end) skips the cache. An unforced read joins
+// one in flight. A forced read never does: the read in flight may have been
+// sent before the reply that forced this one, so it queues behind it and asks
+// again. A failed read (timeout, proxy restarting) keeps the last good reading
+// rather than blanking the block. Nothing on the turn path awaits any of it.
 const REFRESH_MS = 60_000;
 let cached: { at: number; url: string; usage: PlanUsage | null } | null = null;
 let inflight: Promise<PlanUsage | null> | null = null;
@@ -200,16 +190,22 @@ export const readPlanUsage = async (
     if (!opts.force && cached !== null && cached.url === proxyUrl && now - cached.at < REFRESH_MS) {
         return cached.usage;
     }
-    if (inflight !== null) return inflight;
-    inflight = fetchPlanUsage(proxyUrl, opts)
-        .then((usage) => {
-            cached = { at: now, url: proxyUrl, usage };
-            return usage;
-        })
+    if (inflight !== null && !opts.force) return inflight;
+    const read = async (): Promise<PlanUsage | null> => {
+        const result = await fetchUsageResult(proxyUrl, opts);
+        if (result.ok) {
+            cached = { at: now, url: proxyUrl, usage: result.usage };
+            return result.usage;
+        }
+        return cached !== null && cached.url === proxyUrl ? cached.usage : null;
+    };
+    const mine: Promise<PlanUsage | null> = (inflight ?? Promise.resolve(null))
+        .then(read, read)
         .finally(() => {
-            inflight = null;
+            if (inflight === mine) inflight = null;
         });
-    return inflight;
+    inflight = mine;
+    return mine;
 };
 
 export const resetPlanUsageCache = (): void => {

@@ -189,6 +189,20 @@ describe("validateConfig suggestions", () => {
     });
 });
 
+describe("validateConfig ui", () => {
+    test("accepts showApiEquivalentCost", () => {
+        expect(validateConfig(withKeys({ ui: { showApiEquivalentCost: false } })).ui).toEqual({
+            showApiEquivalentCost: false,
+        });
+    });
+
+    test("rejects a non-boolean showApiEquivalentCost", () => {
+        expect(() => validateConfig(withKeys({ ui: { showApiEquivalentCost: "no" } }))).toThrow(
+            ConfigValidationError,
+        );
+    });
+});
+
 describe("validateConfig lsp", () => {
     test("accepts servers with and without args", () => {
         const lsp = {

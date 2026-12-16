@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from "ink";
 import type { InstallOffer } from "../lsp/install/index.ts";
+import { theme } from "../ui/theme.ts";
 
 interface LspOfferProps {
     readonly offer: InstallOffer;
@@ -21,8 +22,8 @@ export const LspOffer = ({ offer, onOpen }: LspOfferProps) => {
             <Text dimColor>{offer.note}</Text>
             <Text dimColor>{offer.command}</Text>
             <Text dimColor>
-                <Text color="cyan">ctrl+l</Text> to install, decline or dismiss · or ignore this and
-                keep typing
+                <Text color={theme.accent}>ctrl+l</Text> to install, decline or dismiss · or ignore
+                this and keep typing
             </Text>
         </Box>
     );

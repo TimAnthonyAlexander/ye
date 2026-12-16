@@ -1,82 +1,83 @@
-// Line-level diff for the Edit tool's UI rendering. Computes an LCS over
-// the line splits of old_string and new_string, then emits a compressed
-// hunk-style sequence: changed lines plus a few lines of unchanged context,
-// with longer runs of unchanged lines collapsed into a `gap` marker. This
-// is purely cosmetic — the file edit itself is exact-string replace.
+// Line-level diff for the Edit tool's UI rendering: changed lines plus a few
+// lines of unchanged context, with longer unchanged runs collapsed into a `gap`
+// marker, and changed words marked inside paired del/add lines. Purely
+// cosmetic — the file edit itself is exact-string replace.
+
+import { countOps, lineOps } from "../diff/lineOps.ts";
+import { pairRuns, type DiffSpan } from "./wordDiff.ts";
 
 const DEFAULT_CONTEXT = 3;
-const DEFAULT_MAX_LINES = 20;
+export const DEFAULT_MAX_LINES = 20;
 
 export type DiffSegmentType = "eq" | "del" | "add" | "gap";
 
 export interface DiffSegment {
     readonly type: DiffSegmentType;
     readonly line: string;
+    // Set on a del/add line paired with its counterpart: the line split into
+    // runs, `changed` on the words that differ. Absent means whole-line.
+    readonly spans?: readonly DiffSpan[];
 }
 
 export interface EditDiff {
     readonly segments: readonly DiffSegment[];
     readonly truncated: boolean;
+    // Rows cut by the caps. The count the `… N more lines` marker shows.
+    readonly hidden: number;
+    // Counted from the whole diff, before any context collapsing or capping.
+    readonly added: number;
+    readonly removed: number;
 }
 
 export interface ComputeDiffOptions {
     readonly context?: number;
     readonly maxLines?: number;
+    readonly maxChars?: number;
 }
-
-interface RawOp {
-    readonly type: "eq" | "del" | "add";
-    readonly line: string;
-}
-
-const computeOps = (oldLines: readonly string[], newLines: readonly string[]): readonly RawOp[] => {
-    const m = oldLines.length;
-    const n = newLines.length;
-    const w = n + 1;
-    const dp = new Uint32Array((m + 1) * w);
-    for (let i = 1; i <= m; i++) {
-        const oi = oldLines[i - 1];
-        const row = i * w;
-        const rowPrev = (i - 1) * w;
-        for (let j = 1; j <= n; j++) {
-            if (oi === newLines[j - 1]) {
-                dp[row + j] = (dp[rowPrev + (j - 1)] ?? 0) + 1;
-            } else {
-                const up = dp[rowPrev + j] ?? 0;
-                const left = dp[row + (j - 1)] ?? 0;
-                dp[row + j] = up > left ? up : left;
-            }
-        }
-    }
-    const ops: RawOp[] = [];
-    let i = m;
-    let j = n;
-    while (i > 0 || j > 0) {
-        const oi = i > 0 ? oldLines[i - 1] : undefined;
-        const nj = j > 0 ? newLines[j - 1] : undefined;
-        if (i > 0 && j > 0 && oi !== undefined && oi === nj) {
-            ops.push({ type: "eq", line: oi });
-            i -= 1;
-            j -= 1;
-            continue;
-        }
-        const up = i > 0 ? (dp[(i - 1) * w + j] ?? 0) : 0;
-        const left = j > 0 ? (dp[i * w + (j - 1)] ?? 0) : 0;
-        if (j > 0 && (i === 0 || left >= up)) {
-            ops.push({ type: "add", line: nj ?? "" });
-            j -= 1;
-        } else {
-            ops.push({ type: "del", line: oi ?? "" });
-            i -= 1;
-        }
-    }
-    return ops.reverse();
-};
 
 export const gapMarker = (count: number): DiffSegment => ({
     type: "gap",
     line: `… ${count} unchanged line${count === 1 ? "" : "s"}`,
 });
+
+const withSpans = (segments: readonly DiffSegment[]): readonly DiffSegment[] => {
+    const out = [...segments];
+    let i = 0;
+    while (i < out.length) {
+        if (out[i]!.type !== "del") {
+            i++;
+            continue;
+        }
+        const delStart = i;
+        while (i < out.length && out[i]!.type === "del") i++;
+        const addStart = i;
+        while (i < out.length && out[i]!.type === "add") i++;
+        const dels = out.slice(delStart, addStart).map((s) => s.line);
+        const adds = out.slice(addStart, i).map((s) => s.line);
+        for (const pair of pairRuns(dels, adds)) {
+            const d = delStart + pair.del;
+            const a = addStart + pair.add;
+            out[d] = { ...out[d]!, spans: pair.diff.del };
+            out[a] = { ...out[a]!, spans: pair.diff.add };
+        }
+    }
+    return out;
+};
+
+const capSegments = (
+    segments: readonly DiffSegment[],
+    maxLines: number,
+    maxChars: number,
+): readonly DiffSegment[] => {
+    let chars = 0;
+    let n = 0;
+    while (n < segments.length && n < maxLines) {
+        chars += segments[n]!.line.length;
+        if (n > 0 && chars > maxChars) break;
+        n++;
+    }
+    return n === segments.length ? segments : segments.slice(0, n);
+};
 
 export const computeEditDiff = (
     oldStr: string,
@@ -85,7 +86,9 @@ export const computeEditDiff = (
 ): EditDiff => {
     const context = opts.context ?? DEFAULT_CONTEXT;
     const maxLines = opts.maxLines ?? DEFAULT_MAX_LINES;
-    const ops = computeOps(oldStr.split("\n"), newStr.split("\n"));
+    const maxChars = opts.maxChars ?? Number.POSITIVE_INFINITY;
+    const ops = lineOps(oldStr.split("\n"), newStr.split("\n"));
+    const { added, removed } = countOps(ops);
 
     const keep = new Array<boolean>(ops.length).fill(false);
     for (let i = 0; i < ops.length; i++) {
@@ -115,8 +118,8 @@ export const computeEditDiff = (
         segments.push(gapMarker(gapCount));
     }
 
-    if (segments.length > maxLines) {
-        return { segments: segments.slice(0, maxLines), truncated: true };
-    }
-    return { segments, truncated: false };
+    const all = withSpans(segments);
+    const shown = capSegments(all, maxLines, maxChars);
+    const hidden = all.length - shown.length;
+    return { segments: shown, truncated: hidden > 0, hidden, added, removed };
 };

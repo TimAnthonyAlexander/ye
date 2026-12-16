@@ -2,6 +2,7 @@ import { Box, Text, useStdout } from "ink";
 import { memo } from "react";
 import type { Message } from "../providers/index.ts";
 import { InlineMarkdown } from "./markdown.tsx";
+import { theme } from "../ui/theme.ts";
 
 interface MessageViewProps {
     readonly message: Message;
@@ -49,8 +50,8 @@ const UserBubble = ({ content }: { content: string }) => {
     return (
         <Box marginBottom={1} flexDirection="column" width="100%">
             {lines.map((line, i) => (
-                <Text key={i} backgroundColor="#3a3a3a">
-                    {line.isFirst ? <Text color="gray">{"> "}</Text> : null}
+                <Text key={i} backgroundColor={theme.userBg}>
+                    {line.isFirst ? <Text color={theme.muted}>{"> "}</Text> : null}
                     {line.text.padEnd(line.isFirst ? firstCap : inner, " ")}
                 </Text>
             ))}
@@ -63,7 +64,7 @@ const UserBubble = ({ content }: { content: string }) => {
 export const AssistantLine = ({ content }: { content: string }) => (
     <Box marginBottom={1}>
         <Text>
-            <Text color="green">{"● "}</Text>
+            <Text color={theme.success}>{"● "}</Text>
             <InlineMarkdown content={content} />
         </Text>
     </Box>

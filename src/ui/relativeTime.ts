@@ -1,5 +1,9 @@
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+// Every branch below renders to exactly this many columns, so the home list can
+// give the stamp a fixed, non-shrinking box.
+export const RELATIVE_TIME_WIDTH = 12;
+
 const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n));
 
 const startOfDay = (d: Date): number => {
@@ -10,7 +14,7 @@ const startOfDay = (d: Date): number => {
 
 export const formatRelativeTime = (iso: string, now: Date = new Date()): string => {
     const t = new Date(iso);
-    if (Number.isNaN(t.getTime())) return iso.slice(0, 10);
+    if (Number.isNaN(t.getTime())) return iso.slice(0, 10).padEnd(RELATIVE_TIME_WIDTH);
     const hhmm = `${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
     const today = startOfDay(now);
     const that = startOfDay(t);

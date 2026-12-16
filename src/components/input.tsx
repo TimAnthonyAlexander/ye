@@ -6,6 +6,7 @@ import { visibleSuggestion } from "../suggest/index.ts";
 import { editInEditor } from "../ui/editor.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
+import { theme } from "../ui/theme.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -692,13 +693,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         return (
             <Box
                 borderStyle="single"
-                borderColor="magenta"
+                borderColor={theme.highlight}
                 borderLeft={false}
                 borderRight={false}
                 width="100%"
             >
                 <Box>
-                    <Text color="magenta">{"> "}</Text>
+                    <Text color={theme.highlight}>{"> "}</Text>
                 </Box>
                 <Box flexGrow={1} flexDirection="column">
                     {renderSearch(
@@ -722,7 +723,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // `!<command>` runs in the shell — accent the whole input (border, marker,
     // text) the moment the buffer starts with "!" so command mode is obvious.
     const bang = !disabled && value.trimStart().startsWith("!");
-    const accent = disabled ? "gray" : bang ? "yellow" : "cyan";
+    const accent = disabled ? theme.muted : bang ? theme.warning : theme.accent;
     const ghostText = visibleSuggestion({
         suggestion: suggestion ?? null,
         buffer: value,
@@ -745,7 +746,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             <Box flexGrow={1} flexDirection="column">
                 {ghostText !== null
                     ? renderGhost(ghostText)
-                    : renderWithCursor(value, cursor, disabled, inner, bang ? "yellow" : undefined)}
+                    : renderWithCursor(
+                          value,
+                          cursor,
+                          disabled,
+                          inner,
+                          bang ? theme.warning : undefined,
+                      )}
             </Box>
         </Box>
     );
@@ -770,7 +777,7 @@ const renderSearch = (query: string, match: string | undefined, index: number, t
                 {parts && (
                     <Text>
                         {parts.before}
-                        <Text color="magenta" bold>
+                        <Text color={theme.highlight} bold>
                             {parts.hit}
                         </Text>
                         {parts.after}

@@ -1,10 +1,28 @@
-import { Box, Text } from "ink";
-import { useEffect, useState } from "react";
+import { Box, Text, useStdout } from "ink";
+import { type ReactNode, useMemo, useState } from "react";
+import type { ToolRefusal } from "../pipeline/events.ts";
 import type { ToolResult } from "../tools/index.ts";
-import { prettyPath } from "../ui/path.ts";
+import { frameAt, useAnimationTime } from "../ui/clock.ts";
+import { cellWidth, cutEnd, takeCells } from "../ui/textWidth.ts";
+import { colorDepth, theme } from "../ui/theme.ts";
+import { diffRows, hiddenRowsLabel } from "./diffRows.ts";
 import { computeEditDiff, type EditDiff } from "./editDiff.ts";
-import { ELAPSED_INTERVAL_MS, FRAME_INTERVAL_MS, FRAMES } from "./spinner.ts";
-import { collapsedResultText, expandedResultLines } from "./toolResult.ts";
+import { FRAME_MS, FRAMES } from "./spinner.ts";
+import { expandedResultLines, VERBOSE_MAX_CHARS, VERBOSE_MAX_LINES } from "./toolResult.ts";
+import {
+    collapsedErrorLine,
+    diffStatText,
+    diffStatWidth,
+    editReplacements,
+    failureView,
+    fitArgument,
+    formatThought,
+    middleCut,
+    resultSize,
+    summarizeArgs,
+    writeDiffStat,
+    type DiffStat,
+} from "./toolSummary.ts";
 
 export type ToolCallStatus = "running" | "done" | "error";
 
@@ -14,34 +32,12 @@ export interface ToolCallEntry {
     readonly args: unknown;
     readonly status: ToolCallStatus;
     readonly result?: ToolResult;
+    // Set when the call was refused before it ran; see ToolRefusal.
+    readonly refusal?: ToolRefusal;
+    // The user was asked to allow this call.
+    readonly prompted?: boolean;
     readonly progress?: readonly string[];
 }
-
-export const summarizeArgs = (name: string, args: unknown): string => {
-    if (typeof args !== "object" || args === null) return "";
-    const a = args as Record<string, unknown>;
-    switch (name) {
-        case "Bash":
-            return typeof a["command"] === "string" ? (a["command"] as string) : "";
-        case "Read":
-        case "Write":
-        case "Edit":
-            return typeof a["path"] === "string" ? prettyPath(a["path"] as string) : "";
-        case "Glob":
-            return typeof a["pattern"] === "string" ? (a["pattern"] as string) : "";
-        case "Grep":
-            return typeof a["pattern"] === "string" ? (a["pattern"] as string) : "";
-        case "AskUserQuestion":
-            return typeof a["question"] === "string" ? (a["question"] as string) : "";
-        case "Task": {
-            const kind = typeof a["kind"] === "string" ? (a["kind"] as string) : "";
-            const prompt = typeof a["prompt"] === "string" ? (a["prompt"] as string) : "";
-            return kind && prompt ? `${kind}: ${prompt}` : prompt;
-        }
-        default:
-            return "";
-    }
-};
 
 // Action-line answer (shown next to the tool name) for tools where the result
 // is a short, human-meaningful string. Returns null if not applicable.
@@ -73,95 +69,222 @@ const actionLineAnswer = (
             .filter((s): s is string => s !== null);
     })();
     const idx = labels.findIndex((label) => label === result.value);
-    const truncated = result.value.length > 60 ? `${result.value.slice(0, 60)}…` : result.value;
+    const truncated = cutEnd(result.value, 61);
     return idx >= 0 ? `[${idx + 1}] ${truncated}` : `(typed) ${truncated}`;
 };
 
-const MAX_DIFF_LINE_WIDTH = 120;
+const MAX_PROGRESS_LINE_WIDTH = 120;
 
-const editDiff = (args: unknown): EditDiff | null => {
+const editDiff = (args: unknown, verbose: boolean): EditDiff | null => {
     if (typeof args !== "object" || args === null) return null;
     const a = args as Record<string, unknown>;
     const oldStr = typeof a["old_string"] === "string" ? (a["old_string"] as string) : null;
     const newStr = typeof a["new_string"] === "string" ? (a["new_string"] as string) : null;
     if (oldStr === null || newStr === null) return null;
-    return computeEditDiff(oldStr, newStr);
+    return computeEditDiff(
+        oldStr,
+        newStr,
+        verbose ? { maxLines: VERBOSE_MAX_LINES, maxChars: VERBOSE_MAX_CHARS } : {},
+    );
 };
 
-const clipLine = (line: string): string =>
-    line.length > MAX_DIFF_LINE_WIDTH ? line.slice(0, MAX_DIFF_LINE_WIDTH) + "…" : line;
+export const clipLine = (line: string): string =>
+    cellWidth(line) > MAX_PROGRESS_LINE_WIDTH
+        ? takeCells(line, MAX_PROGRESS_LINE_WIDTH) + "…"
+        : line;
 
-const finalGlyph = (status: ToolCallStatus): { ch: string; color: string } | null => {
+const wrappedRows = (text: string, indent: number, cols: number): number =>
+    Math.max(1, Math.ceil((indent + cellWidth(text)) / Math.max(1, cols)));
+
+// How many rows ToolCallView draws for `entry` at `cols`, for callers that
+// window a transcript by height. Mirrors the render below row for row.
+export const toolCallRows = (entry: ToolCallEntry, cols: number, verbose: boolean): number => {
+    let rows = 1;
+    if (entry.status === "running") {
+        for (const line of entry.progress ?? [])
+            rows += wrappedRows(`↳ ${clipLine(line)}`, 2, cols);
+    }
+    const failed = entry.result !== undefined && !entry.result.ok;
+    const diff =
+        entry.name === "Edit" && entry.status !== "error" ? editDiff(entry.args, verbose) : null;
+    if (diff !== null && !failed) rows += diff.segments.length + (diff.hidden > 0 ? 1 : 0);
+    if (!verbose && failed) rows += 1;
+    if (verbose) {
+        for (const line of expandedResultLines(entry.result)) rows += wrappedRows(line, 2, cols);
+    }
+    return rows;
+};
+
+interface Glyph {
+    readonly ch: string;
+    readonly color: string | undefined;
+}
+
+const finalGlyph = (status: ToolCallStatus, refusal: ToolRefusal | undefined): Glyph | null => {
     switch (status) {
         case "running":
             return null;
         case "done":
-            return { ch: "✓", color: "green" };
-        case "error":
-            return { ch: "✗", color: "red" };
+            return { ch: "✓", color: theme.success };
+        case "error": {
+            const view = failureView(refusal);
+            return { ch: view.glyph, color: theme[view.role] };
+        }
     }
 };
 
-const RunningGlyph = () => {
-    const [frame, setFrame] = useState(0);
-    const [elapsedSec, setElapsedSec] = useState(0);
-    useEffect(() => {
-        const startedAt = Date.now();
-        const frameId = setInterval(() => {
-            setFrame((f) => (f + 1) % FRAMES.length);
-        }, FRAME_INTERVAL_MS);
-        const elapsedId = setInterval(() => {
-            setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
-        }, ELAPSED_INTERVAL_MS);
-        return () => {
-            clearInterval(frameId);
-            clearInterval(elapsedId);
-        };
-    }, []);
+export const runningTimer = (elapsedMs: number): string | null => {
+    const sec = Math.floor(elapsedMs / 1000);
+    return sec > 0 ? `(${sec}s)` : null;
+};
+
+// The glyph and its space, then the timer and its space once it shows.
+export const runningLeadWidth = (timer: string | null): number =>
+    2 + (timer !== null ? cellWidth(timer) + 1 : 0);
+
+// The running glyph and timer, followed by the rest of the line, which is
+// handed the lead's actual width: the timer has no upper bound, so a fixed
+// allowance either wastes columns or, past it, wraps the line.
+export const RunningLead = ({
+    children,
+}: {
+    readonly children: (leadWidth: number) => ReactNode;
+}) => {
+    const now = useAnimationTime();
+    const [startedAt] = useState(() => Date.now());
+    const elapsed = Math.max(0, now - startedAt);
+    const timer = runningTimer(elapsed);
     return (
         <>
-            <Text color="yellow">{FRAMES[frame]} </Text>
-            {elapsedSec > 0 && <Text dimColor>({elapsedSec}s) </Text>}
+            <Text color={theme.warning}>{FRAMES[frameAt(elapsed, FRAME_MS, FRAMES.length)]} </Text>
+            {timer !== null && <Text dimColor>{timer} </Text>}
+            {children(runningLeadWidth(timer))}
         </>
     );
 };
 
+const DiffView = ({
+    diff,
+    width,
+    verbose,
+}: {
+    diff: EditDiff;
+    width: number;
+    verbose: boolean;
+}) => (
+    <Box flexDirection="column">
+        {diffRows(diff, width, colorDepth, theme).map((row, i) => (
+            <Text key={i}>
+                {row.map((run, j) => (
+                    <Text
+                        key={j}
+                        {...(run.color ? { color: run.color } : {})}
+                        {...(run.backgroundColor ? { backgroundColor: run.backgroundColor } : {})}
+                        bold={run.bold === true}
+                        dimColor={run.dim === true}
+                    >
+                        {run.text}
+                    </Text>
+                ))}
+            </Text>
+        ))}
+        {diff.hidden > 0 && <Text dimColor>{hiddenRowsLabel(diff.hidden, verbose)}</Text>}
+    </Box>
+);
+
 interface Props {
     readonly entry: ToolCallEntry;
     readonly verbose: boolean;
+    // Thinking folded into this line by chat.tsx.
+    readonly thoughtMs?: number;
 }
 
-export const ToolCallView = ({ entry, verbose }: Props) => {
-    const final = finalGlyph(entry.status);
-    const argSummary = summarizeArgs(entry.name, entry.args);
-    const resultSummary = verbose ? "" : collapsedResultText(entry.result);
-    const resultLines = verbose ? expandedResultLines(entry.result) : [];
+export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
+    const { stdout } = useStdout();
+    const cols = stdout?.columns ?? 80;
+    const final = finalGlyph(entry.status, entry.refusal);
+    const failed = entry.result !== undefined && !entry.result.ok;
+    const diff = useMemo(
+        () =>
+            entry.name === "Edit" && entry.status !== "error"
+                ? editDiff(entry.args, verbose)
+                : null,
+        [entry.name, entry.status, entry.args, verbose],
+    );
+    // The diff is of one occurrence; replace_all applied it to every one.
+    const occurrences = editReplacements(entry.result);
+    const stat: DiffStat | null =
+        diff !== null
+            ? { added: diff.added * occurrences, removed: diff.removed * occurrences }
+            : entry.name === "Write"
+              ? writeDiffStat(entry.result)
+              : null;
+    const statText = stat !== null ? diffStatText(stat) : null;
+    const size = resultSize(entry.name, entry.args, entry.result);
+    const thought = thoughtMs !== undefined ? formatThought(thoughtMs) : null;
     const answerLine = actionLineAnswer(entry.name, entry.args, entry.result);
-    const diff =
-        entry.name === "Edit" && (entry.status === "done" || entry.status === "running")
-            ? editDiff(entry.args)
-            : null;
-    const showDiff = diff !== null && entry.result?.ok !== false;
-    const DIFF_WIDTH = 80;
+
+    const tailWidth =
+        (size !== null ? 3 + cellWidth(size.text) : 0) +
+        (statText !== null ? diffStatWidth(statText) : 0) +
+        (thought !== null ? 3 + cellWidth(thought) : 0) +
+        (answerLine !== null ? 3 + cellWidth(answerLine) : 0);
+    const fullArg = summarizeArgs(entry.name, entry.args);
+
+    const errorText = failed && entry.result && !entry.result.ok ? entry.result.error : null;
+    const errorColor = theme[failureView(entry.refusal).role];
+    const resultLines = verbose ? expandedResultLines(entry.result) : [];
     const showProgress =
         entry.status === "running" && entry.progress !== undefined && entry.progress.length > 0;
-    return (
-        <Box flexDirection="column" marginBottom={1}>
-            <Box>
-                {final ? <Text color={final.color}>{final.ch} </Text> : <RunningGlyph />}
+    const line = (leadWidth: number): ReactNode => {
+        const arg = fitArgument(
+            {
+                name: entry.name,
+                arg: fullArg,
+                middle: middleCut(entry.name),
+                tailWidth,
+                leadWidth,
+            },
+            cols,
+        );
+        return (
+            <>
                 <Text bold>{entry.name}</Text>
-                {argSummary.length > 0 && (
-                    <Text dimColor>
-                        {" "}
-                        · {argSummary.slice(0, 80)}
-                        {argSummary.length > 80 ? "…" : ""}
+                {arg.length > 0 && <Text dimColor> · {arg}</Text>}
+                {size !== null &&
+                    (size.tone === "danger" ? (
+                        <Text color={theme.danger}> · {size.text}</Text>
+                    ) : (
+                        <Text dimColor> · {size.text}</Text>
+                    ))}
+                {statText !== null && diffStatWidth(statText) > 0 && (
+                    <Text>
+                        {"  "}
+                        {statText.add !== null && <Text color={theme.success}>{statText.add}</Text>}
+                        {statText.add !== null && statText.del !== null && " "}
+                        {statText.del !== null && <Text color={theme.danger}>{statText.del}</Text>}
                     </Text>
                 )}
+                {thought !== null && <Text dimColor> · {thought}</Text>}
                 {answerLine !== null && (
                     <Text>
                         {" "}
-                        → <Text color="cyan">{answerLine}</Text>
+                        → <Text color={theme.accent}>{answerLine}</Text>
                     </Text>
+                )}
+            </>
+        );
+    };
+    return (
+        <Box flexDirection="column">
+            <Box>
+                {final ? (
+                    <>
+                        <Text color={final.color}>{final.ch} </Text>
+                        {line(2)}
+                    </>
+                ) : (
+                    <RunningLead>{line}</RunningLead>
                 )}
             </Box>
             {showProgress && entry.progress && (
@@ -173,68 +296,10 @@ export const ToolCallView = ({ entry, verbose }: Props) => {
                     ))}
                 </Box>
             )}
-            {showDiff && diff && (
-                <Box flexDirection="column">
-                    {diff.segments.map((seg, i) => {
-                        const key = `${seg.type}-${i}`;
-                        if (seg.type === "del") {
-                            const text =
-                                seg.line.length > DIFF_WIDTH
-                                    ? seg.line.slice(0, DIFF_WIDTH - 1) + "…"
-                                    : seg.line.padEnd(DIFF_WIDTH);
-                            return (
-                                <Box key={key}>
-                                    <Text color="red">- </Text>
-                                    <Text color="red" backgroundColor="#1a1a1a">
-                                        {text}
-                                    </Text>
-                                </Box>
-                            );
-                        }
-                        if (seg.type === "add") {
-                            const text =
-                                seg.line.length > DIFF_WIDTH
-                                    ? seg.line.slice(0, DIFF_WIDTH - 1) + "…"
-                                    : seg.line.padEnd(DIFF_WIDTH);
-                            return (
-                                <Box key={key}>
-                                    <Text color="green">+ </Text>
-                                    <Text color="green" backgroundColor="#1a1a1a">
-                                        {text}
-                                    </Text>
-                                </Box>
-                            );
-                        }
-                        if (seg.type === "gap") {
-                            const text =
-                                seg.line.length > DIFF_WIDTH
-                                    ? seg.line.slice(0, DIFF_WIDTH - 1) + "…"
-                                    : seg.line.padEnd(DIFF_WIDTH);
-                            return (
-                                <Text key={key} dimColor backgroundColor="#1a1a1a">
-                                    {text}
-                                </Text>
-                            );
-                        }
-                        const text =
-                            seg.line.length > DIFF_WIDTH
-                                ? seg.line.slice(0, DIFF_WIDTH - 1) + "…"
-                                : seg.line.padEnd(DIFF_WIDTH);
-                        return (
-                            <Box key={key}>
-                                <Text dimColor>{"  "}</Text>
-                                <Text dimColor backgroundColor="#1a1a1a">
-                                    {text}
-                                </Text>
-                            </Box>
-                        );
-                    })}
-                    {diff.truncated && <Text dimColor>… diff truncated</Text>}
-                </Box>
-            )}
-            {resultSummary.length > 0 && (
+            {diff !== null && !failed && <DiffView diff={diff} width={cols} verbose={verbose} />}
+            {!verbose && errorText !== null && (
                 <Box paddingLeft={2}>
-                    <Text dimColor>{resultSummary}</Text>
+                    <Text color={errorColor}>{collapsedErrorLine(errorText, cols - 2)}</Text>
                 </Box>
             )}
             {resultLines.length > 0 && (

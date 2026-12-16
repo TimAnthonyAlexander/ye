@@ -20,7 +20,7 @@ import {
 import { runAside } from "../commands/aside.ts";
 import { runInstall } from "../commands/lsp.ts";
 import { ensureDarioReady } from "../dario/setup.ts";
-import { planTargetFor, planUsageCompact, readPlanUsage } from "../dario/usage.ts";
+import { planTargetFor, readPlanUsage } from "../dario/usage.ts";
 import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
 import { refreshDarioModels } from "../providers/dario/discovery.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
@@ -86,21 +86,21 @@ import {
 import { findFreeModelLabel } from "../providers/openrouter/freeModels.ts";
 import { stripAllReasoningDetails } from "../providers/openrouter/reasoningPolicy.ts";
 import { clearPinnedUpstreams } from "../pipeline/routing.ts";
+import { type GitInfo, readGitSnapshot } from "../pipeline/gitStatus.ts";
 import {
     appendHistory,
-    billableInputTokens,
     generateSessionTitle,
     getProjectId,
     listProjectSessions,
     loadHistory,
     loadSessionUsage,
-    loadUsageTotals,
     openExistingSession,
     openSession,
     recordSessionRule,
     recordSessionTitle,
     replaySessionFile,
     resetTerminalTitle,
+    resolveTitle,
     resolveTitleCall,
     rewindToTurn,
     type SessionHandle,
@@ -151,13 +151,17 @@ import { PermissionPrompt } from "./permissionPrompt.tsx";
 import { Picker } from "./picker.tsx";
 import { ConfigEditor } from "./configEditor.tsx";
 import { SubagentTabBar } from "./subagentTabBar.tsx";
+import { planUsageBlock } from "./planUsageLayout.ts";
 import { SubagentTranscript } from "./subagentTranscript.tsx";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
-import { StatusBar } from "./statusBar.tsx";
+import { type PlanReading, StatusBar } from "./statusBar.tsx";
+import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from "./statusLayout.ts";
 import { TodoPanel } from "./todoPanel.tsx";
 import type { ToolCallEntry } from "./toolCall.tsx";
+import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
+import { theme } from "../ui/theme.ts";
 
 type QueuedSend =
     | {
@@ -211,6 +215,8 @@ interface PendingConfigEditor {
     readonly respond: (edits: readonly ConfigEdit[] | null) => void;
 }
 
+const PLAN_IDLE_REFRESH_MS = 120_000;
+
 const prettyCwd = (): string => {
     const cwd = process.cwd();
     const home = homedir();
@@ -254,10 +260,18 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
         readonly ok: boolean;
         readonly text: string;
         readonly args: unknown;
+        readonly refusal?: ToolRefusal;
+        readonly prompted?: boolean;
     }
     const resultsById = new Map<string, ResultRow>();
     for (const tc of replayed.toolCalls) {
-        resultsById.set(tc.id, { ok: tc.resultOk, text: tc.resultText, args: tc.args });
+        resultsById.set(tc.id, {
+            ok: tc.resultOk,
+            text: tc.resultText,
+            args: tc.args,
+            ...(tc.refusal !== undefined ? { refusal: tc.refusal } : {}),
+            ...(tc.prompted === true ? { prompted: true } : {}),
+        });
     }
 
     for (const msg of replayed.history as readonly Message[]) {
@@ -290,6 +304,8 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
                         name: tc.function.name,
                         args,
                         status: row ? (row.ok ? "done" : "error") : "done",
+                        ...(row?.refusal !== undefined ? { refusal: row.refusal } : {}),
+                        ...(row?.prompted === true ? { prompted: true } : {}),
                         ...(row
                             ? {
                                   result: row.ok
@@ -340,6 +356,7 @@ export const App = ({
     );
     const [providerId, setProviderId] = useState<string>(initialCfg.defaultProvider);
     const [model, setModelState] = useState<string>(initialCfg.defaultModel.model);
+    const modelLabel = findModel(model)?.label ?? findFreeModelLabel(model) ?? model;
     const [items, setItems] = useState<ChatItem[]>([]);
     const [homeRecents, setHomeRecents] = useState<readonly SessionSummary[]>([]);
     const [homeRecentsLoaded, setHomeRecentsLoaded] = useState(false);
@@ -381,6 +398,7 @@ export const App = ({
     // animation frame; keeping that region small is what prevents Ink from
     // falling back to clearTerminal-based redraws on a tall conversation.
     const [committedCount, setCommittedCount] = useState(0);
+    const [chainActive, setChainActive] = useState(false);
     // Bumped whenever items are replaced wholesale (rotateSession, loadSession,
     // runRewindFlow). Used as a key on <Chat> to force a remount — Ink's
     // <Static> is append-only and won't re-emit items it has previously sent
@@ -439,7 +457,11 @@ export const App = ({
     const [contextWindow, setContextWindow] = useState(0);
     const [bgTaskCount, setBgTaskCount] = useState(0);
     const [monitorCount, setMonitorCount] = useState(0);
-    const [planHeadroom, setPlanHeadroom] = useState<string | null>(null);
+    const [plan, setPlan] = useState<PlanReading | null>(null);
+    // Set by the plan-usage effect for the provider in use; turn.end calls it
+    // with force so the numbers land with the reply that produced them.
+    const refreshPlanRef = useRef<(force: boolean) => void>(() => {});
+    const [gitInfo, setGitInfo] = useState<GitInfo | null>(null);
     // null = normal chat view, "main" = tabs visible, task id = inside subagent
     const [subagentView, setSubagentView] = useState<string | null>(null);
     const [subagentTasks, setSubagentTasks] = useState<readonly BackgroundSubagentTask[]>([]);
@@ -448,18 +470,7 @@ export const App = ({
     const [pendingKill, setPendingKill] = useState<string | null>(null);
     // When true, arrow keys go to the tab bar instead of history.
     const [tabBarFocused, setTabBarFocused] = useState(false);
-    const [tokenUsage, setTokenUsage] = useState<{
-        readonly input: number;
-        readonly output: number;
-        readonly cached: number;
-        readonly costUsd: number;
-    }>({ input: 0, output: 0, cached: 0, costUsd: 0 });
-    const [sessionTokenUsage, setSessionTokenUsage] = useState<{
-        readonly input: number;
-        readonly output: number;
-        readonly cached: number;
-        readonly costUsd: number;
-    }>({ input: 0, output: 0, cached: 0, costUsd: 0 });
+    const [sessionCost, setSessionCost] = useState<SessionCost>(NO_COST);
     const [history, setHistory] = useState<readonly string[]>([]);
     // Mirror of `history` so send() can dedup against the most-recent entry
     // without re-rendering on every read.
@@ -472,17 +483,27 @@ export const App = ({
     // the next frame — exactly the kind of one-frame artifact we're trying
     // to eliminate. Math.max enforces monotonicity since <Static> is
     // append-only; the boundary is reset to 0 explicitly in rotateSession.
+    //
+    // `streaming` drops between the turns of one chain, so on its own it would
+    // commit a run of routine calls at every model call and a run could never
+    // span two of them. `chainActive` holds the boundary until the chain ends.
     useLayoutEffect(() => {
-        const target = streaming ? computeDynamicStart(items) : items.length;
+        const target =
+            streaming || chainActive ? computeDynamicStart(items, verbose) : items.length;
         setCommittedCount((prev) => (target > prev ? target : prev));
-    }, [items, streaming]);
+    }, [items, streaming, chainActive, verbose]);
 
-    // dario's plan headroom for the status bar, and its model list for the title
-    // pick. Fire-and-forget on a one-minute cadence: readPlanUsage caches for
-    // that long anyway, and nothing on the turn path waits for either.
+    // dario's per-seat plan usage for the block under the status bar, and its
+    // model list for the title pick. Read at startup, forced at every turn.end,
+    // and on a slow idle timer. dario knows a Claude seat's usage only from
+    // responses it served, so after a proxy restart the startup read is empty
+    // and the first reply is the moment real numbers exist: waiting for the
+    // timer left them missing for up to a minute. All of it is a local read
+    // that sends nothing upstream, and nothing on the turn path awaits it.
     useEffect(() => {
         const target = planTargetFor(cfgRef.current, providerId);
-        setPlanHeadroom(null);
+        setPlan(null);
+        refreshPlanRef.current = () => {};
         if (target === null) return;
         let cancelled = false;
         const key = target.apiKey ? { apiKey: target.apiKey } : {};
@@ -491,20 +512,34 @@ export const App = ({
             target.provider === "claude" ? "claude" : "chatgpt",
             key,
         );
-        const tick = (): void => {
-            readPlanUsage(target.proxyUrl, key)
+        const refresh = (force: boolean): void => {
+            readPlanUsage(target.proxyUrl, { ...key, force })
                 .then((usage) => {
-                    if (!cancelled) setPlanHeadroom(planUsageCompact(usage, target.provider));
+                    if (!cancelled) setPlan({ provider: target.provider, usage });
                 })
                 .catch(() => {});
         };
-        tick();
-        const timer = setInterval(tick, 60_000);
+        refreshPlanRef.current = refresh;
+        refresh(false);
+        const timer = setInterval(() => refresh(false), PLAN_IDLE_REFRESH_MS);
         return () => {
             cancelled = true;
+            refreshPlanRef.current = () => {};
             clearInterval(timer);
         };
     }, [providerId]);
+
+    // The branch before the first turn; after that it rides on the per-turn
+    // git status read (pipeline/gitStatus.ts). Never polled.
+    useEffect(() => {
+        let cancelled = false;
+        void readGitSnapshot(process.cwd()).then((snap) => {
+            if (!cancelled && snap !== null) setGitInfo(snap.info);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -513,24 +548,6 @@ export const App = ({
                 if (cancelled) return;
                 historyRef.current = entries;
                 setHistory(entries);
-            })
-            .catch(() => {});
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    useEffect(() => {
-        let cancelled = false;
-        loadUsageTotals()
-            .then((totals) => {
-                if (cancelled) return;
-                setTokenUsage({
-                    input: billableInputTokens(totals),
-                    output: totals.outputTokens,
-                    cached: totals.cacheReadTokens,
-                    costUsd: totals.costUsd,
-                });
             })
             .catch(() => {});
         return () => {
@@ -807,7 +824,16 @@ export const App = ({
         setItems((prev) => {
             const lead: ChatItem[] =
                 prev.length === 0
-                    ? [{ kind: "banner", id: newChatItemId(), version: pkg.version }]
+                    ? [
+                          {
+                              kind: "banner",
+                              id: newChatItemId(),
+                              version: pkg.version,
+                              providerId,
+                              model: displayModel(modelLabel),
+                              cwd: prettyCwd(),
+                          },
+                      ]
                     : [];
             return [...prev, ...lead, userItem, ...readItems];
         });
@@ -838,7 +864,7 @@ export const App = ({
         setTodos([]);
         setError(null);
         setUsedTokens(0);
-        setSessionTokenUsage({ input: 0, output: 0, cached: 0, costUsd: 0 });
+        setSessionCost(NO_COST);
         setBgTaskCount(0);
         setMonitorCount(0);
         titleGeneratedRef.current = false;
@@ -968,10 +994,14 @@ export const App = ({
         setTodos([]);
         setError(null);
         setUsedTokens(estimateTokens(state.history));
-        setSessionTokenUsage({ input: 0, output: 0, cached: 0, costUsd: 0 });
-        if (replayed.title) {
+        setSessionCost(NO_COST);
+        const restoredTitle =
+            replayed.title === null
+                ? ""
+                : resolveTitle(replayed.title, replayed.prompts[0]?.preview ?? "");
+        if (restoredTitle.length > 0) {
             titleGeneratedRef.current = true;
-            writeTerminalTitle(replayed.title);
+            writeTerminalTitle(restoredTitle);
         } else {
             titleGeneratedRef.current = false;
             resetTerminalTitle();
@@ -983,7 +1013,8 @@ export const App = ({
     ): readonly { id: string; label: string; description: string }[] =>
         summaries.map((s) => {
             const stamp = s.modifiedAt.slice(0, 16).replace("T", " ");
-            const headline = s.title ?? `${s.userMessageCount} msg`;
+            const headline =
+                s.title === null ? `${s.userMessageCount} msg` : resolveTitle(s.title, s.preview);
             return {
                 id: s.sessionId,
                 label: `${stamp} · ${headline}`,
@@ -1647,6 +1678,7 @@ export const App = ({
         streamingRef.current = true;
         abortRef.current = new AbortController();
         setStreaming(true);
+        setChainActive(true);
         setStreamingText("");
 
         let currentText = "";
@@ -1852,19 +1884,9 @@ export const App = ({
                     }
                     case "model.usage": {
                         const dCost = evt.usage.costUsd ?? 0;
-                        const dIn = evt.usage.inputTokens + (evt.usage.cacheCreationTokens ?? 0);
-                        const dCached = evt.usage.cacheReadTokens ?? 0;
-                        setTokenUsage((prev) => ({
-                            input: prev.input + dIn,
-                            output: prev.output + evt.usage.outputTokens,
-                            cached: prev.cached + dCached,
-                            costUsd: prev.costUsd + dCost,
-                        }));
-                        setSessionTokenUsage((prev) => ({
-                            input: prev.input + dIn,
-                            output: prev.output + evt.usage.outputTokens,
-                            cached: prev.cached + dCached,
-                            costUsd: prev.costUsd + dCost,
+                        setSessionCost((prev) => ({
+                            usd: prev.usd + dCost,
+                            apiEquivalentUsd: prev.apiEquivalentUsd + dCost,
                         }));
                         break;
                     }
@@ -1879,6 +1901,9 @@ export const App = ({
                                         ...item.entry,
                                         status: evt.result.ok ? "done" : "error",
                                         result: evt.result,
+                                        ...(evt.refusal !== undefined
+                                            ? { refusal: evt.refusal }
+                                            : {}),
                                     },
                                 };
                             }),
@@ -1903,6 +1928,14 @@ export const App = ({
                         break;
                     }
                     case "permission.prompt": {
+                        const promptedId = evt.payload.toolCall.id;
+                        setItems((prev) =>
+                            prev.map((item) =>
+                                item.kind === "toolCall" && item.entry.id === promptedId
+                                    ? { kind: "toolCall", entry: { ...item.entry, prompted: true } }
+                                    : item,
+                            ),
+                        );
                         await new Promise<void>((resolve) => {
                             setPendingPrompt({
                                 payload: evt.payload,
@@ -1961,28 +1994,19 @@ export const App = ({
                         // same identifier here so a session switch can never
                         // make the live register point at an empty ledger.
                         const sessionId = stateRef.current?.sessionId;
-                        void Promise.all([
-                            loadUsageTotals(),
-                            sessionId ? loadSessionUsage(sessionId) : Promise.resolve(null),
-                        ])
-                            .then(([totals, sessionUsage]) => {
-                                setTokenUsage({
-                                    input: billableInputTokens(totals),
-                                    output: totals.outputTokens,
-                                    cached: totals.cacheReadTokens,
-                                    costUsd: totals.costUsd,
-                                });
-                                if (sessionUsage) {
-                                    const session = sessionUsage.totals;
-                                    setSessionTokenUsage({
-                                        input: billableInputTokens(session),
-                                        output: session.outputTokens,
-                                        cached: session.cacheReadTokens,
-                                        costUsd: session.costUsd,
-                                    });
-                                }
-                            })
-                            .catch(() => {});
+                        if (sessionId) {
+                            void loadSessionUsage(sessionId)
+                                .then((usage) =>
+                                    setSessionCost({
+                                        usd: usage.totals.costUsd,
+                                        apiEquivalentUsd: usage.apiEquivalentUsd,
+                                    }),
+                                )
+                                .catch(() => {});
+                        }
+                        refreshPlanRef.current(true);
+                        const git = stateRef.current?.gitInfo;
+                        if (git !== undefined) setGitInfo(git);
                         break;
                     }
                 }
@@ -1999,6 +2023,7 @@ export const App = ({
             streamingRef.current = false;
             abortRef.current = null;
             setStreaming(false);
+            setChainActive(false);
             setStreamingText("");
             if (stateRef.current) {
                 setUsedTokens(estimateTokens(stateRef.current.history));
@@ -2389,7 +2414,7 @@ export const App = ({
     if (bootError !== null) {
         return (
             <Box flexDirection="column" paddingX={1}>
-                <Text color="red">Failed to start: {bootError}</Text>
+                <Text color={theme.danger}>Failed to start: {bootError}</Text>
             </Box>
         );
     }
@@ -2428,7 +2453,7 @@ export const App = ({
                     username={homeUsername}
                     cwd={prettyCwd()}
                     providerId={providerId}
-                    model={findModel(model)?.label ?? findFreeModelLabel(model) ?? model}
+                    model={modelLabel}
                     recents={homeRecents}
                     recentsLoaded={homeRecentsLoaded}
                     tip={homeTip}
@@ -2471,6 +2496,11 @@ export const App = ({
                     rejected={viewedSubagent.mailbox.rejected()}
                     onSend={(text) => steerSubagent(viewedSubagent.id, text)}
                     listRows={subagentTasks.length + 2}
+                    planRows={
+                        plan === null
+                            ? 0
+                            : planUsageBlock(plan.usage, plan.provider, termCols, Date.now()).length
+                    }
                     composerDisabled={pendingKill !== null}
                     verbose={verbose}
                 />
@@ -2479,14 +2509,14 @@ export const App = ({
                 <>
                     {error !== null && (
                         <Box marginBottom={1}>
-                            <Text color="red">error: {error}</Text>
+                            <Text color={theme.danger}>error: {error}</Text>
                         </Box>
                     )}
                     <TodoPanel todos={todos} />
                     {queuedDisplay.length > 0 && (
                         <Box flexDirection="column" marginBottom={1}>
                             {queuedDisplay.map((q) => (
-                                <Text key={q.id} color="cyan">
+                                <Text key={q.id} color={theme.accent}>
                                     <Text dimColor>↳ queued </Text>
                                     {q.text}
                                 </Text>
@@ -2570,23 +2600,26 @@ export const App = ({
                     )}
                 </>
             )}
-            <Box>
-                <Text dimColor>{prettyCwd()}</Text>
-            </Box>
             <StatusBar
+                columns={termCols}
                 mode={mode}
                 providerId={providerId}
-                model={findModel(model)?.label ?? findFreeModelLabel(model) ?? model}
+                modelLabel={modelLabel}
+                cwd={prettyCwd()}
                 streaming={streaming}
                 queuedCount={queuedCount}
-                usedTokens={usedTokens}
-                contextWindow={contextWindow}
+                contextPct={contextPct(
+                    usedTokens,
+                    contextWindow,
+                    cfgRef.current.compact?.threshold ?? 0.5,
+                )}
+                {...statusCost(providerId, sessionCost, cfgRef.current.ui?.showApiEquivalentCost)}
+                branch={gitInfo?.branch ?? null}
+                dirty={gitInfo?.dirty ?? false}
                 updateStatus={updateStatus}
-                tokenUsage={tokenUsage}
-                sessionTokenUsage={sessionTokenUsage}
                 bgTaskCount={bgTaskCount}
                 monitorCount={monitorCount}
-                planHeadroom={planHeadroom}
+                plan={plan}
             />
             {subagentView !== null && (
                 <SubagentTabBar

@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { fetchChatGptSeats } from "./accounts.ts";
-import {
-    parsePlanUsage,
-    planUsageCompact,
-    planUsageLines,
-    readPlanUsage,
-    resetPlanUsageCache,
-} from "./usage.ts";
+import { parsePlanUsage, planUsageLines, readPlanUsage, resetPlanUsageCache } from "./usage.ts";
 
 const NOW = 1_797_163_200_000;
 
@@ -102,14 +96,6 @@ describe("planUsageLines", () => {
     });
 });
 
-describe("planUsageCompact", () => {
-    test("the lead seat in a few characters", () => {
-        expect(planUsageCompact(parsePlanUsage(BODY), "claude")).toBe("5h 42% 7d 40% pace +53%");
-        expect(planUsageCompact(parsePlanUsage(BODY), "codex")).toBe("5h 3% limit");
-        expect(planUsageCompact(null, "claude")).toBeNull();
-    });
-});
-
 describe("readPlanUsage", () => {
     beforeEach(() => resetPlanUsageCache());
 
@@ -120,6 +106,44 @@ describe("readPlanUsage", () => {
         expect(urls).toEqual(["http://d/usage"]);
         await readPlanUsage("http://d", { fetch: f, now: NOW + 61_000 });
         expect(urls).toHaveLength(2);
+    });
+
+    test("a forced read does not join an idle read already in flight", async () => {
+        const later = { ...BODY, seats: BODY.seats.slice(0, 1) };
+        const bodies = [BODY, later];
+        const releases: (() => void)[] = [];
+        let calls = 0;
+        const f = async (): Promise<Response> => {
+            const body = bodies[calls++];
+            await new Promise<void>((resolve) => releases.push(resolve));
+            return new Response(JSON.stringify(body), { status: 200 });
+        };
+        const release = async (): Promise<void> => {
+            while (releases.length === 0) await Bun.sleep(0);
+            releases.shift()!();
+        };
+        const idle = readPlanUsage("http://d", { fetch: f, now: NOW });
+        const forced = readPlanUsage("http://d", { fetch: f, now: NOW, force: true });
+        await release();
+        expect(await idle).toEqual(parsePlanUsage(BODY));
+        await release();
+        expect(calls).toBe(2);
+        expect(await forced).toEqual(parsePlanUsage(later));
+    });
+
+    test("a failed read keeps the last good reading", async () => {
+        const good = fakeFetch(200, BODY);
+        const first = await readPlanUsage("http://d", { fetch: good.f, now: NOW });
+        expect(first).not.toBeNull();
+        const down = fakeFetch(503, { error: "restarting" });
+        const again = await readPlanUsage("http://d", { fetch: down.f, now: NOW, force: true });
+        expect(again).toEqual(first);
+        const thrown = async (): Promise<Response> => {
+            throw new Error("ECONNREFUSED");
+        };
+        expect(await readPlanUsage("http://d", { fetch: thrown, now: NOW, force: true })).toEqual(
+            first,
+        );
     });
 
     test("a proxy too old for the endpoint reads as no answer", async () => {

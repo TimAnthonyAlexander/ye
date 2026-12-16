@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import { memo } from "react";
 import type { ContextSnapshot, SegmentKey } from "../context/snapshot.ts";
+import { theme } from "../ui/theme.ts";
 
 const GRID_CELLS = 100;
 const GRID_COLS = 10;
@@ -16,18 +17,18 @@ interface Cell {
     readonly partial: boolean;
 }
 
-const SEGMENT_COLOR: Record<SegmentKey, string> = {
-    system: "cyan",
-    tools: "magenta",
-    memory: "yellow",
-    skills: "blue",
-    messages: "green",
+const SEGMENT_COLOR: Record<SegmentKey, string | undefined> = {
+    system: theme.accent,
+    tools: theme.highlight,
+    memory: theme.warning,
+    skills: theme.info,
+    messages: theme.success,
 };
 
-const CELL_COLOR: Record<CellKind, string> = {
+const CELL_COLOR: Record<CellKind, string | undefined> = {
     ...SEGMENT_COLOR,
-    reserve: "red",
-    free: "gray",
+    reserve: theme.danger,
+    free: theme.muted,
 };
 
 const glyphFor = (cell: Cell): string => {

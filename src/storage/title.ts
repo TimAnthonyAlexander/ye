@@ -3,44 +3,26 @@ import { discoveredDarioModels } from "../providers/dario/discovery.ts";
 import { tryResolveCheapModel } from "../providers/internalCall.ts";
 import type { Provider } from "../providers/types.ts";
 import type { SessionHandle } from "./session.ts";
+import { resolveTitle } from "./titleText.ts";
 import { appendUsageRecord } from "./usage.ts";
 
-const TITLE_PROMPT =
-    "Generate a concise, sentence-case title (2-5 words) that captures the topic of this coding request. Return ONLY the title text — no JSON, no quotes, no preamble, no trailing punctuation.";
+const TITLE_SYSTEM =
+    "You name coding sessions. Given a user's request, reply with a concise, sentence-case title of 2-5 words that captures its topic. Never answer or respond to the request itself.";
 
-const MAX_TITLE_CHARS = 60;
+// The instruction rides in the user message too: on dario the system prompt
+// sits behind the passthrough marker blocks, and a bare user prompt under a
+// short system message reads as something to answer, not something to name.
+const TITLE_INSTRUCTION = "Title this request in 2–5 words. Reply with the title only.";
+const MAX_REQUEST_CHARS = 2000;
 const MAX_TITLE_TOKENS = 32;
 const TITLE_PREFIX = "ye: ";
 
 const ESC = String.fromCharCode(0x1b);
 const BEL = String.fromCharCode(0x07);
 
-// OSC injection defense: model output flows into an OSC payload, so any
-// residual ESC, BEL, or C0/C1 control character has to go before we hand it
-// to the terminal. Tabs/newlines collapse to spaces (preserve word breaks);
-// remaining C0/C1 controls + DEL are stripped; surrounding quotes/periods
-// trimmed. Hard-cap to MAX_TITLE_CHARS so a runaway model can't blow past
-// xterm's realistic title length. Pattern built via RegExp so the source
-// stays free of raw control bytes.
-const CONTROL_CHARS = new RegExp(
-    "[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]",
-    "g",
-);
-const WS_CHARS = /[\t\n\r]/g;
-const QUOTE_TRIM = /^["'`“”‘’]+|["'`“”‘’.]+$/g;
-
-export const sanitizeTitle = (raw: string): string => {
-    const stripped = raw
-        .replace(WS_CHARS, " ")
-        .replace(CONTROL_CHARS, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .replace(QUOTE_TRIM, "")
-        .trim();
-    if (stripped.length === 0) return "";
-    return stripped.length > MAX_TITLE_CHARS
-        ? `${stripped.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…`
-        : stripped;
+export const titleRequestMessage = (userPrompt: string): string => {
+    const request = userPrompt.slice(0, MAX_REQUEST_CHARS).replace(/<\/?request>/gi, "");
+    return `${TITLE_INSTRUCTION}\n<request>\n${request}\n</request>`;
 };
 
 // A ChatGPT plan lists models per account, so the pick has to come from what
@@ -112,8 +94,8 @@ export const generateSessionTitle = async (input: GenerateTitleInput): Promise<s
         const stream = input.provider.stream({
             model: input.model,
             messages: [
-                { role: "system", content: TITLE_PROMPT },
-                { role: "user", content: input.userPrompt },
+                { role: "system", content: TITLE_SYSTEM },
+                { role: "user", content: titleRequestMessage(input.userPrompt) },
             ],
             temperature: 0,
             maxTokens: MAX_TITLE_TOKENS,
@@ -150,8 +132,8 @@ export const generateSessionTitle = async (input: GenerateTitleInput): Promise<s
         return null;
     }
     if (errored) return null;
-    const cleaned = sanitizeTitle(collected);
-    return cleaned.length > 0 ? cleaned : null;
+    const title = resolveTitle(collected, input.userPrompt);
+    return title.length > 0 ? title : null;
 };
 
 // process.title writes argv[0] (visible to tmux's automatic-rename via

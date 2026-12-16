@@ -131,3 +131,22 @@ export const computeCostUsd = (
             : 0;
     return inUsd + outUsd + cacheReadUsd + cacheWriteUsd;
 };
+
+// What a subscription call would have cost on the metered API it stands in
+// for: dario's Claude ids are the Anthropic API's plus a client-side `[1m]`
+// label, and its ChatGPT ids are OpenAI's behind a `codex:` / `chatgpt:`
+// namespace. An estimate for display only, never written to usage.jsonl.
+export const apiEquivalentCostUsd = (
+    providerId: string,
+    model: string,
+    usage: Pick<
+        ProviderUsage,
+        "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens"
+    >,
+): number | undefined => {
+    if (providerId === "dario")
+        return computeCostUsd("anthropic", model.replace(/\[1m\]$/, ""), usage);
+    if (providerId === "dario-openai")
+        return computeCostUsd("openai", model.replace(/^(?:codex|chatgpt):/, ""), usage);
+    return undefined;
+};

@@ -1,6 +1,8 @@
 import { Box, Text } from "ink";
-import { useEffect, useState } from "react";
-import { ELAPSED_INTERVAL_MS, FRAME_INTERVAL_MS, FRAMES } from "./spinner.ts";
+import { frameAt, useAnimationTime } from "../ui/clock.ts";
+import { theme } from "../ui/theme.ts";
+import { expandedTextLines } from "./toolResult.ts";
+import { FRAME_MS, FRAMES } from "./spinner.ts";
 
 const TAIL_LINES = 5;
 const TAIL_WIDTH = 100;
@@ -28,30 +30,17 @@ interface LiveProps {
 }
 
 export const ThinkingLive = ({ content, startedAt }: LiveProps) => {
-    const [frame, setFrame] = useState(0);
-    const [elapsedSec, setElapsedSec] = useState(() =>
-        Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
-    );
-
-    useEffect(() => {
-        const f = setInterval(() => setFrame((x) => (x + 1) % FRAMES.length), FRAME_INTERVAL_MS);
-        const e = setInterval(
-            () => setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))),
-            ELAPSED_INTERVAL_MS,
-        );
-        return () => {
-            clearInterval(f);
-            clearInterval(e);
-        };
-    }, [startedAt]);
+    const elapsed = Math.max(0, useAnimationTime() - startedAt);
+    const frame = frameAt(elapsed, FRAME_MS, FRAMES.length);
+    const elapsedSec = Math.floor(elapsed / 1000);
 
     const tail = tailOf(content);
 
     return (
-        <Box flexDirection="column" marginBottom={1}>
+        <Box flexDirection="column">
             <Box>
-                <Text color="magenta">{FRAMES[frame]}</Text>
-                <Text bold color="magenta">
+                <Text color={theme.thinking}>{FRAMES[frame]}</Text>
+                <Text bold color={theme.thinking}>
                     {" "}
                     Thinking…
                 </Text>
@@ -72,10 +61,28 @@ export const ThinkingLive = ({ content, startedAt }: LiveProps) => {
 
 interface DoneProps {
     readonly elapsedMs: number;
+    readonly content: string;
+    readonly verbose: boolean;
 }
 
-export const ThinkingDone = ({ elapsedMs }: DoneProps) => (
-    <Box marginBottom={1}>
-        <Text dimColor>✻ Thought for {formatElapsed(elapsedMs)}</Text>
-    </Box>
-);
+// Collapsed, a think is one line, and chat.tsx has already dropped the ones
+// under a second. Verbose shows every think with its text, under the same caps
+// as a verbose tool result.
+export const ThinkingDone = ({ elapsedMs, content, verbose }: DoneProps) => {
+    const label = elapsedMs < 1000 ? "✻ Thought" : `✻ Thought for ${formatElapsed(elapsedMs)}`;
+    const lines = verbose ? expandedTextLines(content) : [];
+    return (
+        <Box flexDirection="column">
+            <Text dimColor>{label}</Text>
+            {lines.length > 0 && (
+                <Box flexDirection="column" marginLeft={2}>
+                    {lines.map((line, i) => (
+                        <Text key={i} dimColor italic>
+                            {line}
+                        </Text>
+                    ))}
+                </Box>
+            )}
+        </Box>
+    );
+};

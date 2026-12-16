@@ -177,6 +177,12 @@ export interface SuggestionsConfig {
     readonly enabled?: boolean;
 }
 
+export interface UiConfig {
+    // On dario / dario-openai, label the session cost `≈$… API` (true, the
+    // default) or hide it (false). Metered providers always show plain `$…`.
+    readonly showApiEquivalentCost?: boolean;
+}
+
 export interface LspServerConfig {
     readonly command: string;
     readonly args?: readonly string[];
@@ -230,6 +236,7 @@ export interface Config {
     readonly verify?: VerifyConfig;
     readonly budget?: BudgetConfig;
     readonly suggestions?: SuggestionsConfig;
+    readonly ui?: UiConfig;
     readonly lsp?: LspConfig;
     // Kill switch for runtime detection of verify / format / lsp settings
     // (src/config/detect.ts). Default true. Nothing detected is ever persisted.

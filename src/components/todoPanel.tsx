@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import type { TodoItem } from "../tools/index.ts";
+import { theme } from "../ui/theme.ts";
 
 interface TodoPanelProps {
     readonly todos: readonly TodoItem[];
@@ -7,14 +8,14 @@ interface TodoPanelProps {
 
 // The panel renders the model's raw TodoWrite arguments, which reach it before
 // the tool validates them, so an unrecognised status must not throw here.
-const glyph = (status: string): { ch: string; color: string } => {
+const glyph = (status: string): { ch: string; color: string | undefined } => {
     switch (status) {
         case "completed":
-            return { ch: "✓", color: "green" };
+            return { ch: "✓", color: theme.success };
         case "in_progress":
-            return { ch: "•", color: "yellow" };
+            return { ch: "•", color: theme.warning };
         default:
-            return { ch: "·", color: "gray" };
+            return { ch: "·", color: theme.muted };
     }
 };
 
@@ -24,7 +25,7 @@ export const TodoPanel = ({ todos }: TodoPanelProps) => {
         <Box
             flexDirection="column"
             borderStyle="single"
-            borderColor="gray"
+            borderColor={theme.muted}
             paddingX={1}
             marginBottom={1}
         >

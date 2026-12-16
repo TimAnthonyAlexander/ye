@@ -129,3 +129,44 @@ describe("computeEditDiff — regression: shared-prefix duplication bug", () => 
         expect(adds).toEqual([{ type: "add", line: "let mode: string | null = null;" }]);
     });
 });
+
+describe("computeEditDiff — counts, caps and word marks", () => {
+    test("counts come from the whole diff, not the capped rows", () => {
+        const oldLines = Array.from({ length: 30 }, (_, i) => `old-${i}`);
+        const newLines = Array.from({ length: 34 }, (_, i) => `new-${i}`);
+        const out = computeEditDiff(oldLines.join("\n"), newLines.join("\n"), { maxLines: 6 });
+        expect(out.added).toBe(34);
+        expect(out.removed).toBe(30);
+        expect(out.hidden).toBe(64 - 6);
+    });
+
+    test("nothing hidden within the budget", () => {
+        const out = computeEditDiff("a\nb", "a\nB");
+        expect(out.hidden).toBe(0);
+        expect(out.added).toBe(1);
+        expect(out.removed).toBe(1);
+    });
+
+    test("the char cap cuts rows too, but always keeps one", () => {
+        const big = "x".repeat(300);
+        const out = computeEditDiff(`${big}1\n${big}2`, `${big}3\n${big}4`, {
+            maxLines: 100,
+            maxChars: 500,
+        });
+        expect(out.segments.length).toBe(1);
+        expect(out.hidden).toBe(3);
+        const one = computeEditDiff(`${"y".repeat(900)}`, "z", { maxChars: 10 });
+        expect(one.segments.length).toBe(1);
+    });
+
+    test("a paired del/add line carries word spans", () => {
+        const out = computeEditDiff("const a = 1;", "const a = 2;");
+        expect(out.segments[0]?.spans?.filter((s) => s.changed).map((s) => s.text)).toEqual(["1"]);
+        expect(out.segments[1]?.spans?.filter((s) => s.changed).map((s) => s.text)).toEqual(["2"]);
+    });
+
+    test("an unpaired line has no spans", () => {
+        const out = computeEditDiff("a", "a\nb");
+        expect(out.segments[1]).toEqual({ type: "add", line: "b" });
+    });
+});

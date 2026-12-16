@@ -1,35 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-    collapsedResultText,
-    expandedResultLines,
-    RESULT_CLIP_CHARS,
-    VERBOSE_MAX_CHARS,
-    VERBOSE_MAX_LINES,
-} from "./toolResult.ts";
-
-describe("collapsedResultText", () => {
-    test("successful results stay silent", () => {
-        expect(collapsedResultText({ ok: true, value: "lots of output" })).toBe("");
-    });
-
-    test("no result at all is empty", () => {
-        expect(collapsedResultText(undefined)).toBe("");
-    });
-
-    test("a short error is shown whole", () => {
-        expect(collapsedResultText({ ok: false, error: "boom" })).toBe("boom");
-    });
-
-    test("a long error is clipped with an ellipsis", () => {
-        const out = collapsedResultText({ ok: false, error: "x".repeat(500) });
-        expect(out).toBe(`${"x".repeat(RESULT_CLIP_CHARS)}…`);
-    });
-
-    test("an error exactly at the clip is not marked truncated", () => {
-        const error = "x".repeat(RESULT_CLIP_CHARS);
-        expect(collapsedResultText({ ok: false, error })).toBe(error);
-    });
-});
+import { expandedResultLines, VERBOSE_MAX_CHARS, VERBOSE_MAX_LINES } from "./toolResult.ts";
 
 describe("expandedResultLines", () => {
     test("nothing to show for a missing or empty result", () => {
@@ -42,8 +12,13 @@ describe("expandedResultLines", () => {
         expect(expandedResultLines({ ok: true, value: "a\nb\nc" })).toEqual(["a", "b", "c"]);
     });
 
-    test("an error is shown past the collapsed clip", () => {
-        const error = `${"x".repeat(RESULT_CLIP_CHARS)}TAIL`;
+    test("a multi-line error is shown whole", () => {
+        const error = `${"x".repeat(300)}\nsecond line`;
+        expect(expandedResultLines({ ok: false, error })).toEqual(["x".repeat(300), "second line"]);
+    });
+
+    test("a long one-line error is shown past the collapsed width", () => {
+        const error = `${"x".repeat(300)}TAIL`;
         expect(expandedResultLines({ ok: false, error })).toEqual([error]);
     });
 

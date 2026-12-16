@@ -4,6 +4,7 @@ import type { PermissionMode, PermissionRule } from "../config/index.ts";
 import { parseSessionRuleEvent, SESSION_RULE_EVENT } from "../permissions/index.ts";
 import type { Message, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
 import { getProjectSessionsDir } from "./paths.ts";
+import type { ToolRefusal } from "../pipeline/events.ts";
 
 export interface PromptStartEntry {
     // Ordinal: 0-based position of this prompt within the session.
@@ -36,6 +37,9 @@ export interface ReplayedSession {
         readonly args: unknown;
         readonly resultOk: boolean;
         readonly resultText: string;
+        readonly refusal?: ToolRefusal;
+        // The user was asked to allow the call.
+        readonly prompted?: boolean;
     }>;
     // Last session.title event observed in the JSONL, if any. Generated once
     // on the first user message of a fresh session by a small/cheap LLM, then
@@ -99,7 +103,10 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         args: unknown;
         resultOk: boolean;
         resultText: string;
+        refusal?: ToolRefusal;
+        prompted?: boolean;
     }> = [];
+    const promptedIds = new Set<string>();
 
     let pendingText = "";
     let pendingToolCalls: ToolCallRequest[] = [];
@@ -164,6 +171,11 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 }
                 break;
             }
+            case "permission.prompt": {
+                const call = (evt.payload as { toolCall?: { id?: unknown } } | undefined)?.toolCall;
+                if (typeof call?.id === "string") promptedIds.add(call.id);
+                break;
+            }
             case "model.toolCall": {
                 if (
                     typeof evt.id === "string" &&
@@ -206,6 +218,10 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                         args: matchingCall ? safeParseArgs(matchingCall.function.arguments) : {},
                         resultOk: ok,
                         resultText: text,
+                        ...(evt.refusal === "denied" || evt.refusal === "blocked"
+                            ? { refusal: evt.refusal }
+                            : {}),
+                        ...(promptedIds.has(evt.id) ? { prompted: true } : {}),
                     });
                 }
                 break;

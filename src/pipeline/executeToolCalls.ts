@@ -26,7 +26,7 @@ import {
 } from "../tools/index.ts";
 import { deferred } from "./deferred.ts";
 import { type CollectedToolCall } from "./dispatch.ts";
-import { transcriptable, type Event } from "./events.ts";
+import { transcriptable, type Event, type ToolRefusal } from "./events.ts";
 import { renderToolResult } from "./turn.ts";
 import { recordDenial, resetDenialTrail, type SessionState } from "./state.ts";
 
@@ -80,6 +80,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
     const decideImpl = deps.decide ?? decide;
 
     const parallelResults = new Map<string, ToolResult>();
+    const parallelRefusals = new Map<string, ToolRefusal>();
     if (parallelIds.size > 0) {
         for (const call of toolCalls) {
             if (!parallelIds.has(call.id)) continue;
@@ -112,7 +113,12 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                   readonly id: string;
                   readonly lines: readonly string[];
               }
-            | { readonly kind: "done"; readonly id: string; readonly result: ToolResult }
+            | {
+                  readonly kind: "done";
+                  readonly id: string;
+                  readonly result: ToolResult;
+                  readonly refusal?: ToolRefusal;
+              }
             | { readonly kind: "fatal"; readonly error: unknown };
 
         const queue: ParallelEvent[] = [];
@@ -141,6 +147,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                             kind: "done",
                             id: call.id,
                             result: { ok: false, error: preHook.reason ?? "hook blocked" },
+                            refusal: "blocked",
                         });
                         wakeup.resolve();
                         return;
@@ -196,6 +203,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                     yield { type: "tool.progress", id: ev.id, lines: ev.lines };
                 } else if (ev.kind === "done") {
                     parallelResults.set(ev.id, ev.result);
+                    if (ev.refusal !== undefined) parallelRefusals.set(ev.id, ev.refusal);
                     completed += 1;
                 } else {
                     if (firstError === null) firstError = ev.error;
@@ -210,11 +218,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
         if (parallelIds.has(call.id)) {
             const result = parallelResults.get(call.id);
             if (!result) continue;
+            const refusal = parallelRefusals.get(call.id);
             const endEvent: Event = {
                 type: "tool.end",
                 id: call.id,
                 name: call.name,
                 result,
+                ...(refusal !== undefined ? { refusal } : {}),
             };
             yield endEvent;
             await session.appendEvent(transcriptable(endEvent));
@@ -295,7 +305,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 name: call.name,
                 args: call.args,
             };
-            const endEvent: Event = { type: "tool.end", id: call.id, name: call.name, result };
+            const endEvent: Event = {
+                type: "tool.end",
+                id: call.id,
+                name: call.name,
+                result,
+                refusal: "denied",
+            };
             yield startEvent;
             await session.appendEvent(transcriptable(startEvent));
             yield endEvent;
@@ -317,7 +333,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 name: call.name,
                 args: call.args,
             };
-            const endEvent: Event = { type: "tool.end", id: call.id, name: call.name, result };
+            const endEvent: Event = {
+                type: "tool.end",
+                id: call.id,
+                name: call.name,
+                result,
+                refusal: "denied",
+            };
             yield startEvent;
             await session.appendEvent(transcriptable(startEvent));
             yield endEvent;
@@ -381,7 +403,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 ok: false,
                 error: preHook.reason ?? "hook blocked",
             };
-            const endEvent: Event = { type: "tool.end", id: call.id, name: call.name, result };
+            const endEvent: Event = {
+                type: "tool.end",
+                id: call.id,
+                name: call.name,
+                result,
+                refusal: "blocked",
+            };
             yield endEvent;
             await session.appendEvent(transcriptable(endEvent));
             state.history.push({

@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import type { SlashCommand } from "../commands/index.ts";
+import { theme } from "../ui/theme.ts";
 
 interface SlashPickerProps {
     readonly matches: readonly SlashCommand[];
@@ -30,8 +31,10 @@ export const SlashPicker = ({ matches, activeIndex }: SlashPickerProps) => {
                 const isActive = start + i === safeActive;
                 return (
                     <Box key={cmd.name}>
-                        <Text color={isActive ? "cyan" : undefined}>{isActive ? "▸ " : "  "}</Text>
-                        <Text color="cyan" bold={isActive}>
+                        <Text color={isActive ? theme.accent : undefined}>
+                            {isActive ? "▸ " : "  "}
+                        </Text>
+                        <Text color={theme.accent} bold={isActive}>
                             /{cmd.name}
                         </Text>
                         <Text dimColor> · {cmd.description}</Text>

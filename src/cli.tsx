@@ -12,6 +12,7 @@ import { ConfigValidationError, loadConfig, type LoadResult } from "./config/ind
 import { runHeadless } from "./pipeline/headless.ts";
 import { resolveBudgetCap } from "./pipeline/stop.ts";
 import { getProjectId } from "./storage/index.ts";
+import { AnimationClockProvider } from "./ui/clock.ts";
 import { refreshUpdateStatus } from "./update/check.ts";
 import { cleanupWindowsOldBinary, runSelfUpdate, UpdateError } from "./update/install.ts";
 import { CURRENT_VERSION } from "./update/version.ts";
@@ -120,17 +121,19 @@ const main = async (): Promise<void> => {
         void refreshUpdateStatus().catch(() => undefined);
         // App owns Ctrl+C handling: clear input → abort stream → no-op.
         const { waitUntilExit } = render(
-            <App
-                config={config}
-                persistedModel={
-                    flags.provider !== null || flags.model !== null
-                        ? persistedModelOf(budgeted)
-                        : null
-                }
-                resumeOnStart={wantsResume}
-                resumeSessionId={startSessionId}
-                modeOnStart={flags.mode}
-            />,
+            <AnimationClockProvider>
+                <App
+                    config={config}
+                    persistedModel={
+                        flags.provider !== null || flags.model !== null
+                            ? persistedModelOf(budgeted)
+                            : null
+                    }
+                    resumeOnStart={wantsResume}
+                    resumeSessionId={startSessionId}
+                    modeOnStart={flags.mode}
+                />
+            </AnimationClockProvider>,
             { exitOnCtrlC: false },
         );
         await waitUntilExit();

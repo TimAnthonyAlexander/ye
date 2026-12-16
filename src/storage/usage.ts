@@ -1,6 +1,6 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { computeCostUsd } from "../providers/pricing.ts";
+import { apiEquivalentCostUsd, computeCostUsd } from "../providers/pricing.ts";
 import { USAGE_FILE } from "./paths.ts";
 
 export type UsageCallKind =
@@ -82,6 +82,9 @@ export interface CallKindTotals {
 export interface SessionUsage {
     readonly totals: CallKindTotals;
     readonly byCallKind: Readonly<Record<string, CallKindTotals>>;
+    // Recorded cost plus what the subscription calls would have cost on the
+    // metered API. Display-only: totals.costUsd stays the money actually spent.
+    readonly apiEquivalentUsd: number;
 }
 
 const emptyCallKindTotals = (): CallKindTotals => ({
@@ -259,9 +262,11 @@ const readUsageFile = async (): Promise<string> => {
 export const loadSessionUsage = async (sessionId: string): Promise<SessionUsage> => {
     let totals = emptyCallKindTotals();
     const byCallKind: Record<string, CallKindTotals> = {};
+    let apiEquivalentUsd = 0;
 
     for (const rec of parseRecords(await readUsageFile())) {
         if (rec.sessionId !== sessionId) continue;
+        apiEquivalentUsd += rec.costUsd + (apiEquivalentCostUsd(rec.provider, rec.model, rec) ?? 0);
         const add = (cur: CallKindTotals): CallKindTotals => ({
             calls: cur.calls + 1,
             inputTokens: cur.inputTokens + rec.inputTokens,
@@ -274,7 +279,7 @@ export const loadSessionUsage = async (sessionId: string): Promise<SessionUsage>
         byCallKind[rec.callKind] = add(byCallKind[rec.callKind] ?? emptyCallKindTotals());
     }
 
-    return { totals, byCallKind };
+    return { totals, byCallKind, apiEquivalentUsd };
 };
 
 export const loadUsageTotals = async (): Promise<UsageTotals> => {

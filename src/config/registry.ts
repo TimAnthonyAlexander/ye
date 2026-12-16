@@ -36,6 +36,7 @@ export const SECTION_ORDER: readonly string[] = [
     "webTools",
     "budget",
     "suggestions",
+    "ui",
     "maxTurns",
     "gitStatus",
     "hooks",
@@ -425,6 +426,15 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Predict the next prompt as ghost text in an empty input.",
         spec: bool(),
         defaultValue: false,
+    },
+
+    {
+        path: "ui.showApiEquivalentCost",
+        section: "ui",
+        label: "showApiEquivalentCost",
+        description: "On a subscription, show the session cost as ≈$… API; off hides it.",
+        spec: bool(),
+        defaultValue: true,
     },
 
     {

@@ -22,6 +22,25 @@ const writeJsonl = async (events: ReadonlyArray<Record<string, unknown>>): Promi
 };
 
 describe("replaySessionFile", () => {
+    test("marks a tool call the user was asked about", async () => {
+        const path = await writeJsonl([
+            { type: "user.message", content: "go" },
+            { type: "turn.start", turnIndex: 0 },
+            { type: "model.toolCall", id: "a", name: "Bash", args: { command: "ls" } },
+            { type: "model.toolCall", id: "b", name: "Bash", args: { command: "rm x" } },
+            {
+                type: "permission.prompt",
+                payload: { reason: "tool_use", toolCall: { id: "b", name: "Bash", args: {} } },
+            },
+            { type: "tool.start", id: "a", name: "Bash", args: {} },
+            { type: "tool.end", id: "a", name: "Bash", result: { ok: true, value: "" } },
+            { type: "tool.end", id: "b", name: "Bash", result: { ok: true, value: "" } },
+            { type: "turn.end", stopReason: "end_turn" },
+        ]);
+        const out = await replaySessionFile(path);
+        expect(out.toolCalls.map((tc) => tc.prompted === true)).toEqual([false, true]);
+    });
+
     test("rebuilds a simple user→assistant exchange", async () => {
         const path = await writeJsonl([
             { type: "user.message", content: "hello" },

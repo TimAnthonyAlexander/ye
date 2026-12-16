@@ -1,12 +1,27 @@
-import { Box, Static, Text } from "ink";
-import { memo, useMemo } from "react";
+import { Box, Static, Text, useStdout } from "ink";
+import { memo, useMemo, useRef } from "react";
 import type { ContextSnapshot } from "../context/snapshot.ts";
-import { ChatBanner } from "./chatBanner.tsx";
+import { ChatBanner, type ChatHeaderInfo } from "./chatBanner.tsx";
 import { ContextPanel } from "./contextPanel.tsx";
 import { AssistantLine, MessageView } from "./message.tsx";
 import { Thinking } from "./thinking.tsx";
 import { ThinkingDone, ThinkingLive } from "./thinkingBlock.tsx";
-import { summarizeArgs, ToolCallView, type ToolCallEntry } from "./toolCall.tsx";
+import { currentEntry, liveRunLine, runSummary } from "./runSummary.ts";
+import { clipLine, RunningLead, ToolCallView, type ToolCallEntry } from "./toolCall.tsx";
+import { cutEnd } from "../ui/textWidth.ts";
+import { formatThought } from "./toolSummary.ts";
+import {
+    blankBefore,
+    endsWithBlank,
+    extendCommitted,
+    groupItems,
+    NO_COMMITTED_UNITS,
+    type CommittedUnits,
+    type RenderUnit,
+} from "./transcriptLayout.ts";
+import { theme } from "../ui/theme.ts";
+
+export { computeDynamicStart, itemKey } from "./transcriptLayout.ts";
 
 export type ChatItem =
     | {
@@ -25,7 +40,7 @@ export type ChatItem =
           readonly startedAt: number;
           readonly elapsedMs?: number;
       }
-    | { readonly kind: "banner"; readonly id: string; readonly version: string }
+    | ({ readonly kind: "banner"; readonly id: string } & ChatHeaderInfo)
     | { readonly kind: "context"; readonly id: string; readonly snapshot: ContextSnapshot };
 
 interface ChatProps {
@@ -33,11 +48,10 @@ interface ChatProps {
     readonly streamingText: string;
     readonly streaming: boolean;
     // Index up to which `items` are eligible for Static (scrollback) commit.
-    // Advanced by App when streaming ends; never shrunk except on rotateSession.
-    // Holds back commits during a streaming session so consecutive read-only
-    // tool calls can fold into a single group as they arrive.
+    // Advanced by App as runs end; never shrunk except on rotateSession.
+    // Holds back a run still in progress so later routine calls can join it.
     readonly committedCount: number;
-    // Toggled with Ctrl+O: expands read-groups and shows full tool results.
+    // Toggled with Ctrl+O: expands runs into their calls and shows full tool results.
     // App repaints scrollback when it flips, so committed items honour it too.
     readonly verbose: boolean;
 }
@@ -48,95 +62,16 @@ interface ChatProps {
 let idSeq = 0;
 export const newChatItemId = (): string => `c${++idSeq}`;
 
-export const itemKey = (item: ChatItem): string =>
-    item.kind === "toolCall" ? `t-${item.entry.id}` : `c-${item.id}`;
-
-// Tools whose runs are bundled into one row when consecutive. Exclusively
-// read-only and high-frequency — Edit/Write/Bash/Task are rare enough that
-// each call earns its own line.
-const BUNDLEABLE: ReadonlySet<string> = new Set(["Read", "Glob", "Grep"]);
-
-// Boundary index: items[0..return) are stable enough to commit to <Static>
-// (scrollback) right now; items[return..] must remain in the live region.
-//
-// Anything in the live region re-renders on every animation frame
-// (Thinking spinner, RunningGlyph). When the live region's total height
-// exceeds the terminal viewport, Ink falls back to clearTerminal-based
-// redraws and the screen flickers. So we want the live region to be as
-// small as possible during a turn.
-//
-// An item must stay dynamic if either:
-//   (1) it's a tool call still running — its glyph/progress will change, or
-//   (2) it's a bundleable (Read/Glob/Grep) at the trailing edge — a future
-//       arrival of the same kind could merge into its group.
-//
-// As soon as we walk back past one non-bundleable item, any earlier
-// bundleables are safe: a future arrival can't merge backward across that
-// boundary because grouping is consecutive-only.
-export const computeDynamicStart = (items: readonly ChatItem[]): number => {
-    let i = items.length;
-    while (i > 0) {
-        const item = items[i - 1]!;
-        const mustStayDynamic =
-            (item.kind === "toolCall" &&
-                (item.entry.status === "running" || BUNDLEABLE.has(item.entry.name))) ||
-            (item.kind === "thinking" && item.status === "live");
-        if (!mustStayDynamic) break;
-        i--;
-    }
-    return i;
-};
-
-type RenderUnit =
-    | { readonly kind: "single"; readonly key: string; readonly item: ChatItem }
-    | {
-          readonly kind: "group";
-          readonly key: string;
-          readonly name: string;
-          readonly entries: readonly ToolCallEntry[];
-      };
-
-const groupItems = (items: readonly ChatItem[]): readonly RenderUnit[] => {
-    const units: RenderUnit[] = [];
-    for (const item of items) {
-        const bundleable =
-            item.kind === "toolCall" &&
-            BUNDLEABLE.has(item.entry.name) &&
-            item.entry.status !== "error";
-
-        if (bundleable && item.kind === "toolCall") {
-            const last = units[units.length - 1];
-            if (last && last.kind === "group" && last.name === item.entry.name) {
-                units[units.length - 1] = {
-                    kind: "group",
-                    key: last.key,
-                    name: last.name,
-                    entries: [...last.entries, item.entry],
-                };
-                continue;
-            }
-            units.push({
-                kind: "group",
-                key: `g-${item.entry.id}`,
-                name: item.entry.name,
-                entries: [item.entry],
-            });
-            continue;
-        }
-        units.push({ kind: "single", key: itemKey(item), item });
-    }
-    return units;
-};
-
 interface RenderItemProps {
     readonly item: ChatItem;
     readonly verbose: boolean;
+    readonly thoughtMs?: number;
 }
 
 // Memoized: re-renders only when the item reference changes. Tool calls get
 // new entry references on status updates (entry: {...prev, status}), which
 // is what we want; messages and system items never mutate after creation.
-export const RenderItem = memo(({ item, verbose }: RenderItemProps) => {
+export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) => {
     if (item.kind === "message") {
         return <MessageView message={{ role: item.role, content: item.content }} />;
     }
@@ -151,103 +86,121 @@ export const RenderItem = memo(({ item, verbose }: RenderItemProps) => {
         if (item.status === "live") {
             return <ThinkingLive content={item.content} startedAt={item.startedAt} />;
         }
-        return <ThinkingDone elapsedMs={item.elapsedMs ?? 0} />;
+        return (
+            <ThinkingDone
+                elapsedMs={item.elapsedMs ?? 0}
+                content={item.content}
+                verbose={verbose}
+            />
+        );
     }
     if (item.kind === "banner") {
-        return <ChatBanner version={item.version} />;
+        return (
+            <ChatBanner
+                version={item.version}
+                providerId={item.providerId}
+                model={item.model}
+                cwd={item.cwd}
+            />
+        );
     }
     if (item.kind === "context") {
         return <ContextPanel snapshot={item.snapshot} />;
     }
-    return <ToolCallView entry={item.entry} verbose={verbose} />;
+    return (
+        <ToolCallView
+            entry={item.entry}
+            verbose={verbose}
+            {...(thoughtMs !== undefined ? { thoughtMs } : {})}
+        />
+    );
 });
 RenderItem.displayName = "RenderItem";
 
-const COLLAPSED_NOUN: Record<string, string> = {
-    Read: "files",
-    Glob: "patterns",
-    Grep: "patterns",
-};
-
-interface GroupViewProps {
-    readonly name: string;
+interface RunViewProps {
     readonly entries: readonly ToolCallEntry[];
-    readonly expanded: boolean;
-    readonly interactive: boolean;
+    readonly thoughtMs: number;
 }
 
-const GroupView = memo(({ name, entries, expanded, interactive }: GroupViewProps) => {
-    if (entries.length === 1) {
-        // A "group" of one renders identically to a single tool call — no
-        // count, no hint, no special framing.
-        return <ToolCallView entry={entries[0]!} verbose={expanded} />;
-    }
-    if (expanded) {
+const RUN_HINT = " · ctrl+o";
+
+// A run in progress shows the call being made, live; once nothing in it is
+// running it is the summary. Only a run with nothing running can be committed
+// (computeDynamicStart), so the summary is all scrollback ever holds.
+const RunView = memo(({ entries, thoughtMs }: RunViewProps) => {
+    const { stdout } = useStdout();
+    const cols = stdout?.columns ?? 80;
+    const current = currentEntry(entries);
+    if (current.status === "running") {
+        const progress = current.progress ?? [];
         return (
             <Box flexDirection="column">
-                {entries.map((entry) => (
-                    <ToolCallView key={entry.id} entry={entry} verbose={true} />
-                ))}
-                {interactive && (
-                    <Box marginBottom={1}>
-                        <Text dimColor>↳ ctrl+o to collapse</Text>
+                <Box>
+                    <RunningLead key={current.id}>
+                        {(leadWidth) => {
+                            const line = liveRunLine(entries, cols, leadWidth);
+                            return (
+                                <>
+                                    <Text>{line.phrase}</Text>
+                                    {line.tail.length > 0 && <Text dimColor> · {line.tail}</Text>}
+                                </>
+                            );
+                        }}
+                    </RunningLead>
+                </Box>
+                {progress.length > 0 && (
+                    <Box flexDirection="column" paddingLeft={2}>
+                        {progress.map((l, i) => (
+                            <Text key={`p-${i}`} dimColor>
+                                ↳ {clipLine(l)}
+                            </Text>
+                        ))}
                     </Box>
                 )}
             </Box>
         );
     }
-    const anyRunning = entries.some((e) => e.status === "running");
-    const glyph = anyRunning ? "•" : "✓";
-    const color = anyRunning ? "yellow" : "green";
-    const noun = COLLAPSED_NOUN[name] ?? "calls";
-    const last = entries[entries.length - 1]!;
-    const lastArg = summarizeArgs(name, last.args);
+    const thought = formatThought(thoughtMs);
+    const tail = `${thought !== null ? ` · ${thought}` : ""}${RUN_HINT}`;
+    const summary = cutEnd(runSummary(entries), Math.max(1, cols - 2 - tail.length));
     return (
-        <Box marginBottom={1}>
-            <Text color={color}>{glyph} </Text>
-            <Text bold>{name}</Text>
+        <Box>
+            <Text color={theme.success}>✓ </Text>
             <Text dimColor>
-                {" "}
-                · {entries.length} {noun}
+                {summary}
+                {tail}
             </Text>
-            {lastArg.length > 0 && (
-                <Text dimColor>
-                    {" "}
-                    · {lastArg.slice(0, 80)}
-                    {lastArg.length > 80 ? "…" : ""}
-                </Text>
-            )}
-            {interactive && <Text dimColor> (ctrl+o to expand)</Text>}
         </Box>
     );
 });
-GroupView.displayName = "GroupView";
+RunView.displayName = "RunView";
 
 interface RenderUnitProps {
     readonly unit: RenderUnit;
+    readonly prev: RenderUnit | undefined;
     readonly expanded: boolean;
-    readonly interactive: boolean;
 }
 
-const RenderUnitView = ({ unit, expanded, interactive }: RenderUnitProps) => {
-    if (unit.kind === "single") return <RenderItem item={unit.item} verbose={expanded} />;
-    return (
-        <GroupView
-            name={unit.name}
-            entries={unit.entries}
-            expanded={expanded}
-            interactive={interactive}
-        />
-    );
-};
+export const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
+    <Box flexDirection="column" marginTop={blankBefore(prev, unit) ? 1 : 0}>
+        {unit.kind === "single" ? (
+            <RenderItem
+                item={unit.item}
+                verbose={expanded}
+                {...(unit.thoughtMs !== undefined ? { thoughtMs: unit.thoughtMs } : {})}
+            />
+        ) : (
+            <RunView entries={unit.entries} thoughtMs={unit.thoughtMs} />
+        )}
+    </Box>
+);
 
 const ChatInner = ({ items, streamingText, streaming, committedCount, verbose }: ChatProps) => {
     // Stable commit boundary: items[0..committedCount) are eligible for Ink's
     // <Static> (scrollback). Static is append-only — re-rendering a previously
     // rendered item is a no-op — so we hold the boundary back until the
-    // streaming session ends. That lets consecutive Read/Glob/Grep entries
-    // continue merging into a single group as they arrive without breaking
-    // Static's invariant.
+    // run it belongs to ends. That lets consecutive routine calls keep
+    // merging into one run as they arrive without breaking Static's invariant.
     //
     // A keystroke re-renders App (the input buffer is App state) but leaves
     // items/committedCount referentially identical, so the grouping is memoized
@@ -256,13 +209,19 @@ const ChatInner = ({ items, streamingText, streaming, committedCount, verbose }:
     // and it handed <Static> and the memoized item views fresh identities each
     // time, defeating their bail-out. Stable inputs → stable units → the slow
     // per-frame redraw that made long transcripts flicker goes away.
-    const committedUnits = useMemo(
-        () => groupItems(items.slice(0, committedCount)),
-        [items, committedCount],
-    );
+    const committedRef = useRef<CommittedUnits>(NO_COMMITTED_UNITS);
+    const committedUnits = useMemo(() => {
+        committedRef.current = extendCommitted(
+            committedRef.current,
+            items,
+            committedCount,
+            verbose,
+        );
+        return committedRef.current.units;
+    }, [items, committedCount, verbose]);
     const dynamicUnits = useMemo(
-        () => groupItems(items.slice(committedCount)),
-        [items, committedCount],
+        () => groupItems(items.slice(committedCount), verbose),
+        [items, committedCount, verbose],
     );
     const dynamicItems = useMemo(() => items.slice(committedCount), [items, committedCount]);
 
@@ -276,31 +235,43 @@ const ChatInner = ({ items, streamingText, streaming, committedCount, verbose }:
         (item) => item.kind === "thinking" && item.status === "live",
     );
 
+    const lastCommitted = committedUnits[committedUnits.length - 1];
+    const lastUnit = dynamicUnits[dynamicUnits.length - 1] ?? lastCommitted;
+    const showStreamingText = streaming && !hasRunningTool && streamingText.length > 0;
+    const showThinking = streaming && !hasRunningTool && !showStreamingText && !hasLiveThinking;
+    const afterTool = lastUnit !== undefined && !endsWithBlank(lastUnit);
+
     return (
         <>
             <Static items={committedUnits as RenderUnit[]}>
-                {(unit) => (
+                {(unit, index) => (
                     <Box key={unit.key}>
-                        <RenderUnitView unit={unit} expanded={verbose} interactive={false} />
+                        <RenderUnitView
+                            unit={unit}
+                            prev={committedUnits[index - 1]}
+                            expanded={verbose}
+                        />
                     </Box>
                 )}
             </Static>
             <Box flexDirection="column">
-                {dynamicUnits.map((unit) => (
+                {dynamicUnits.map((unit, i) => (
                     <RenderUnitView
                         key={unit.key}
                         unit={unit}
+                        prev={i === 0 ? lastCommitted : dynamicUnits[i - 1]}
                         expanded={verbose}
-                        interactive={true}
                     />
                 ))}
-                {streaming &&
-                    !hasRunningTool &&
-                    (streamingText.length > 0 ? (
+                {showStreamingText ? (
+                    <Box marginTop={afterTool ? 1 : 0}>
                         <AssistantLine content={streamingText} />
-                    ) : !hasLiveThinking ? (
-                        <Thinking />
-                    ) : null)}
+                    </Box>
+                ) : showThinking ? (
+                    <Thinking />
+                ) : (
+                    afterTool && <Text> </Text>
+                )}
             </Box>
         </>
     );

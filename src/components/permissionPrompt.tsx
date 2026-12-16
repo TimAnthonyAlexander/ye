@@ -5,6 +5,7 @@ import {
     type PromptResponse,
 } from "../permissions/index.ts";
 import { prettyPath } from "../ui/path.ts";
+import { theme } from "../ui/theme.ts";
 
 interface PermissionPromptProps {
     readonly payload: PermissionPromptPayload;
@@ -75,11 +76,11 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
             <Box
                 flexDirection="column"
                 borderStyle="round"
-                borderColor="magenta"
+                borderColor={theme.highlight}
                 paddingX={1}
                 marginBottom={1}
             >
-                <Text bold color="magenta">
+                <Text bold color={theme.highlight}>
                     Plan ready — review and accept?
                 </Text>
                 {payload.planPath && <Text dimColor>saved to {prettyPath(payload.planPath)}</Text>}
@@ -89,12 +90,12 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
                     </Box>
                 )}
                 <Text>
-                    <Text bold color="green">
+                    <Text bold color={theme.success}>
                         y
                     </Text>{" "}
                     accept &amp; switch to <Text bold>{payload.target ?? "NORMAL"}</Text>
                     {"  ·  "}
-                    <Text bold color="red">
+                    <Text bold color={theme.danger}>
                         n
                     </Text>{" "}
                     deny (stay in PLAN)
@@ -109,11 +110,11 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
             <Box
                 flexDirection="column"
                 borderStyle="round"
-                borderColor="magenta"
+                borderColor={theme.highlight}
                 paddingX={1}
                 marginBottom={1}
             >
-                <Text bold color="magenta">
+                <Text bold color={theme.highlight}>
                     Switch INTO PLAN mode?
                 </Text>
                 {reasonText && <Text dimColor>reason: {reasonText}</Text>}
@@ -129,11 +130,11 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
         <Box
             flexDirection="column"
             borderStyle="round"
-            borderColor="yellow"
+            borderColor={theme.warning}
             paddingX={1}
             marginBottom={1}
         >
-            <Text bold color="yellow">
+            <Text bold color={theme.warning}>
                 Allow {payload.toolCall.name}?
             </Text>
             {payload.promptReason && (

@@ -8,6 +8,11 @@ export interface UserQuestionPayload {
     readonly multiSelect: boolean;
 }
 
+// Why a tool call that never ran was refused. A failed result with no kind is
+// the tool itself failing. The UI draws the three differently, and the error
+// text cannot tell them apart reliably: a hook writes whatever it likes.
+export type ToolRefusal = "denied" | "blocked";
+
 export type StopReason =
     | "end_turn"
     | "max_turns"
@@ -59,6 +64,7 @@ export type Event =
           readonly id: string;
           readonly name: string;
           readonly result: ToolResult;
+          readonly refusal?: ToolRefusal;
       }
     | {
           readonly type: "tool.progress";
