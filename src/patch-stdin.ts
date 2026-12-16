@@ -9,6 +9,7 @@
 // Must be imported BEFORE any Ink module. Import at the very top of cli.tsx.
 
 import { readlineForNavKey } from "./ui/keySequences.ts";
+import { popKittyKeyboard, pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
 
 // CSI u (kitty keyboard protocol): ESC [ codepoint [; modifier] u
 const CSI_U_RE = /^\x1b\[(\d+)(?:;(\d+))?u$/;
@@ -181,6 +182,5 @@ process.stdin.read = function (size?: number) {
 // Skipped when stdout is not a TTY: this module is imported at the top of
 // cli.tsx, so an unguarded write prefixes piped --help/--version/-p output
 // with the raw escape.
-if (process.stdout.isTTY) {
-    process.stdout.write("\x1b[>1u");
-}
+pushKittyKeyboard();
+process.once("exit", popKittyKeyboard);

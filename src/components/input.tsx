@@ -3,7 +3,8 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { findActiveMention } from "../mentions/index.ts";
 import { findActiveEmoji } from "../emoji/index.ts";
 import { visibleSuggestion } from "../suggest/index.ts";
-import { KITTY_KEYBOARD_ENABLE, editInEditor } from "../ui/editor.ts";
+import { editInEditor } from "../ui/editor.ts";
+import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
@@ -334,7 +335,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         } finally {
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
-            if (process.stdout.isTTY) process.stdout.write(KITTY_KEYBOARD_ENABLE);
+            pushKittyKeyboard();
         }
     };
 

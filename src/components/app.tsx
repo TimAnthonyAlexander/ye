@@ -21,7 +21,7 @@ import { runAside } from "../commands/aside.ts";
 import { runInstall } from "../commands/lsp.ts";
 import { ensureDarioReady } from "../dario/setup.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
-import { KITTY_KEYBOARD_ENABLE } from "../ui/editor.ts";
+import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
 import { type InstallOffer, pendingOffers, recordDecline } from "../lsp/install/index.ts";
 import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import {
@@ -524,7 +524,7 @@ export const App = ({
         } finally {
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
-            if (process.stdout.isTTY) process.stdout.write(KITTY_KEYBOARD_ENABLE);
+            pushKittyKeyboard();
         }
     };
 

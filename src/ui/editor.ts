@@ -2,10 +2,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Same sequence cli.tsx pushes at startup (see patch-stdin.ts). Editors that
-// reset the terminal drop our kitty keyboard flags, so we re-push on return.
-export const KITTY_KEYBOARD_ENABLE = "\x1b[>1u";
-
 export const resolveEditorCommand = (env: NodeJS.ProcessEnv = process.env): string => {
     const visual = env["VISUAL"]?.trim();
     if (visual !== undefined && visual.length > 0) return visual;
