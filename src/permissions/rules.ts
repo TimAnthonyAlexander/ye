@@ -8,15 +8,24 @@ import type { ToolCall } from "./types.ts";
 // Returns "deny" / "allow" / null. Caller composes (deny-first applied externally
 // by ordering: pre-filter blanket denies, then pattern denies, then pattern allows.)
 
+// Claude Code's server-level MCP rules: `mcp__tola` and `mcp__tola__*` name
+// every tool of that server. Everything else is an exact name.
+export const toolNameMatches = (ruleTool: string, name: string): boolean => {
+    if (ruleTool === name) return true;
+    if (!ruleTool.startsWith("mcp__")) return false;
+    const server = ruleTool.endsWith("__*") ? ruleTool.slice(0, -3) : ruleTool;
+    return !server.slice(5).includes("__") && name.startsWith(`${server}__`);
+};
+
 const ruleMatches = (
     rule: PermissionRule,
     toolCall: ToolCall,
     effect: "allow" | "deny",
 ): boolean => {
-    if (rule.tool !== toolCall.name) return false;
+    if (!toolNameMatches(rule.tool, toolCall.name)) return false;
     if (!rule.pattern) return true;
     const parsed = parsePattern(rule.pattern);
-    if (parsed.tool !== toolCall.name) return false;
+    if (!toolNameMatches(parsed.tool, toolCall.name)) return false;
     if (parsed.inner === null) return true;
     return matchesPattern(parsed.inner, toolCall, effect);
 };

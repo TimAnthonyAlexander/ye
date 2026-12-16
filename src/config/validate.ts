@@ -820,6 +820,7 @@ export const validateConfig = (raw: unknown): Config => {
         ...(raw.autoDetect !== undefined
             ? { autoDetect: validateBoolean("autoDetect", raw.autoDetect) }
             : {}),
+        ...(isObject(raw.mcpServers) ? { mcpServers: raw.mcpServers } : {}),
     };
 };
 

@@ -23,6 +23,7 @@ import { destroyBackgroundManager } from "../tools/bash/background.ts";
 import { destroyBackgroundSubagentManager } from "../subagents/background.ts";
 import { destroyMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
+import { shutdownMcp } from "../mcp/index.ts";
 import {
     anyBackgroundRunning,
     waitForAnyBackgroundCompletion,
@@ -256,6 +257,7 @@ export const runHeadless = async (
         destroyBackgroundSubagentManager(state.sessionId);
         destroyMonitorManager(state.sessionId);
         shutdownBrowser();
+        await shutdownMcp();
         cancelScheduledWakeup(state.sessionId);
         await session.close();
     }

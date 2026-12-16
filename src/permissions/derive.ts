@@ -89,6 +89,15 @@ const fromText = (tool: string, value: string): Derivation => {
 };
 
 export const deriveAlwaysRule = (toolCall: ToolCall): Derivation => {
+    // An MCP tool's first string argument is a ticket key or a query, never a
+    // scope worth pinning. "Always" means this tool, as in Claude Code.
+    if (toolCall.name.startsWith("mcp__")) {
+        return {
+            kind: "rule",
+            rule: { effect: "allow", tool: toolCall.name },
+            text: toolCall.name,
+        };
+    }
     const subject = subjectOf(toolCall);
     if (subject === null) return none("this call has no argument to narrow on");
     if (subject.kind === "command") return fromCommand(toolCall.name, subject.value);

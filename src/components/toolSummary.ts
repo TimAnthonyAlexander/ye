@@ -66,8 +66,26 @@ export const summarizeArgs = (name: string, args: unknown): string => {
             return kind && prompt ? `${kind}: ${prompt}` : prompt;
         }
         default:
-            return "";
+            return name.startsWith("mcp__") ? mcpArgs(a) : "";
     }
+};
+
+// An MCP tool's arguments mean nothing Ye knows of, so the line shows the
+// scalar ones as written: `key=WEB-12, limit=20`.
+const mcpArgs = (a: Record<string, unknown>): string =>
+    Object.entries(a)
+        .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
+        .map(([k, v]) => `${k}=${firstLine(String(v))}`)
+        .join(", ");
+
+// `mcp__tola__get_task` reads as `tola:get_task`. The server name is split off
+// at the first `__` after the prefix; normalized names never contain `__`
+// unless the server's own name did, and then the split is only cosmetic.
+export const displayToolName = (name: string): string => {
+    if (!name.startsWith("mcp__")) return name;
+    const rest = name.slice(5);
+    const cut = rest.indexOf("__");
+    return cut === -1 ? rest : `${rest.slice(0, cut)}:${rest.slice(cut + 2)}`;
 };
 
 // WebFetch's argument is a URL, whose host and last path segment both matter,

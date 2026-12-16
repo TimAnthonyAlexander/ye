@@ -13,6 +13,7 @@ import { ExportCommand } from "./export.ts";
 import { buildHelpCommand } from "./help.ts";
 import { InitCommand } from "./init.ts";
 import { LspCommand } from "./lsp.ts";
+import { McpCommand } from "./mcp.ts";
 import { MemoryCommand } from "./memory.ts";
 import { ModeCommand } from "./mode.ts";
 import { ModelCommand } from "./model.ts";
@@ -86,6 +87,7 @@ const buildBuiltins = (): readonly SlashCommand[] => {
         PermissionsCommand,
         AgentsCommand,
         MonitorsCommand,
+        McpCommand,
         DoctorCommand,
         LspCommand,
         ConfigCommand,

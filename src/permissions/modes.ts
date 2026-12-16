@@ -24,6 +24,11 @@ export const PLAN_ALLOWED: readonly string[] = [
     "SymbolSearch",
 ];
 
+// An MCP tool its server marks read-only (readOnlyHint) is allowed while
+// planning too: reading a ticket or a doc is planning work.
+export const planAllows = (name: string, isReadOnly: boolean): boolean =>
+    PLAN_ALLOWED.includes(name) || (isReadOnly && name.startsWith("mcp__"));
+
 interface ModeContext {
     readonly mode: PermissionMode;
     readonly toolCall: ToolCall;
@@ -37,7 +42,7 @@ export const applyModeDefault = (ctx: ModeContext): Decision => {
         case "NORMAL":
             return ctx.isReadOnly ? { kind: "allow" } : { kind: "prompt" };
         case "PLAN":
-            return PLAN_ALLOWED.includes(ctx.toolCall.name)
+            return planAllows(ctx.toolCall.name, ctx.isReadOnly)
                 ? { kind: "allow" }
                 : { kind: "deny", message: PLAN_MODE_BLOCKED };
     }

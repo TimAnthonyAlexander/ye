@@ -152,6 +152,7 @@ import {
 } from "../subagents/background.ts";
 import { destroyMonitorManager, getMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
+import { shutdownMcp } from "../mcp/index.ts";
 import { Home, HOME_MIN_COLS, HOME_MIN_ROWS } from "./home.tsx";
 import { LspOffer } from "./lspOffer.tsx";
 import { pickTip } from "./homeTips.ts";
@@ -1695,6 +1696,7 @@ export const App = ({
         return () => {
             cancelled = true;
             shutdownBrowser();
+            void shutdownMcp();
             const s = sessionRef.current;
             if (s) {
                 destroyBackgroundManager(s.sessionId);

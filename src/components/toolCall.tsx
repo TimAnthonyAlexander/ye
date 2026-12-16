@@ -13,6 +13,7 @@ import {
     collapsedErrorLine,
     diffStatText,
     diffStatWidth,
+    displayToolName,
     editReplacements,
     failureView,
     fitArgument,
@@ -230,6 +231,7 @@ export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
         (thought !== null ? 3 + cellWidth(thought) : 0) +
         (answerLine !== null ? 3 + cellWidth(answerLine) : 0);
     const fullArg = summarizeArgs(entry.name, entry.args);
+    const shownName = displayToolName(entry.name);
 
     const errorText = failed && entry.result && !entry.result.ok ? entry.result.error : null;
     const errorColor = theme[failureView(entry.refusal).role];
@@ -239,7 +241,7 @@ export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
     const line = (leadWidth: number): ReactNode => {
         const arg = fitArgument(
             {
-                name: entry.name,
+                name: shownName,
                 arg: fullArg,
                 middle: middleCut(entry.name),
                 tailWidth,
@@ -249,7 +251,7 @@ export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
         );
         return (
             <>
-                <Text bold>{entry.name}</Text>
+                <Text bold>{shownName}</Text>
                 {arg.length > 0 && <Text dimColor> · {arg}</Text>}
                 {size !== null &&
                     (size.tone === "danger" ? (

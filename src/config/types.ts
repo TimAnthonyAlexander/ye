@@ -241,4 +241,8 @@ export interface Config {
     // Kill switch for runtime detection of verify / format / lsp settings
     // (src/config/detect.ts). Default true. Nothing detected is ever persisted.
     readonly autoDetect?: boolean;
+    // Claude Code's `mcpServers` shape. Validated per server by src/mcp/config.ts
+    // when the servers start, so one bad entry skips that server instead of
+    // failing the whole config; carried here only so saveConfig keeps it.
+    readonly mcpServers?: Readonly<Record<string, unknown>>;
 }

@@ -1,5 +1,6 @@
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { mcpInstructions } from "../mcp/manager.ts";
 import { readNotesHierarchy } from "../memory/index.ts";
 import type { Message } from "../providers/index.ts";
 import { USER_PLAN_FILE } from "../storage/paths.ts";
@@ -83,8 +84,11 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
     const notes = await buildNotesBlock(state.projectRoot);
     const memory = buildMemoryBlock(state.selectedMemory);
 
+    const mcp = mcpInstructions();
+
     const parts = [systemBody];
     if (notes) parts.push(notes);
+    if (mcp) parts.push(mcp);
     if (memory) parts.push(memory);
 
     const systemMessage: Message = {

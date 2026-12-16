@@ -76,6 +76,9 @@ export interface Tool<Args = unknown, Out = unknown> {
     readonly description: string;
     readonly schema: object;
     readonly annotations: ToolAnnotations;
+    // false for a schema Ye did not write (MCP), which OpenAI's strict mode
+    // would reject or rewrite.
+    readonly strict?: false;
     execute(args: Args, ctx: ToolContext): Promise<ToolResult<Out>>;
 }
 
@@ -83,4 +86,5 @@ export const toToolDefinition = (tool: Tool): ToolDefinition => ({
     name: tool.name,
     description: tool.description,
     parameters: tool.schema,
+    ...(tool.strict === false ? { strict: false } : {}),
 });

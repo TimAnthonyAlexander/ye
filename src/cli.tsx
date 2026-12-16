@@ -12,6 +12,8 @@ import { ConfigValidationError, loadConfig, type LoadResult } from "./config/ind
 import { runHeadless } from "./pipeline/headless.ts";
 import { resolveBudgetCap } from "./pipeline/stop.ts";
 import { getProjectId } from "./storage/index.ts";
+import { resolveProjectRoot } from "./storage/project.ts";
+import { startMcp } from "./mcp/index.ts";
 import { AnimationClockProvider } from "./ui/clock.ts";
 import { refreshUpdateStatus } from "./update/check.ts";
 import { cleanupWindowsOldBinary, runSelfUpdate, UpdateError } from "./update/install.ts";
@@ -94,6 +96,7 @@ const main = async (): Promise<void> => {
                 : { ...loaded, config: { ...loaded.config, budget: { maxUsd: budgetCap } } };
         const config = applyModelOverrides(budgeted, flags.provider, flags.model);
         const wantsResume = flags.resume || flags.continueSession;
+        startMcp(resolveProjectRoot());
         if (headlessPrompt !== null) {
             let resume: ResumeTarget | null = null;
             if (wantsResume) {

@@ -69,6 +69,7 @@ export interface ToolDefinition {
     readonly name: string;
     readonly description: string;
     readonly parameters: object;
+    readonly strict?: false;
 }
 
 export interface ProviderInput {

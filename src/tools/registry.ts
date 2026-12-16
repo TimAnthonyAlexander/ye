@@ -13,6 +13,7 @@ import { KillMonitorTool } from "./killMonitor/index.ts";
 import { KillShellTool } from "./killShell/index.ts";
 import { MonitorTool } from "./monitor/index.ts";
 import { lspToolsAvailable } from "../lsp/availability.ts";
+import { getMcpTool, mcpTools } from "../mcp/manager.ts";
 import { DefinitionTool, ReferencesTool, SymbolSearchTool } from "./lspTools/index.ts";
 import { ReadTool } from "./read/index.ts";
 import { SaveMemoryTool } from "./saveMemory/index.ts";
@@ -71,11 +72,17 @@ const LSP_TOOL_NAMES: ReadonlySet<string> = new Set(LSP_TOOLS.map((t) => t.name)
 
 const TOOLS_WITHOUT_LSP: readonly Tool[] = TOOLS.filter((t) => !LSP_TOOL_NAMES.has(t.name));
 
-export const getTool = (name: string): Tool | undefined => TOOLS_BY_NAME.get(name);
+export const getTool = (name: string): Tool | undefined =>
+    TOOLS_BY_NAME.get(name) ?? getMcpTool(name);
 
 // The navigation tools are only useful with a configured language server; with
-// none, they are dropped so the model never spends a turn calling them.
-export const listTools = (): readonly Tool[] => (lspToolsAvailable() ? TOOLS : TOOLS_WITHOUT_LSP);
+// none, they are dropped so the model never spends a turn calling them. MCP
+// tools follow the built-ins, in the order their servers connected.
+export const listTools = (): readonly Tool[] => {
+    const builtins = lspToolsAvailable() ? TOOLS : TOOLS_WITHOUT_LSP;
+    const mcp = mcpTools();
+    return mcp.length > 0 ? [...builtins, ...mcp] : builtins;
+};
 
 export const unknownToolError = (name: string): string => {
     const names = listTools().map((t) => t.name);

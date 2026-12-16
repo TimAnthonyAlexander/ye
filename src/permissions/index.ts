@@ -12,8 +12,8 @@ export {
     promptUnavailableDenial,
     type PromptUnavailableReason,
 } from "./messages.ts";
-export { PLAN_ALLOWED } from "./modes.ts";
-export { isBlanketDeny } from "./rules.ts";
+export { PLAN_ALLOWED, planAllows } from "./modes.ts";
+export { isBlanketDeny, toolNameMatches } from "./rules.ts";
 export { deriveAlwaysRule, type Derivation } from "./derive.ts";
 export {
     parseSessionRuleEvent,

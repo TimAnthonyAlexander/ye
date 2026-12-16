@@ -128,13 +128,22 @@ const makeStrict = (schema: any): any => {
     return schema;
 };
 
-const toOpenAITool = (t: ToolDefinition): OpenAITool => ({
-    type: "function",
-    name: t.name,
-    description: t.description,
-    strict: true,
-    parameters: makeStrict(t.parameters),
-});
+const toOpenAITool = (t: ToolDefinition): OpenAITool =>
+    t.strict === false
+        ? {
+              type: "function",
+              name: t.name,
+              description: t.description,
+              strict: false,
+              parameters: t.parameters,
+          }
+        : {
+              type: "function",
+              name: t.name,
+              description: t.description,
+              strict: true,
+              parameters: makeStrict(t.parameters),
+          };
 
 export interface BuildOptions {
     // Where system text goes. "auto" follows the model version (a leading
