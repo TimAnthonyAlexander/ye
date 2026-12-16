@@ -117,7 +117,6 @@ import {
     type SuggestionEvent,
     type SuggestionState,
 } from "../suggest/index.ts";
-import type { TodoItem } from "../tools/index.ts";
 import { cycleMode } from "../ui/keybinds.ts";
 import { refreshUpdateStatus, type UpdateStatus } from "../update/check.ts";
 import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
@@ -160,7 +159,6 @@ import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
 import { type PlanReading, StatusBar } from "./statusBar.tsx";
 import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from "./statusLayout.ts";
-import { TodoPanel } from "./todoPanel.tsx";
 import type { ToolCallEntry } from "./toolCall.tsx";
 import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
@@ -380,7 +378,6 @@ export const App = ({
     // At most one language-server install offer, surfaced once per session
     // start. Never a queue: the second one waits for the next session.
     const [lspOffer, setLspOffer] = useState<InstallOffer | null>(null);
-    const [todos, setTodos] = useState<readonly TodoItem[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [bootError, setBootError] = useState<string | null>(null);
     const [currentInput, setCurrentInput] = useState("");
@@ -440,7 +437,6 @@ export const App = ({
     // Retry/shaper notices coalesce per turn; reset on turn.start, summarised
     // on turn.end.
     const noticesRef = useRef<NoticeState>(NO_NOTICES);
-    const pendingTodosRef = useRef<readonly TodoItem[] | null>(null);
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -866,7 +862,6 @@ export const App = ({
         resetShapingFlags(state);
         setItems([]);
         setCommittedCount(0);
-        setTodos([]);
         setError(null);
         setUsedTokens(0);
         setSessionCost(NO_COST);
@@ -996,7 +991,6 @@ export const App = ({
         bumpChatKey();
         setItems(replayItems);
         setCommittedCount(replayItems.length);
-        setTodos([]);
         setError(null);
         setUsedTokens(estimateTokens(state.history));
         setSessionCost(NO_COST);
@@ -1089,7 +1083,6 @@ export const App = ({
         bumpChatKey();
         setItems(newItems);
         setCommittedCount(newItems.length);
-        setTodos([]);
         setError(null);
         setUsedTokens(estimateTokens(state.history));
         return true;
@@ -1961,10 +1954,6 @@ export const App = ({
                             }
                             return [...prev, { kind: "toolCall", entry }];
                         });
-                        if (evt.name === "TodoWrite") {
-                            const a = evt.args as { todos?: readonly TodoItem[] };
-                            if (Array.isArray(a.todos)) pendingTodosRef.current = a.todos;
-                        }
                         break;
                     }
                     case "model.usage": {
@@ -1993,10 +1982,6 @@ export const App = ({
                                 };
                             }),
                         );
-                        if (evt.name === "TodoWrite" && evt.result.ok && pendingTodosRef.current) {
-                            setTodos(pendingTodosRef.current);
-                            pendingTodosRef.current = null;
-                        }
                         break;
                     }
                     case "tool.progress": {
@@ -2588,7 +2573,6 @@ export const App = ({
                             <Text color={theme.danger}>error: {error}</Text>
                         </Box>
                     )}
-                    <TodoPanel todos={todos} />
                     {queuedDisplay.length > 0 && (
                         <Box flexDirection="column" marginBottom={1}>
                             {queuedDisplay.map((q) => (
