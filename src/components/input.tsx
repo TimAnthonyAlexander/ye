@@ -529,11 +529,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             return;
         }
 
-        // Ctrl/Meta + Backspace/Delete: delete word.
-        // With Kitty protocol: Ctrl+Backspace = { name:'backspace', ctrl:true },
-        // Option+Backspace = { name:'backspace', meta:true }.
-        // Without Kitty (legacy terminals): Option+Backspace sends ESC DEL which
-        // the original parser decodes as { name:'delete', meta:true }.
+        // Ctrl/Meta + Backspace/Delete: delete word. Ctrl+Backspace and
+        // Option+Backspace never reach here as such: patch-stdin rewrites both
+        // (kitty, modifyOtherKeys and legacy ESC DEL) to Ctrl+W above, because
+        // Ink 5 parses the macOS Backspace byte as `delete`, which would land in
+        // the forward-delete branch below.
         if ((key.ctrl || key.meta) && key.backspace) {
             exitHistoryNav();
             const v = valueRef.current;

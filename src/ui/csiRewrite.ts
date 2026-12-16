@@ -5,6 +5,14 @@ import { readlineForNavKey } from "./keySequences.ts";
 // that to a bare Tab silently dropped the Shift, so the mode never cycled.
 const SHIFT_TAB = "\x1b[Z";
 
+// Option+Backspace becomes Ctrl+W (delete the word before the cursor). Ink 5
+// parses the macOS Backspace byte (DEL) as `delete`, so ESC DEL arrived as
+// meta+delete, which the input treats as delete-word-*forward*: at the end of
+// a line it deleted nothing, mid-line the wrong word.
+const KILL_WORD_BACK = "\x17";
+// What a terminal without the kitty protocol sends for Option+Backspace.
+const LEGACY_OPTION_BACKSPACE = "\x1b\x7f";
+
 // CSI u (kitty keyboard protocol): ESC [ codepoint [; modifier] u
 const CSI_U_RE = /^\x1b\[(\d+)(?:;(\d+))?u$/;
 // xterm modifyOtherKeys: ESC [ 27 ; modifier ; keycode ~
@@ -36,6 +44,7 @@ const KITTY_MAP: Record<number, string> = {
 };
 
 export const transform = (s: string): string | null => {
+    if (s === LEGACY_OPTION_BACKSPACE) return KILL_WORD_BACK;
     let match: RegExpExecArray | null;
 
     const direct = readlineForNavKey(s);
@@ -65,7 +74,7 @@ const rewriteCsiU = (codepoint: number, modifier: number): string | null => {
     // Backspace — the critical one: Ctrl+Backspace vs plain Backspace.
     if (codepoint === 127) {
         if (m.ctrl) return "\x17"; // Ctrl+W (readline kill-word)
-        if (m.meta) return "\x1b\x7f"; // ESC DEL (Option+Backspace)
+        if (m.meta) return KILL_WORD_BACK; // Option+Backspace
         return "\x7f"; // Plain Backspace → DEL
     }
 
@@ -111,7 +120,7 @@ const rewriteModifyOtherKeys = (keycode: number, modifier: number): string | nul
 
     if (keycode === 127) {
         if (m.ctrl) return "\x17"; // Ctrl+W
-        if (m.meta) return "\x1b\x7f"; // ESC DEL
+        if (m.meta) return KILL_WORD_BACK;
         return "\x7f";
     }
 

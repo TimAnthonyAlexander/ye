@@ -15,6 +15,12 @@ describe("transform", () => {
         expect(transform("\x1b[27;1;9~")).toBe("\t");
     });
 
+    test("Option+Backspace deletes the word before the cursor in every encoding", () => {
+        expect(transform("\x1b[127;3u")).toBe("\x17");
+        expect(transform("\x1b[27;3;127~")).toBe("\x17");
+        expect(transform("\x1b\x7f")).toBe("\x17");
+    });
+
     test("Ctrl+Backspace still maps to kill-word", () => {
         expect(transform("\x1b[127;5u")).toBe("\x17");
     });
