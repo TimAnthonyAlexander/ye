@@ -159,7 +159,8 @@ export const blankBefore = (prev: RenderUnit | undefined, unit: RenderUnit): boo
     (isProse(unit) || drawsDiff(prev) || (isThinking(unit) && !isThinking(prev)));
 
 // A thinking line opens the model's next step, so it sits apart from the calls
-// above it, even when a short think later folds into the following tool line.
+// above it. A short think that later folds into the following tool line stops
+// being a unit of its own and takes its gap with it.
 const isThinking = (unit: RenderUnit): boolean =>
     unit.kind === "single" && unit.item.kind === "thinking";
 

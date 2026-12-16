@@ -1467,17 +1467,64 @@ export const App = ({
         }
         const command = raw.trimStart().slice(1).trim();
         if (command.length === 0) return;
+        // The command runs as a busy span like a model turn: it renders as a
+        // live Bash row, Ctrl+C aborts it, and anything typed meanwhile queues
+        // behind it. Without that a slow command (a network `git fetch`)
+        // showed nothing, the user typed on, and the output plus the model's
+        // reaction to it landed after the next message's reply.
+        const id = newChatItemId();
+        const ctrl = new AbortController();
+        abortRef.current = ctrl;
+        streamingRef.current = true;
+        setStreaming(true);
         setItems((prev) => [
             ...prev,
             { kind: "message", id: newChatItemId(), role: "user", content: `! ${command}` },
+            { kind: "toolCall", entry: { id, name: "Bash", args: { command }, status: "running" } },
         ]);
-        const output = await runBangCommand(
-            command,
-            state.projectRoot,
-            new AbortController().signal,
+        let output: string;
+        try {
+            output = await runBangCommand(command, state.projectRoot, ctrl.signal);
+        } finally {
+            streamingRef.current = false;
+            abortRef.current = null;
+            setStreaming(false);
+        }
+        const exitOk = /^<bash exit_code="0"/.test(output);
+        setItems((prev) =>
+            prev.map((item) =>
+                item.kind === "toolCall" && item.entry.id === id
+                    ? {
+                          kind: "toolCall",
+                          entry: {
+                              ...item.entry,
+                              status: exitOk ? "done" : "error",
+                              result: exitOk
+                                  ? { ok: true, value: output }
+                                  : { ok: false, error: output },
+                          },
+                      }
+                    : item,
+            ),
         );
-        addSystemMessage(output);
-        sendHiddenPrompt(
+        if (ctrl.signal.aborted) {
+            // The Ctrl+C handler already posted "(stopped)" or, with a message
+            // queued, left the drain to us.
+            const next = queueRef.current.shift();
+            syncQueueDisplay();
+            if (next !== undefined) {
+                if (next.kind === "user") {
+                    appendUserToChat(next.text, next.attachments);
+                    await sendNow(next.expanded);
+                } else {
+                    await sendNow(next.prompt);
+                }
+            }
+            return;
+        }
+        // Sent directly, ahead of anything queued while the command ran: the
+        // model reacts to the output first, and the queue drains after.
+        await sendNow(
             `I ran a shell command in the terminal via the \`!\` prefix:\n\n$ ${command}\n\n${output}`,
         );
     };
