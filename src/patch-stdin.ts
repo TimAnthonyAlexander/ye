@@ -9,6 +9,7 @@
 // Must be imported BEFORE any Ink module. Import at the very top of cli.tsx.
 
 import { transform } from "./ui/csiRewrite.ts";
+import { splitKeys } from "./ui/keyChunks.ts";
 import {
     disableBracketedPaste,
     emitEmptyPaste,
@@ -17,19 +18,20 @@ import {
 } from "./ui/bracketedPaste.ts";
 import { popKittyKeyboard, pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
 
-// Intercept process.stdin.read() to accumulate and transform Kitty/modifyOtherKeys
-// sequences. Escape sequences can arrive split across multiple read() calls — a
-// lone \x1b in one read, then [127;5u in the next. We buffer until a complete
-// sequence is formed or until the data is clearly not a CSI u / modifyOtherKeys.
+// Intercept process.stdin.read() to split chunks into single keys and rewrite
+// Kitty/modifyOtherKeys sequences. Ink calls read() until it returns null and
+// parses each result as one keypress, so keys are handed out one per call.
+// Escape sequences can arrive split across reads — a lone \x1b in one, then
+// [127;5u in the next — so a cut-off sequence waits for the next chunk.
 const originalRead = process.stdin.read.bind(process.stdin);
 
-// Partial-sequence patterns. A partial CSI u starts with \x1b[ followed by
-// digits and optionally a semicolon, but no terminating 'u'.
-const PARTIAL_CSI_U = /^\x1b\[(?:\d+)?(?:;\d*)?$/;
-// A partial modifyOtherKeys: \x1b[27 ; digits? ; digits?
-const PARTIAL_MODIFY = /^\x1b\[27(?:;\d*)?(?:;\d*)?$/;
-
 let buf = "";
+const ready: string[] = [];
+
+const next = (): Buffer | null => {
+    const key = ready.shift();
+    return key === undefined ? null : Buffer.from(key);
+};
 
 process.stdin.read = function (size?: number) {
     const chunk = originalRead(size);
@@ -37,35 +39,23 @@ process.stdin.read = function (size?: number) {
         buf += typeof chunk === "string" ? chunk : chunk.toString();
     }
 
-    if (buf.length === 0) return chunk;
+    if (buf.length === 0) return next();
 
     // A paste is held until its end marker arrives, so Ink gets it in one piece
     // with the markers gone.
     const paste = scanPastes(buf);
-    if (paste.kind === "wait") return null;
+    if (paste.kind === "wait") return next();
     if (paste.kind === "done") {
         buf = "";
         for (let i = 0; i < paste.emptyPastes; i++) emitEmptyPaste();
-        return paste.output.length > 0 ? Buffer.from(paste.output) : null;
+        if (paste.output.length > 0) ready.push(paste.output);
+        return next();
     }
 
-    // Check for a complete CSI u or modifyOtherKeys sequence.
-    const transformed = transform(buf);
-    if (transformed !== null) {
-        buf = "";
-        return Buffer.from(transformed);
-    }
-
-    // If new data arrived and the buffer looks like the start of a
-    // CSI u or modifyOtherKeys sequence, wait for the next read.
-    if (chunk !== null && (PARTIAL_CSI_U.test(buf) || PARTIAL_MODIFY.test(buf) || buf === "\x1b")) {
-        return null;
-    }
-
-    // Stream drained or buffer doesn't match a known partial — flush.
-    const out = Buffer.from(buf);
-    buf = "";
-    return out;
+    const { keys, rest } = splitKeys(buf);
+    for (const key of keys) ready.push(transform(key) ?? key);
+    buf = rest;
+    return next();
 } as typeof process.stdin.read;
 
 // Push Kitty keyboard protocol to the terminal so we get unambiguous

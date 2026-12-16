@@ -7,13 +7,15 @@ import { visibleSuggestion } from "../suggest/index.ts";
 import { editInEditor } from "../ui/editor.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
 import { enableBracketedPaste } from "../ui/bracketedPaste.ts";
+import { stripControls } from "../ui/keyChunks.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 import { theme } from "../ui/theme.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
 // land in the buffer as plain \n so cursor math and rendering line up.
-export const normalizePaste = (s: string): string => s.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+export const normalizePaste = (s: string): string =>
+    stripControls(s).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
 const toQueryText = (s: string): string => normalizePaste(s).replace(/\n/g, " ");
 
