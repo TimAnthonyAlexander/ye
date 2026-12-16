@@ -17,14 +17,19 @@ const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set<ProviderErrorKin
     "thinking_invalid",
 ]);
 
-// A thinking block sent back that the API will not take: its prefix changed
-// ("bound to a different conversation") or its signature does not verify.
-// Sending the history again without thinking always works.
+// Earlier reasoning sent back that the API will not take. Anthropic: a thinking
+// block whose prefix changed ("bound to a different conversation") or whose
+// signature does not verify. OpenAI: a reasoning item it cannot decrypt, cannot
+// find, or that lost the item it was produced with. Sending the history again
+// without it always works.
 const looksLikeThinkingInvalid = (text: string): boolean => {
     const t = text.toLowerCase();
     return (
         t.includes("bound to a different conversation") ||
-        (t.includes("signature") && t.includes("thinking"))
+        (t.includes("signature") && t.includes("thinking")) ||
+        t.includes("required following item") ||
+        (t.includes("reasoning") && t.includes("encrypted")) ||
+        (t.includes("'rs_") && t.includes("not found"))
     );
 };
 

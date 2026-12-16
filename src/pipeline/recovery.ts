@@ -261,11 +261,12 @@ export async function* runModelCallWithRecovery(
             continue;
         }
 
-        // Strategy 3.25: a thinking block sent back was refused. Ye only sends
-        // thinking whose prefix still matches (anthropic/prefix.ts), so this
-        // is something it cannot see, such as a proxy rewriting the request.
-        // Drop every kept block from history for good, since sending them
-        // again would fail the same way, and retry.
+        // Strategy 3.25: earlier thinking sent back was refused (a Claude
+        // thinking block, an OpenAI reasoning item). Ye sends only what it
+        // expects the API to take (anthropic/prefix.ts), so this is something
+        // it cannot see, such as a proxy rewriting the request. Drop every
+        // kept block from history for good, since sending them again would
+        // fail the same way, and retry.
         if (err.kind === "thinking_invalid" && !triedDroppingThinking) {
             triedDroppingThinking = true;
             const stripped = stripAllReasoningDetails(input.state.history);

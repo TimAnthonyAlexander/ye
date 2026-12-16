@@ -1,6 +1,28 @@
 import { classifyMidStreamError } from "../errors.ts";
 import { sseDataLines } from "../sse.ts";
-import type { ProviderEvent, StopReason, ProviderError } from "../types.ts";
+import type { ProviderEvent, StopReason, ProviderError, ReasoningDetail } from "../types.ts";
+import { OPENAI_REASONING_FORMAT } from "./adapt.ts";
+
+interface ReasoningItem {
+    readonly type?: string;
+    readonly id?: string;
+    readonly encrypted_content?: string;
+    readonly summary?: readonly { readonly text?: string }[];
+}
+
+// One reasoning output item as details: its encrypted content, then its
+// summary parts under the same id (openai/adapt.ts reasoningItemsOf rebuilds
+// it). An item without encrypted content cannot be sent back statelessly.
+const reasoningDetailsOf = (item: ReasoningItem, index: number): ReasoningDetail[] => {
+    if (item.type !== "reasoning" || !item.id || !item.encrypted_content) return [];
+    const base = { id: item.id, format: OPENAI_REASONING_FORMAT, index } as const;
+    return [
+        { type: "reasoning.encrypted", data: item.encrypted_content, ...base },
+        ...(item.summary ?? []).map(
+            (s): ReasoningDetail => ({ type: "reasoning.summary", summary: s.text ?? "", ...base }),
+        ),
+    ];
+};
 
 interface ToolCallAccumulator {
     id: string;
@@ -85,6 +107,10 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
 
     // Process output items
     if (Array.isArray(json.output)) {
+        const reasoning = (json.output as ReasoningItem[]).flatMap(reasoningDetailsOf);
+        if (reasoning.length > 0 && json.status !== "failed") {
+            yield { type: "reasoning.complete", details: reasoning };
+        }
         for (const item of json.output) {
             if (item.type === "message" && item.role === "assistant") {
                 if (Array.isArray(item.content)) {
@@ -120,6 +146,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
     let stopReason: StopReason = "end_turn";
     let errorPayload: ProviderError | undefined;
     let pendingUsage: OpenAIUsage | undefined;
+    const reasoning: ReasoningDetail[] = [];
 
     for await (const data of sseDataLines(response)) {
         let event: OpenAIEvent;
@@ -154,6 +181,14 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                     });
                 }
                 break;
+
+            case "response.output_item.done": {
+                const done = event as { item?: ReasoningItem; output_index?: number };
+                if (done.item) {
+                    reasoning.push(...reasoningDetailsOf(done.item, done.output_index ?? 0));
+                }
+                break;
+            }
 
             case "response.function_call_arguments.delta":
                 const acc = toolCalls.get((event as any).item_id);
@@ -201,6 +236,10 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 errorPayload = classifyMidStreamError(event.error?.message || "Transport Error");
                 break;
         }
+    }
+
+    if (reasoning.length > 0 && stopReason !== "error") {
+        yield { type: "reasoning.complete", details: reasoning };
     }
 
     if (pendingUsage) {

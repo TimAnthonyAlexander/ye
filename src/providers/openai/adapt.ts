@@ -1,13 +1,37 @@
 import { isSmallModel } from "../modelTier.ts";
-import type { ProviderInput, ToolDefinition } from "../types.ts";
+import type { Message, ProviderInput, ToolDefinition } from "../types.ts";
 
 export type OpenAIInputItem =
     | { type: "message"; role: string; content: string | OpenAIContentPart[] }
     | { type: "function_call"; id: string; call_id: string; name: string; arguments: string }
-    | { type: "reasoning"; id: string; encrypted_content?: string; summary?: OpenAIContentPart[] }
+    | { type: "reasoning"; id: string; encrypted_content: string; summary: OpenAISummaryPart[] }
     | { type: "function_call_output"; call_id: string; output: string };
 
 export type OpenAIContentPart = { type: "output_text"; text: string };
+export type OpenAISummaryPart = { type: "summary_text"; text: string };
+
+// The format the stream parser stamps on the reasoning items it keeps.
+export const OPENAI_REASONING_FORMAT = "openai-responses-v1";
+
+// The reasoning items a reply carried, rebuilt in the order it carried them.
+// With `store: false` OpenAI keeps nothing between requests, so the encrypted
+// reasoning is the only way the model sees its earlier thinking; without it
+// every call reasons from scratch. OpenAI's guide: pass back "all output items
+// from each response ... in their original order".
+const reasoningItemsOf = (msg: Message): OpenAIInputItem[] => {
+    const items: Extract<OpenAIInputItem, { type: "reasoning" }>[] = [];
+    for (const d of msg.reasoning_details ?? []) {
+        if (d.format !== OPENAI_REASONING_FORMAT || d.id === undefined) continue;
+        if (d.type === "reasoning.encrypted") {
+            items.push({ type: "reasoning", id: d.id, encrypted_content: d.data, summary: [] });
+        } else if (d.type === "reasoning.summary") {
+            items
+                .find((i) => i.id === d.id)
+                ?.summary.push({ type: "summary_text", text: d.summary });
+        }
+    }
+    return items;
+};
 
 export interface OpenAIRequestBody {
     model: string;
@@ -143,7 +167,13 @@ export const buildRequestBody = (
                 content: msg.content ?? "",
             });
         } else if (msg.role === "assistant") {
+            messages.push(...reasoningItemsOf(msg));
             if (msg.tool_calls) {
+                // Text written before the calls is its own output item, ahead
+                // of them, as the reply carried it.
+                if (msg.content) {
+                    messages.push({ type: "message", role: "assistant", content: msg.content });
+                }
                 // OpenAI Responses API uses function_call items in output/input.
                 for (const tc of msg.tool_calls) {
                     messages.push({
