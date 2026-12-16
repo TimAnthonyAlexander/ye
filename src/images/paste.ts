@@ -39,21 +39,34 @@ const SEPARATOR = /(\n| (?=\/|~\/|[A-Za-z]:\\))/;
 
 // `resolve` turns an image path into the text that replaces it, or null to keep
 // the path as typed (a file that does not exist, say). Returns null when the
-// paste named no image at all, so the caller inserts it untouched.
+// paste named no image at all, so the caller inserts it untouched. A paste that
+// ends in a tag gets a space after it, so typing can go on straight away.
 export const replaceImagePaths = (
     text: string,
     resolve: (path: string) => string | null,
 ): string | null => {
     const parts = text.split(SEPARATOR);
     let replaced = false;
+    let endsInTag = false;
     const out = parts.map((part, i) => {
         if (i % 2 === 1) return part;
+        endsInTag = false;
         const path = asImagePath(part);
         if (path === null) return part;
         const tag = resolve(path);
         if (tag === null) return part;
         replaced = true;
+        endsInTag = true;
         return tag;
     });
-    return replaced ? out.join("") : null;
+    if (!replaced) return null;
+    return out.join("") + (endsInTag ? " " : "");
+};
+
+// Where the `[Image #N]` tag ending exactly at `cursor` starts, or null when
+// the text before the cursor does not end in one. Backspace on a tag's `]`
+// takes the whole tag.
+export const tagStartBefore = (text: string, cursor: number): number | null => {
+    const m = /\[Image #\d+\]$/.exec(text.slice(0, cursor));
+    return m === null ? null : m.index;
 };

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { asImagePath, isTempScreenshot, replaceImagePaths, tagsIn } from "./paste.ts";
+import {
+    asImagePath,
+    isTempScreenshot,
+    replaceImagePaths,
+    tagStartBefore,
+    tagsIn,
+} from "./paste.ts";
 
 const tagging = (): ((path: string) => string) => {
     let n = 0;
@@ -29,13 +35,17 @@ describe("replaceImagePaths", () => {
         expect(replaceImagePaths("just some text", tagging())).toBeNull();
     });
 
-    test("replaces one dragged path and keeps nothing else", () => {
-        expect(replaceImagePaths("/tmp/a\\ b.png", tagging())).toBe("[Image #1]");
+    test("replaces one dragged path and puts a space after the tag", () => {
+        expect(replaceImagePaths("/tmp/a\\ b.png", tagging())).toBe("[Image #1] ");
+    });
+
+    test("keeps one space when the terminal already appended one", () => {
+        expect(replaceImagePaths("/tmp/a.png ", tagging())).toBe("[Image #1] ");
     });
 
     test("splits a multi-file drag on the space before each path", () => {
         expect(replaceImagePaths("/tmp/a.png /tmp/b\\ c.jpg", tagging())).toBe(
-            "[Image #1] [Image #2]",
+            "[Image #1] [Image #2] ",
         );
     });
 
@@ -51,6 +61,18 @@ describe("replaceImagePaths", () => {
 
     test("leaves a path inside a sentence alone", () => {
         expect(replaceImagePaths("look at /tmp/a.png please", tagging())).toBeNull();
+    });
+});
+
+describe("tagStartBefore", () => {
+    test("finds the tag ending at the cursor", () => {
+        expect(tagStartBefore("see [Image #12] now", 15)).toBe(4);
+    });
+
+    test("is null when the cursor is not right after a tag's ]", () => {
+        expect(tagStartBefore("see [Image #12] now", 16)).toBeNull();
+        expect(tagStartBefore("see [Image #12] now", 14)).toBeNull();
+        expect(tagStartBefore("plain ]", 7)).toBeNull();
     });
 });
 

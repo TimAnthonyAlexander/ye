@@ -2,6 +2,7 @@ import { Box, Text, useInput, useStdin, useStdout, type Key } from "ink";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { findActiveMention } from "../mentions/index.ts";
 import { findActiveEmoji } from "../emoji/index.ts";
+import { tagStartBefore } from "../images/paste.ts";
 import { visibleSuggestion } from "../suggest/index.ts";
 import { editInEditor } from "../ui/editor.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
@@ -597,7 +598,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             if (c === 0) return;
             exitHistoryNav();
             const v = valueRef.current;
-            const prev = prevCodePoint(v, c);
+            const prev = tagStartBefore(v, c) ?? prevCodePoint(v, c);
             apply(v.slice(0, prev) + v.slice(c), prev);
             return;
         }
