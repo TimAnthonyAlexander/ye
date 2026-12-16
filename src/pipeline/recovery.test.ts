@@ -150,6 +150,40 @@ describe("runModelCallWithRecovery", () => {
         expect(retries.length).toBe(1);
     });
 
+    test("refused thinking is dropped from history and the call retried without it", async () => {
+        const log: ProviderInput[] = [];
+        const provider = scriptedProvider(
+            [{ events: [runError("thinking_invalid")] }, { events: runText("ok") }],
+            log,
+        );
+        const state = mkState();
+        const thought = {
+            role: "assistant" as const,
+            content: "hi",
+            reasoning_details: [{ type: "reasoning.text" as const, text: "t", signature: "S" }],
+        };
+        state.history.push(thought);
+
+        const gen = runModelCallWithRecovery({
+            state,
+            config: baseConfig,
+            initialProvider: provider,
+            initialModel: "model-a",
+            budget: { maxTokens: 4000, initialMaxTokens: 4000, tokensFreedThisTurn: 0 },
+            initialMessages: [{ role: "user", content: "hi" }, thought],
+            tools: [],
+            signal: new AbortController().signal,
+            providerOptions: {},
+        });
+        const { events } = await collect(gen);
+
+        expect(log.length).toBe(2);
+        expect(log[1]?.messages.some((m) => m.reasoning_details !== undefined)).toBe(false);
+        expect(state.history.some((m) => m.reasoning_details !== undefined)).toBe(false);
+        const retry = events.find((e) => e.type === "recovery.retry");
+        expect(retry?.type === "recovery.retry" && retry.action).toBe("dropped_thinking");
+    });
+
     test("non-retryable auth error surfaces immediately", async () => {
         const log: ProviderInput[] = [];
         const provider = scriptedProvider(

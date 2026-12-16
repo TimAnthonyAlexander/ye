@@ -25,6 +25,10 @@ interface ReasoningDetailBase {
     readonly id?: string;
     readonly format?: ReasoningFormat;
     readonly index?: number;
+    // Anthropic only: hash of the request the block was produced after
+    // (anthropic/prefix.ts). The block is sent back only while the request
+    // still opens with that same prefix.
+    readonly prefixHash?: string;
 }
 
 export type ReasoningDetail =
@@ -93,6 +97,7 @@ export type ProviderErrorKind =
     | "max_tokens_invalid" // 400 — maxTokens parameter rejected
     | "prompt_too_long" // 400 — prompt exceeds context window
     | "refusal" // model safety classifier declined (Anthropic stop_reason "refusal")
+    | "thinking_invalid" // 400: a thinking block sent back no longer matches its conversation
     | "network" // fetch-level (DNS, connection refused, TLS)
     | "stream_error" // mid-stream parse/disconnect
     | "unknown";

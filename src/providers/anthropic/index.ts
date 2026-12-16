@@ -3,7 +3,7 @@ import type { Config } from "../../config/index.ts";
 import { resolveApiKey } from "../apiKey.ts";
 import { classifyHttpError, networkError, streamError } from "../errors.ts";
 import type { Provider, ProviderCapabilities, ProviderEvent, ProviderInput } from "../types.ts";
-import { buildRequestBody, SERVER_FALLBACK_BETA } from "./adapt.ts";
+import { buildRequest, SERVER_FALLBACK_BETA } from "./adapt.ts";
 import { ANTHROPIC_CONTEXT_SIZES } from "./models.ts";
 import { parseBatch, parseStream } from "./stream.ts";
 
@@ -51,7 +51,7 @@ export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
         capabilities: deps.capabilities ?? ANTHROPIC_CAPABILITIES,
 
         async *stream(input: ProviderInput): AsyncIterable<ProviderEvent> {
-            const body = buildRequestBody(input, {
+            const { body, prefixHash } = buildRequest(input, {
                 serverFallbacks: deps.serverFallbacks === true,
             });
             let res: Response;
@@ -100,9 +100,9 @@ export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
 
             try {
                 if (input.stream === false) {
-                    yield* parseBatch(res);
+                    yield* parseBatch(res, prefixHash);
                 } else {
-                    yield* parseStream(res);
+                    yield* parseStream(res, prefixHash);
                 }
             } catch (err) {
                 if (input.signal?.aborted) {

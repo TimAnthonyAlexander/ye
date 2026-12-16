@@ -6,6 +6,7 @@ import {
     type Provider,
     type ToolDefinition,
 } from "../providers/index.ts";
+import { stripAllReasoningDetails } from "../providers/openrouter/reasoningPolicy.ts";
 import { appendUsageRecord } from "../storage/index.ts";
 import { assemble } from "./assemble.ts";
 import { type CollectedToolCall, type ModelStreamResult, streamFromProvider } from "./dispatch.ts";
@@ -121,6 +122,7 @@ export async function* runModelCallWithRecovery(
     let triedNonStreaming = false;
     let triedFallbackModel = false;
     let triedShaperEscalation = false;
+    let triedDroppingThinking = false;
     let useStreaming = true;
 
     while (true) {
@@ -255,6 +257,27 @@ export async function* runModelCallWithRecovery(
                 attempt,
                 kind: err.kind,
                 action: "force_shaper",
+            };
+            continue;
+        }
+
+        // Strategy 3.25: a thinking block sent back was refused. Ye only sends
+        // thinking whose prefix still matches (anthropic/prefix.ts), so this
+        // is something it cannot see, such as a proxy rewriting the request.
+        // Drop every kept block from history for good, since sending them
+        // again would fail the same way, and retry.
+        if (err.kind === "thinking_invalid" && !triedDroppingThinking) {
+            triedDroppingThinking = true;
+            const stripped = stripAllReasoningDetails(input.state.history);
+            input.state.history.length = 0;
+            input.state.history.push(...stripped);
+            messages = [...stripAllReasoningDetails(messages)];
+            attempt += 1;
+            yield {
+                type: "recovery.retry",
+                attempt,
+                kind: err.kind,
+                action: "dropped_thinking",
             };
             continue;
         }

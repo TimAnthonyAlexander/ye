@@ -1,12 +1,78 @@
 import { classifyMidStreamError, refusalError } from "../errors.ts";
 import { sseDataLines } from "../sse.ts";
-import type { ProviderError, ProviderEvent, ProviderUsage, StopReason } from "../types.ts";
+import type {
+    ProviderError,
+    ProviderEvent,
+    ProviderUsage,
+    ReasoningDetail,
+    StopReason,
+} from "../types.ts";
+import { ANTHROPIC_REASONING_FORMAT } from "./prefix.ts";
 
 interface ToolUseAccumulator {
     id: string;
     name: string;
     args: string;
 }
+
+type ThinkingAccumulator =
+    | { kind: "thinking"; text: string; signature?: string }
+    | { kind: "redacted"; data: string };
+
+// The reply's thinking, to be sent back in front of it on the next request
+// (adapt.ts replayThinking). All of it or none: a thinking block without its
+// signature (the reply was cut off inside it) cannot go back, and leaving out
+// one block of a run invalidates the rest. Thinking from a reply that carries a
+// `fallback` block is not kept either: the model that answered cannot read the
+// declining model's thinking, and the turn has rules of its own.
+const thinkingDetails = (
+    blocks: ReadonlyMap<number, ThinkingAccumulator>,
+    prefixHash: string | undefined,
+): readonly ReasoningDetail[] | null => {
+    if (prefixHash === undefined || blocks.size === 0) return null;
+    const details: ReasoningDetail[] = [];
+    for (const [index, b] of [...blocks].sort(([a], [z]) => a - z)) {
+        if (b.kind === "redacted") {
+            details.push({
+                type: "reasoning.encrypted",
+                data: b.data,
+                format: ANTHROPIC_REASONING_FORMAT,
+                index,
+                prefixHash,
+            });
+            continue;
+        }
+        if (b.signature === undefined || b.signature.length === 0) return null;
+        details.push({
+            type: "reasoning.text",
+            text: b.text,
+            signature: b.signature,
+            format: ANTHROPIC_REASONING_FORMAT,
+            index,
+            prefixHash,
+        });
+    }
+    return details;
+};
+
+const thinkingBlockOf = (block: {
+    type?: string;
+    thinking?: string;
+    signature?: string;
+    data?: string;
+}): ThinkingAccumulator | null => {
+    if (block.type === "thinking") {
+        return {
+            kind: "thinking",
+            text: block.thinking ?? "",
+            ...(block.signature ? { signature: block.signature } : {}),
+        };
+    }
+    if (block.type === "redacted_thinking" && typeof block.data === "string") {
+        return { kind: "redacted", data: block.data };
+    }
+    return null;
+};
 
 interface AnthropicUsage {
     input_tokens?: number;
@@ -23,6 +89,9 @@ interface AnthropicStreamEvent {
         id?: string;
         name?: string;
         input?: unknown;
+        thinking?: string;
+        signature?: string;
+        data?: string;
         from?: { model?: string };
         to?: { model?: string };
     };
@@ -106,6 +175,9 @@ interface AnthropicBatchContentBlock {
     id?: string;
     name?: string;
     input?: unknown;
+    thinking?: string;
+    signature?: string;
+    data?: string;
     from?: { model?: string };
     to?: { model?: string };
 }
@@ -120,8 +192,12 @@ interface AnthropicBatchResponse {
 }
 
 // Synthesize a one-shot event sequence from a non-streamed JSON response.
-// Used by the recovery layer's stream→batch fallback.
-export async function* parseBatch(response: Response): AsyncGenerator<ProviderEvent> {
+// Used by the recovery layer's stream→batch fallback. `prefixHash` is the
+// request's (adapt.ts buildRequest); without it no thinking is kept.
+export async function* parseBatch(
+    response: Response,
+    prefixHash?: string,
+): AsyncGenerator<ProviderEvent> {
     let json: AnthropicBatchResponse;
     try {
         json = (await response.json()) as AnthropicBatchResponse;
@@ -150,7 +226,16 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
     // model that answered; the API wants them omitted from history too.
     const content = json.content ?? [];
     const lastFallback = content.map((b) => b.type).lastIndexOf("fallback");
+    const thinking = new Map<number, ThinkingAccumulator>();
     for (const [i, block] of content.entries()) {
+        const t = thinkingBlockOf(block);
+        if (t) {
+            thinking.set(i, t);
+            if (t.kind === "thinking" && t.text.length > 0) {
+                yield { type: "reasoning.delta", text: t.text };
+            }
+            continue;
+        }
         if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
             yield { type: "text.delta", text: block.text };
         } else if (block.type === "tool_use" && block.id && block.name && i > lastFallback) {
@@ -160,6 +245,12 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
             if (evt) yield evt;
         }
     }
+
+    const details =
+        lastFallback === -1 && stopReason !== "error"
+            ? thinkingDetails(thinking, prefixHash)
+            : null;
+    if (details) yield { type: "reasoning.complete", details };
 
     const u = json.usage;
     if (u && (typeof u.input_tokens === "number" || typeof u.output_tokens === "number")) {
@@ -186,8 +277,13 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
 //   message_delta (carries stop_reason) → message_stop
 // tool_use blocks accumulate input via input_json_delta and are emitted at the
 // end once stop_reason is known to be tool_use.
-export async function* parseStream(response: Response): AsyncGenerator<ProviderEvent> {
+export async function* parseStream(
+    response: Response,
+    prefixHash?: string,
+): AsyncGenerator<ProviderEvent> {
     const toolBlocks = new Map<number, ToolUseAccumulator>();
+    const thinking = new Map<number, ThinkingAccumulator>();
+    let sawFallback = false;
     let stopReason: StopReason = "end_turn";
     let errorPayload: ProviderError | undefined;
     let inputTokens = 0;
@@ -217,7 +313,10 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
             case "content_block_start": {
                 const idx = evt.index ?? 0;
                 const cb = evt.content_block;
-                if (cb && cb.type === "tool_use" && cb.id && cb.name) {
+                const t = cb ? thinkingBlockOf(cb) : null;
+                if (t) {
+                    thinking.set(idx, t);
+                } else if (cb && cb.type === "tool_use" && cb.id && cb.name) {
                     toolBlocks.set(idx, { id: cb.id, name: cb.name, args: "" });
                     yield { type: "tool_call.starting", id: cb.id, name: cb.name };
                 } else if (cb && cb.type === "fallback") {
@@ -225,6 +324,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                     // model that answered; the API wants them omitted from
                     // history, so they are not emitted at all.
                     toolBlocks.clear();
+                    sawFallback = true;
                     const fb = fallbackEvent(cb);
                     if (fb) yield fb;
                 }
@@ -241,14 +341,17 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                     typeof d.thinking === "string" &&
                     d.thinking.length > 0
                 ) {
+                    const acc = thinking.get(idx);
+                    if (acc?.kind === "thinking") acc.text += d.thinking;
                     yield { type: "reasoning.delta", text: d.thinking };
+                } else if (d.type === "signature_delta" && typeof d.signature === "string") {
+                    const acc = thinking.get(idx);
+                    if (acc?.kind === "thinking") acc.signature = d.signature;
                 } else if (d.type === "input_json_delta" && typeof d.partial_json === "string") {
                     const acc = toolBlocks.get(idx);
                     if (acc) acc.args += d.partial_json;
                 }
-                // signature_delta / citations_delta — ignored: Ye does not
-                // replay thinking blocks, and the API accepts a history
-                // without them.
+                // citations_delta is ignored.
                 break;
             }
             case "message_delta": {
@@ -281,6 +384,10 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
 
         if (evt.type === "error") break;
     }
+
+    const details =
+        !sawFallback && stopReason !== "error" ? thinkingDetails(thinking, prefixHash) : null;
+    if (details) yield { type: "reasoning.complete", details };
 
     if (stopReason === "tool_use") {
         for (const block of toolBlocks.values()) {

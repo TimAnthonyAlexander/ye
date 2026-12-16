@@ -14,7 +14,19 @@ const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set<ProviderErrorKin
     "stream_error",
     "max_tokens_invalid",
     "prompt_too_long",
+    "thinking_invalid",
 ]);
+
+// A thinking block sent back that the API will not take: its prefix changed
+// ("bound to a different conversation") or its signature does not verify.
+// Sending the history again without thinking always works.
+const looksLikeThinkingInvalid = (text: string): boolean => {
+    const t = text.toLowerCase();
+    return (
+        t.includes("bound to a different conversation") ||
+        (t.includes("signature") && t.includes("thinking"))
+    );
+};
 
 const looksLikePromptTooLong = (text: string): boolean => {
     const t = text.toLowerCase();
@@ -58,6 +70,9 @@ export const classifyHttpError = ({
         return { kind: "server", message: fallbackMessage, retryable: true, status };
     }
     if (status === 400) {
+        if (looksLikeThinkingInvalid(body)) {
+            return { kind: "thinking_invalid", message: fallbackMessage, retryable: true, status };
+        }
         if (looksLikePromptTooLong(body)) {
             return {
                 kind: "prompt_too_long",

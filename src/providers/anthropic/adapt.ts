@@ -1,4 +1,4 @@
-import type { Message, ProviderInput, ToolDefinition } from "../types.ts";
+import type { Message, ProviderInput, ReasoningDetail, ToolDefinition } from "../types.ts";
 import {
     type ClaudeEffort,
     clampEffort,
@@ -7,6 +7,7 @@ import {
     supportsServerFallback,
     thinkingSpecFor,
 } from "./models.ts";
+import { ANTHROPIC_REASONING_FORMAT, prefixHashes } from "./prefix.ts";
 
 interface AnthropicTextBlock {
     type: "text";
@@ -28,11 +29,27 @@ interface AnthropicToolResultBlock {
     cache_control?: { type: "ephemeral" };
 }
 
-type AnthropicContentBlock = AnthropicTextBlock | AnthropicToolUseBlock | AnthropicToolResultBlock;
+interface AnthropicThinkingBlock {
+    type: "thinking";
+    thinking: string;
+    signature: string;
+}
+
+interface AnthropicRedactedThinkingBlock {
+    type: "redacted_thinking";
+    data: string;
+}
+
+type AnthropicContentBlock =
+    | AnthropicTextBlock
+    | AnthropicToolUseBlock
+    | AnthropicToolResultBlock
+    | AnthropicThinkingBlock
+    | AnthropicRedactedThinkingBlock;
 
 interface AnthropicMessage {
     role: "user" | "assistant";
-    content: string | AnthropicContentBlock[];
+    content: AnthropicContentBlock[];
 }
 
 interface AnthropicSystemBlock {
@@ -156,46 +173,98 @@ const buildAssistantContent = (msg: Message): AnthropicContentBlock[] => {
     return blocks;
 };
 
+interface ReplayableThinking {
+    readonly prefixHash: string;
+    readonly blocks: readonly AnthropicContentBlock[];
+}
+
+const toThinkingBlock = (d: ReasoningDetail): AnthropicContentBlock | null => {
+    if (d.type === "reasoning.encrypted") return { type: "redacted_thinking", data: d.data };
+    if (d.type === "reasoning.text" && d.signature !== undefined) {
+        return { type: "thinking", thinking: d.text, signature: d.signature };
+    }
+    return null;
+};
+
+// The thinking blocks a reply carried, in the order it carried them, or null
+// when the message holds anything the Anthropic stream parser did not stamp.
+const thinkingOf = (msg: Message): ReplayableThinking | null => {
+    const details = msg.reasoning_details;
+    const prefixHash = details?.[0]?.prefixHash;
+    if (!details || prefixHash === undefined) return null;
+    const blocks: AnthropicContentBlock[] = [];
+    for (const d of details) {
+        const block = toThinkingBlock(d);
+        if (!block || d.format !== ANTHROPIC_REASONING_FORMAT || d.prefixHash !== prefixHash) {
+            return null;
+        }
+        blocks.push(block);
+    }
+    return { prefixHash, blocks };
+};
+
+interface Converted {
+    readonly messages: AnthropicMessage[];
+    // Index into `messages` → the thinking that assistant message was sent with.
+    readonly thinking: ReadonlyMap<number, ReplayableThinking>;
+}
+
 // Convert Ye's flat OpenAI-style message list into Anthropic's shape:
 //   - Adjacent `tool` results merge into a single user message with multiple
 //     `tool_result` blocks (Anthropic's required shape).
 //   - Assistant messages with tool_calls become content arrays of
-//     [text?, tool_use, tool_use, ...].
-const convertMessages = (rest: readonly Message[]): AnthropicMessage[] => {
+//     [text?, tool_use, tool_use, ...]. Their thinking is set aside; whether
+//     it goes back is decided once the prefix hashes are known.
+//   - User text is always a block array, never a bare string: the last message
+//     becomes one for its cache breakpoint, and the same message must look the
+//     same on the next request or the thinking after it no longer matches.
+const convertMessages = (rest: readonly Message[]): Converted => {
     const out: AnthropicMessage[] = [];
+    const thinking = new Map<number, ReplayableThinking>();
+    const pushUserBlock = (block: AnthropicContentBlock): void => {
+        const last = out[out.length - 1];
+        if (last && last.role === "user") last.content.push(block);
+        else out.push({ role: "user", content: [block] });
+    };
     for (const m of rest) {
         if (m.role === "user") {
-            if (!hasText(m.content)) continue;
-            const last = out[out.length - 1];
-            if (last && last.role === "user" && Array.isArray(last.content)) {
-                last.content.push({ type: "text", text: m.content });
-            } else {
-                out.push({ role: "user", content: m.content });
-            }
+            if (hasText(m.content)) pushUserBlock({ type: "text", text: m.content });
             continue;
         }
         if (m.role === "assistant") {
             const blocks = buildAssistantContent(m);
             if (blocks.length === 0) continue;
+            const kept = thinkingOf(m);
+            if (kept) thinking.set(out.length, kept);
             out.push({ role: "assistant", content: blocks });
             continue;
         }
         if (m.role === "tool" && m.tool_call_id) {
-            const block: AnthropicToolResultBlock = {
+            pushUserBlock({
                 type: "tool_result",
                 tool_use_id: m.tool_call_id,
                 content: typeof m.content === "string" ? m.content : "",
-            };
-            const last = out[out.length - 1];
-            if (last && last.role === "user" && Array.isArray(last.content)) {
-                last.content.push(block);
-            } else {
-                out.push({ role: "user", content: [block] });
-            }
+            });
             continue;
         }
     }
-    return out;
+    return { messages: out, thinking };
+};
+
+// Put each reply's thinking back in front of it while the request still opens
+// the way it did when the thinking was produced. A block whose prefix changed
+// stays out for good, and since a change invalidates everything after it, what
+// is left out is always the newest run, which the API accepts.
+const replayThinking = (
+    messages: AnthropicMessage[],
+    thinking: ReadonlyMap<number, ReplayableThinking>,
+    hashes: readonly string[],
+): void => {
+    for (const [i, kept] of thinking) {
+        const msg = messages[i];
+        if (!msg || kept.prefixHash !== hashes[i]) continue;
+        msg.content = [...kept.blocks, ...msg.content];
+    }
 };
 
 // Anthropic reads a request that ends on an assistant message as a prefill to
@@ -215,7 +284,7 @@ const CONTINUATION_MARKER =
 const ensureUserTail = (messages: AnthropicMessage[]): void => {
     const last = messages[messages.length - 1];
     if (last && last.role !== "assistant") return;
-    messages.push({ role: "user", content: CONTINUATION_MARKER });
+    messages.push({ role: "user", content: [{ type: "text", text: CONTINUATION_MARKER }] });
 };
 
 // Single cache marker, on the last block: the whole system body becomes one
@@ -241,8 +310,6 @@ const isMarkable = (block: AnthropicContentBlock | undefined): boolean => {
 // new turn places the breakpoint on its newest block, leaving a cache write
 // behind that subsequent turns hit via Anthropic's 20-block lookback. Standard
 // agentic pattern — see Anthropic's prompt-caching docs ("Caching messages").
-// String content gets converted to a single-block text array so we have a
-// concrete object to set cache_control on.
 //
 // The marker never lands on an empty block: Anthropic answers
 // "cache_control cannot be set for empty text blocks" with a non-retryable 400,
@@ -251,11 +318,6 @@ const isMarkable = (block: AnthropicContentBlock | undefined): boolean => {
 const markLastMessageCacheable = (messages: AnthropicMessage[]): void => {
     const last = messages[messages.length - 1];
     if (!last) return;
-    if (typeof last.content === "string") {
-        if (!hasText(last.content)) return;
-        last.content = [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }];
-        return;
-    }
     for (let i = last.content.length - 1; i >= 0; i--) {
         const block = last.content[i];
         if (!isMarkable(block)) continue;
@@ -266,24 +328,24 @@ const markLastMessageCacheable = (messages: AnthropicMessage[]): void => {
     }
 };
 
+export interface AnthropicRequest {
+    readonly body: AnthropicRequestBody;
+    // What a reply to this request stamps on its thinking (see prefix.ts).
+    readonly prefixHash: string;
+}
+
 export const buildRequestBody = (
     input: ProviderInput,
     options: BuildOptions = {},
-): AnthropicRequestBody => {
+): AnthropicRequestBody => buildRequest(input, options).body;
+
+export const buildRequest = (
+    input: ProviderInput,
+    options: BuildOptions = {},
+): AnthropicRequest => {
     const { systemTexts, rest } = splitSystem(input.messages);
-    const messages = convertMessages(rest);
+    const { messages, thinking } = convertMessages(rest);
     ensureUserTail(messages);
-    markLastMessageCacheable(messages);
-    const system = buildSystem(systemTexts);
-
-    const body: AnthropicRequestBody = {
-        model: input.model,
-        messages,
-        max_tokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
-        stream: input.stream !== false,
-    };
-
-    if (system) body.system = system;
 
     const userTools: AnthropicTool[] =
         input.tools && input.tools.length > 0 ? input.tools.map(toAnthropicTool) : [];
@@ -296,8 +358,24 @@ export const buildRequestBody = (
                   typeof (t as { type?: unknown }).type === "string",
           ) as AnthropicBuiltinTool[])
         : [];
-    if (userTools.length > 0 || builtinTools.length > 0) {
-        const combined: (AnthropicTool | AnthropicBuiltinTool)[] = [...userTools, ...builtinTools];
+    const combined: (AnthropicTool | AnthropicBuiltinTool)[] = [...userTools, ...builtinTools];
+
+    // Before any cache breakpoint or thinking block goes in: the API leaves
+    // both out of its prefix comparison.
+    const hashes = prefixHashes(systemTexts.filter(hasText), combined, messages);
+
+    const system = buildSystem(systemTexts);
+
+    const body: AnthropicRequestBody = {
+        model: input.model,
+        messages,
+        max_tokens: input.maxTokens ?? DEFAULT_MAX_TOKENS,
+        stream: input.stream !== false,
+    };
+
+    if (system) body.system = system;
+
+    if (combined.length > 0) {
         // Cache breakpoint on the last tool — the whole tools array is a
         // stable, sizeable prefix for any session that doesn't change tool
         // surface mid-conversation. Per Anthropic's prompt-caching docs:
@@ -313,6 +391,12 @@ export const buildRequestBody = (
     }
 
     const thinkingOn = applyReasoning(body, input);
+    // Internal calls (`reasoning: false`) are separate conversations with a
+    // prompt of their own; no thinking from the main chain belongs there.
+    if (thinkingOn && input.providerOptions?.["reasoning"] !== false) {
+        replayThinking(messages, thinking, hashes);
+    }
+    markLastMessageCacheable(messages);
 
     // With thinking on, the API accepts temperature 1 only; Ye's callers only
     // ever ask for 0, on calls that turned thinking off.
@@ -324,7 +408,7 @@ export const buildRequestBody = (
         body.fallbacks = "default";
     }
 
-    return body;
+    return { body, prefixHash: hashes[messages.length] ?? "" };
 };
 
 // `reasoning: false` is the cross-provider "this call does not need to think"

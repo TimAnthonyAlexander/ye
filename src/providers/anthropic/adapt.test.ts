@@ -45,7 +45,7 @@ describe("buildRequestBody — cache_control breakpoints", () => {
         expect(body.tools).toBeUndefined();
     });
 
-    test("last message (string content) is converted to a text block with cache_control", () => {
+    test("last message's text block carries cache_control", () => {
         const body = buildRequestBody(baseInput([{ role: "user", content: "hi" }]));
         expect(body.messages).toHaveLength(1);
         const lastMsg = body.messages[0];
@@ -72,9 +72,9 @@ describe("buildRequestBody — cache_control breakpoints", () => {
         expect(body.messages).toHaveLength(3);
         const first = body.messages[0];
         const last = body.messages[2];
-        // first user is now a string (untouched)
-        expect(typeof first?.content).toBe("string");
-        // last user converted to array with cache_control on its only block
+        // User text is always a block array, so the same message reads the
+        // same whether or not it is the last one; only the last is marked.
+        expect(first?.content).toEqual([{ type: "text", text: "first" }]);
         const lastContent = last?.content as Array<{ cache_control?: { type: "ephemeral" } }>;
         expect(lastContent[0]?.cache_control).toEqual({ type: "ephemeral" });
     });

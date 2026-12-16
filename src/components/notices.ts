@@ -61,6 +61,9 @@ export const formatRetryNotice = (event: RetryEvent, limits: RetryLimits): strin
     if (event.action === "continued") {
         return `${RETRY_GLYPH} reply cut off at the output limit · continuing`;
     }
+    if (event.action === "dropped_thinking") {
+        return `${RETRY_GLYPH} earlier thinking refused · retrying without it`;
+    }
     const label = kindLabel(event.kind);
     if (event.action === "non_streaming") {
         return `${RETRY_GLYPH} ${label} · retrying without streaming`;
