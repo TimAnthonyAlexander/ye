@@ -39,6 +39,16 @@ describe("runSummary", () => {
         expect(runSummary([call("BashOutput"), call("TaskOutput")])).toBe("Read 2 outputs");
     });
 
+    test("MCP calls count per tool under their display name", () => {
+        expect(
+            runSummary([
+                ...many("mcp__tola__get_task", 10),
+                ...many("mcp__tola__search_tasks", 1),
+                call("Read"),
+            ]),
+        ).toBe("Called tola:get_task 10× · called tola:search_tasks · read 1 file");
+    });
+
     test("verbs keep first-seen order and only the first word is capitalised", () => {
         const entries = [
             call("Grep", {}, "done", "1"),

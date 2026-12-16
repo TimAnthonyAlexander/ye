@@ -1,6 +1,8 @@
 import type { ToolCallEntry } from "./toolCall.tsx";
+import { getMcpTool } from "../mcp/manager.ts";
+import { isMcpToolName } from "../mcp/tools.ts";
 import { cellWidth, cutEnd } from "../ui/textWidth.ts";
-import { resultSize, summarizeArgs } from "./toolSummary.ts";
+import { displayToolName, resultSize, summarizeArgs } from "./toolSummary.ts";
 
 // Calls a reader skims past: they look, they don't change anything. A run of
 // them collapses to one line; everything else keeps a line of its own.
@@ -19,11 +21,18 @@ export const ROUTINE: ReadonlySet<string> = new Set([
     "TaskOutput",
 ]);
 
+// An MCP tool is routine only when its server marks it readOnlyHint, so an
+// update_task never hides in a count. Before the server connects (a resume)
+// nothing is known and the call keeps its own line.
+const isRoutine = (name: string): boolean =>
+    ROUTINE.has(name) ||
+    (isMcpToolName(name) && getMcpTool(name)?.annotations.readOnlyHint === true);
+
 // A routine call still leaves a run when hiding it in a count would hide a
 // failure (a refusal, a thrown error or a non-zero Bash exit) or a question
 // the user was asked about it.
 export const joinsRun = (entry: ToolCallEntry): boolean =>
-    ROUTINE.has(entry.name) &&
+    isRoutine(entry.name) &&
     entry.status !== "error" &&
     entry.prompted !== true &&
     resultSize(entry.name, entry.args, entry.result)?.tone !== "danger";
@@ -74,12 +83,21 @@ const VERBS: Readonly<Record<string, Verb>> = {
     TaskOutput: OUTPUT,
 };
 
-const verbOf = (name: string): Verb => VERBS[name]!;
+// `Called tola:get_task 10×`: one count per MCP tool, under its display name.
+const mcpVerb = (name: string): Verb => {
+    const shown = displayToolName(name);
+    return { key: name, phrase: times(`called ${shown}`), live: `Calling ${shown}` };
+};
+
+const verbFor = (name: string): Verb | undefined =>
+    VERBS[name] ?? (isMcpToolName(name) ? mcpVerb(name) : undefined);
+
+const verbOf = (name: string): Verb => verbFor(name)!;
 
 // `Reading src/app.tsx`: one plain line for a call, for the terminal's status.
 export const toolStatusLine = (name: string, args: unknown): string => {
     const arg = summarizeArgs(name, args);
-    const verb = VERBS[name]?.live ?? name;
+    const verb = verbFor(name)?.live ?? name;
     return arg.length > 0 ? `${verb} ${arg}` : verb;
 };
 
