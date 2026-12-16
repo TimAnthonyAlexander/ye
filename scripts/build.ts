@@ -59,6 +59,10 @@ const result = await Bun.build({
     compile: {
         target: target as Target,
         outfile,
+        // A compiled binary loads the cwd's .env by default, and every shell Ye
+        // spawns inherits it. Frameworks that never overwrite an existing env
+        // var (phpdotenv's createImmutable) then miss the project's own values.
+        autoloadDotenv: false,
     },
 });
 
