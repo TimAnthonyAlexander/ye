@@ -76,6 +76,13 @@ const VERBS: Readonly<Record<string, Verb>> = {
 
 const verbOf = (name: string): Verb => VERBS[name]!;
 
+// `Reading src/app.tsx`: one plain line for a call, for the terminal's status.
+export const toolStatusLine = (name: string, args: unknown): string => {
+    const arg = summarizeArgs(name, args);
+    const verb = VERBS[name]?.live ?? name;
+    return arg.length > 0 ? `${verb} ${arg}` : verb;
+};
+
 const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 // `Read 3 files · searched 2 patterns`: one count per verb, in the order each

@@ -118,6 +118,9 @@ import {
     type SuggestionState,
 } from "../suggest/index.ts";
 import { cycleMode } from "../ui/keybinds.ts";
+import { reportStatus } from "../ui/programStatus.ts";
+import { toolStatusLine } from "./runSummary.ts";
+import { permissionStatusLine, replyStatusLine } from "./statusLines.ts";
 import { refreshUpdateStatus, type UpdateStatus } from "../update/check.ts";
 import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
 import { Chat, type ChatItem, computeDynamicStart, newChatItemId } from "./chat.tsx";
@@ -448,6 +451,8 @@ export const App = ({
     // the final turn.
     const chainStartRef = useRef<number | null>(null);
     const chainFailedRef = useRef(false);
+    // The error that ended the chain, if one did, as opposed to a Ctrl+C.
+    const chainErrorRef = useRef<string | null>(null);
     const [queuedCount, setQueuedCount] = useState(0);
     // Pending user messages waiting for the in-flight turn to finish. Kept out
     // of `items` so streaming output doesn't push them up the scrollback —
@@ -1089,11 +1094,13 @@ export const App = ({
     };
 
     const askForKey = (payload: KeyPromptPayload): Promise<string | null> => {
+        reportStatus({ state: "blocked", kind: "auth", msg: payload.title });
         return new Promise<string | null>((resolve) => {
             setPendingKeyPrompt({
                 payload,
                 respond: (key) => {
                     setPendingKeyPrompt(null);
+                    reportStatus({ state: "idle" });
                     resolve(key);
                 },
             });
@@ -1489,6 +1496,7 @@ export const App = ({
         abortRef.current = ctrl;
         streamingRef.current = true;
         setStreaming(true);
+        reportStatus({ state: "working", msg: toolStatusLine("Bash", { command }) });
         setItems((prev) => [
             ...prev,
             { kind: "message", id: newChatItemId(), role: "user", content: `! ${command}` },
@@ -1522,7 +1530,7 @@ export const App = ({
         if (ctrl.signal.aborted) {
             // The Ctrl+C handler already posted "(stopped)" or, with a message
             // queued, left the drain to us.
-            await drainQueue();
+            if (!(await drainQueue())) reportStatus({ state: "idle" });
             return;
         }
         // The output leads, and whatever was typed while the command ran rides
@@ -1724,14 +1732,18 @@ export const App = ({
         if (chainStartRef.current === null) {
             chainStartRef.current = Date.now();
             chainFailedRef.current = false;
+            chainErrorRef.current = null;
         }
         streamingRef.current = true;
         abortRef.current = new AbortController();
         setStreaming(true);
         setChainActive(true);
         setStreamingText("");
+        reportStatus({ state: "working" });
 
         let currentText = "";
+        // The start of the newest text block, for the done status.
+        let lastReply = "";
         let pendingFlush: ReturnType<typeof setTimeout> | null = null;
 
         // Coalesce token deltas to one render per frame (~16ms). Prevents the
@@ -1755,6 +1767,7 @@ export const App = ({
         let blockCommitted = false;
 
         const pushAssistantText = (content: string, continues: boolean): void => {
+            if (!continues) lastReply = content;
             setItems((prev) => [
                 ...prev,
                 {
@@ -1862,6 +1875,7 @@ export const App = ({
                         noticesRef.current = NO_NOTICES;
                         streamingRef.current = true;
                         setStreaming(true);
+                        reportStatus({ state: "working" });
                         break;
                     }
                     case "shaper.applied": {
@@ -1943,6 +1957,7 @@ export const App = ({
                             args: evt.args,
                             status: "running",
                         };
+                        reportStatus({ state: "working", msg: toolStatusLine(evt.name, evt.args) });
                         setItems((prev) => {
                             const existingIdx = prev.findIndex(
                                 (item) => item.kind === "toolCall" && item.entry.id === evt.id,
@@ -2006,12 +2021,18 @@ export const App = ({
                                     : item,
                             ),
                         );
+                        reportStatus({
+                            state: "blocked",
+                            kind: "permission",
+                            msg: permissionStatusLine(evt.payload),
+                        });
                         await new Promise<void>((resolve) => {
                             setPendingPrompt({
                                 payload: evt.payload,
                                 respond: (decision) => {
                                     evt.respond(applyPromptDecision(evt.payload, decision));
                                     setPendingPrompt(null);
+                                    reportStatus({ state: "working" });
                                     resolve();
                                 },
                             });
@@ -2019,12 +2040,18 @@ export const App = ({
                         break;
                     }
                     case "userQuestion.prompt": {
+                        reportStatus({
+                            state: "blocked",
+                            kind: "question",
+                            msg: evt.payload.question,
+                        });
                         await new Promise<void>((resolve) => {
                             setPendingUserQuestion({
                                 payload: evt.payload,
                                 respond: (answer) => {
                                     evt.respond(answer);
                                     setPendingUserQuestion(null);
+                                    reportStatus({ state: "working" });
                                     resolve();
                                 },
                             });
@@ -2047,7 +2074,10 @@ export const App = ({
                         noticesRef.current = NO_NOTICES;
                         if (summary.length > 0) addSystemMessage(summary.join("\n"));
                         if (evt.error || evt.stopReason === "user_cancel") {
-                            if (evt.error) setError(evt.error.message);
+                            if (evt.error) {
+                                setError(evt.error.message);
+                                chainErrorRef.current = evt.error.message;
+                            }
                             chainFailedRef.current = true;
                         }
                         if (evt.message) {
@@ -2084,7 +2114,9 @@ export const App = ({
         } catch (e) {
             const aborted = abortRef.current?.signal.aborted === true;
             if (!aborted) {
-                setError(e instanceof Error ? e.message : String(e));
+                const message = e instanceof Error ? e.message : String(e);
+                setError(message);
+                chainErrorRef.current = message;
             }
             chainFailedRef.current = true;
         } finally {
@@ -2111,8 +2143,19 @@ export const App = ({
         // time only on the clean path (no aborts, errors, or turn.end errors).
         const startedAt = chainStartRef.current;
         const failed = chainFailedRef.current;
+        const chainError = chainErrorRef.current;
         chainStartRef.current = null;
         chainFailedRef.current = false;
+        chainErrorRef.current = null;
+
+        // Work still running in the background will wake the chain again, so
+        // that is not the end yet: done fires once, when nothing is left.
+        const sessionId = stateRef.current?.sessionId;
+        if (chainError !== null) reportStatus({ state: "error", msg: chainError });
+        else if (failed) reportStatus({ state: "idle" });
+        else if (sessionId !== undefined && anyBackgroundRunning(sessionId)) {
+            reportStatus({ state: "working", msg: "Waiting on background work" });
+        } else reportStatus({ state: "done", msg: replyStatusLine(lastReply) });
 
         // Stop hook: fire-and-forget after the agent finishes responding.
         if (!failed) {
@@ -2154,6 +2197,7 @@ export const App = ({
         if (!anyBackgroundRunning(s.sessionId)) {
             bgWakeupRef.current?.abort();
             bgWakeupRef.current = null;
+            if (!streamingRef.current) reportStatus({ state: "idle" });
         }
     };
 
