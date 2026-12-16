@@ -277,7 +277,7 @@ Schema:
 Notes:
 - A relative \`path\` is resolved against the working directory, so \`src/foo.ts\` and the full absolute path name the same file. \`~\` expands to the home directory. Prefer whichever is shorter to write.
 - Reading a path enables Edit/Write of the same path for the rest of the session. The invariant survives across user prompts: if the user says "Edit it" after you Read in the prior turn, just Edit — no need to Read again. Edit/Write re-hash the file before writing; if it drifted on disk (formatter, another process, external edit) the call is rejected and you'll be asked to Read again.
-- Text only. A binary file (image, PDF, archive) is rejected with an error rather than decoded. You have no vision here: there is no tool that renders an image, and reading its bytes shows you nothing. Never screenshot a page and Read the PNG to "look" at it. To judge something visual, ask the user to describe it or to paste what they see.
+- Images: a PNG, JPEG, GIF or WebP file comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription). Elsewhere it is rejected with an error saying so; then you cannot see it, so ask the user to describe it rather than guess. Other binary files (PDF, archive) are always rejected. Images the user pastes arrive with the prompt as \`[Image #N]\` tags, each with its source path.
 - Read is read-only: auto-allows in NORMAL, allowed in PLAN, allowed in AUTO.
 
 ## Edit

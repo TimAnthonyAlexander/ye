@@ -2,7 +2,10 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { PermissionMode, PermissionRule } from "../config/index.ts";
 import { parseSessionRuleEvent, SESSION_RULE_EVENT } from "../permissions/index.ts";
+import { toolResultMessage } from "../images/messages.ts";
+import { isImageRef, isImageToolValue } from "../images/types.ts";
 import type { Message, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
+import type { ToolResult } from "../tools/types.ts";
 import { getProjectSessionsDir } from "./paths.ts";
 import type { ToolRefusal } from "../pipeline/events.ts";
 
@@ -65,19 +68,21 @@ const parseLine = (line: string): RawEvent | null => {
     }
 };
 
-const renderResultText = (result: unknown): { ok: boolean; text: string } => {
+const asToolResult = (result: unknown): ToolResult | null => {
     if (result && typeof result === "object" && "ok" in result) {
         const r = result as { ok: boolean; value?: unknown; error?: string };
-        if (r.ok) {
-            const value = r.value;
-            return {
-                ok: true,
-                text: typeof value === "string" ? value : JSON.stringify(value),
-            };
-        }
-        return { ok: false, text: `Error: ${r.error ?? "(unknown)"}` };
+        return r.ok ? { ok: true, value: r.value } : { ok: false, error: r.error ?? "(unknown)" };
     }
-    return { ok: false, text: "" };
+    return null;
+};
+
+const renderResultText = (result: ToolResult | null): { ok: boolean; text: string } => {
+    if (!result) return { ok: false, text: "" };
+    if (!result.ok) return { ok: false, text: `Error: ${result.error}` };
+    const value = result.value;
+    if (typeof value === "string") return { ok: true, text: value };
+    if (isImageToolValue(value)) return { ok: true, text: value.text };
+    return { ok: true, text: JSON.stringify(value) };
 };
 
 // Project the JSONL event stream back into a SessionState-compatible message
@@ -146,7 +151,12 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
             case "user.message": {
                 commitAssistant();
                 if (typeof evt.content === "string") {
-                    history.push({ role: "user", content: evt.content });
+                    const images = Array.isArray(evt.images) ? evt.images.filter(isImageRef) : [];
+                    history.push({
+                        role: "user",
+                        content: evt.content,
+                        ...(images.length > 0 ? { images } : {}),
+                    });
                 }
                 pendingText = "";
                 pendingToolCalls = [];
@@ -202,12 +212,13 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
             case "tool.end": {
                 commitAssistant();
                 if (typeof evt.id === "string") {
-                    const { ok, text } = renderResultText(evt.result);
-                    history.push({
-                        role: "tool",
-                        tool_call_id: evt.id,
-                        content: text,
-                    });
+                    const result = asToolResult(evt.result);
+                    const { ok, text } = renderResultText(result);
+                    history.push(
+                        result
+                            ? toolResultMessage(evt.id, result)
+                            : { role: "tool", tool_call_id: evt.id, content: text },
+                    );
                     const matchingCall = pendingToolCalls.find((tc) => tc.id === evt.id);
                     toolCalls.push({
                         id: evt.id,

@@ -1,4 +1,7 @@
 import { basename } from "node:path";
+import { IMAGE_PATH } from "../../images/paste.ts";
+import { imageDir, prepareImageFile } from "../../images/prepare.ts";
+import type { ImageToolValue } from "../../images/types.ts";
 import { collectNestedNotes } from "../../memory/index.ts";
 import { peekMonitorManager } from "../../monitors/index.ts";
 import { peekBackgroundManager } from "../bash/background.ts";
@@ -73,7 +76,36 @@ const backgroundOutputHint = async (path: string, sessionId: string): Promise<st
     return null;
 };
 
-const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
+// Read records no hash for an image: Edit and Write refuse binary anyway, and
+// the model has seen the file it asked for.
+const readImage = async (
+    path: string,
+    ctx: ToolContext,
+): Promise<ToolResult<ImageToolValue> | null> => {
+    if (!ctx.provider.capabilities.vision || !IMAGE_PATH.test(path)) return null;
+    const prepared = await prepareImageFile(path, { dir: imageDir(ctx.projectId, ctx.sessionId) });
+    if (!prepared.ok) {
+        return { ok: false, error: `cannot read ${prettyPath(path, ctx.cwd)}: ${prepared.error}` };
+    }
+    const image = prepared.ref;
+    const scaled =
+        image.width !== image.originalWidth
+            ? ` original="${image.originalWidth}x${image.originalHeight}"`
+            : "";
+    return {
+        ok: true,
+        value: {
+            kind: "image",
+            text: `<read path="${path}" image="${image.mediaType}" size="${image.width}x${image.height}"${scaled}>`,
+            image,
+        },
+    };
+};
+
+const execute = async (
+    rawArgs: unknown,
+    ctx: ToolContext,
+): Promise<ToolResult<string | ImageToolValue>> => {
     const v = validateArgs<ReadArgs>(rawArgs, ReadTool.schema);
     if (!v.ok) return v;
     const { offset = 0, limit = DEFAULT_LIMIT } = v.value;
@@ -88,12 +120,18 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         };
     }
 
+    const image = await readImage(path, ctx);
+    if (image) return image;
+
     const text = await file.text();
     if (isBinary(text)) {
         const kb = Math.max(1, Math.round(file.size / 1024));
+        const why = IMAGE_PATH.test(path)
+            ? "The active model provider does not receive images, so you cannot see this one."
+            : "Read shows text and PNG, JPEG, GIF or WebP images only, not PDFs or archives. You cannot see this file.";
         return {
             ok: false,
-            error: `cannot read ${prettyPath(path, ctx.cwd)}: binary file (${kb} KB). Read decodes text only, and no tool here renders an image, PDF or archive. You cannot see this file. Ask the user to describe it, or convert it to text first.`,
+            error: `cannot read ${prettyPath(path, ctx.cwd)}: binary file (${kb} KB). ${why} Ask the user to describe it, or convert it to text first.`,
         };
     }
 
@@ -115,7 +153,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
 export const ReadTool: Tool = {
     name: "Read",
     description:
-        "Read a file from disk as text. Binary files (images, PDFs, archives) are rejected — you cannot see an image, so do not try to read one. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
+        "Read a file from disk. Text comes back with line numbers. A PNG, JPEG, GIF or WebP image comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription); elsewhere it is rejected with an error saying so. Other binary files (PDFs, archives) are rejected. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
     annotations: { readOnlyHint: true },
     schema: {
         type: "object",

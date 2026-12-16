@@ -6,7 +6,8 @@ import { buildDeepSeekFromConfig, MissingDeepSeekKeyError } from "./deepseek/ind
 import { buildOllamaFromConfig } from "./ollama/index.ts";
 import { buildOpenAIFromConfig, MissingOpenAIKeyError } from "./openai/index.ts";
 import { buildOpenRouterFromConfig, MissingApiKeyError } from "./openrouter/index.ts";
-import type { Provider } from "./types.ts";
+import { withoutImages } from "../images/messages.ts";
+import type { Message, Provider } from "./types.ts";
 
 export type {
     Citation,
@@ -87,11 +88,29 @@ export const isMissingKeyError = (
     err instanceof MissingOpenAIKeyError ||
     err instanceof MissingDeepSeekKeyError;
 
+// Every provider is built here, internal calls and fallbacks included, so this
+// is the one place images have to be kept from an adapter that would silently
+// drop them.
+const withImageNotes = (provider: Provider): Provider => {
+    if (provider.capabilities.vision) return provider;
+    return {
+        ...provider,
+        stream: (input) => provider.stream({ ...input, messages: withoutImages(input.messages) }),
+        ...(provider.countTokens
+            ? {
+                  countTokens: (m: readonly Message[]) =>
+                      provider.countTokens?.(withoutImages(m)) ?? Promise.resolve(0),
+              }
+            : {}),
+        getContextSize: (model) => provider.getContextSize(model),
+    };
+};
+
 export const getProvider = (config: Config, id?: string): Provider => {
     const providerId = id ?? config.defaultProvider;
     const builder = builders[providerId];
     if (!builder) {
         throw new Error(`unknown provider: ${providerId}`);
     }
-    return builder(config);
+    return withImageNotes(builder(config));
 };

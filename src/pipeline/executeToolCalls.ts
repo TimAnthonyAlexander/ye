@@ -1,5 +1,6 @@
 import type { Config } from "../config/index.ts";
 import { runEventHooks } from "../hooks/index.ts";
+import { toolResultMessage } from "../images/messages.ts";
 import {
     decide,
     promptUnavailableDenial,
@@ -557,11 +558,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 signal,
             );
         }
-        state.history.push({
-            role: "tool",
-            tool_call_id: call.id,
-            content: renderToolResult(finalResult),
-        });
+        state.history.push(toolResultMessage(call.id, finalResult));
 
         // ExitPlanMode / EnterPlanMode special-case: result shape signals a mode-flip prompt.
         if (result.ok && isRequestModeFlip(result.value)) {

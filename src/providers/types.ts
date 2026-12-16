@@ -1,3 +1,5 @@
+import type { ImageRef } from "../images/types.ts";
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface ToolCallRequest {
@@ -56,6 +58,11 @@ export interface Message {
     // assistant messages produced by such a model. Round-tripped on the next
     // request per the model's policy (see openrouter/reasoningPolicy.ts).
     readonly reasoning_details?: readonly ReasoningDetail[];
+    // Images shown with this message: a user prompt's pasted ones, or the one a
+    // Read of an image file returned. `content` stays the text, so everything
+    // that reads only text keeps working; only an adapter that sends images
+    // looks here, and `getProvider` turns them into a note for the rest.
+    readonly images?: readonly ImageRef[];
 }
 
 export interface ToolDefinition {
@@ -176,6 +183,8 @@ export type ProviderEvent =
 export interface ProviderCapabilities {
     readonly promptCache: boolean;
     readonly toolUse: boolean;
+    // True when the adapter sends `Message.images`. False means `getProvider`
+    // replaces them with a note, and Read refuses image files as before.
     readonly vision: boolean;
     // True when the provider exposes server-side built-in tools (e.g.
     // Anthropic's web_search tool). Tools may opt in via

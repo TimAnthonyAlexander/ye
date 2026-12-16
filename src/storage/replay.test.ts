@@ -41,6 +41,44 @@ describe("replaySessionFile", () => {
         expect(out.toolCalls.map((tc) => tc.prompted === true)).toEqual([false, true]);
     });
 
+    test("restores pasted images and an image a Read returned", async () => {
+        const image = {
+            path: "/store/abc.png",
+            mediaType: "image/png" as const,
+            width: 10,
+            height: 10,
+            originalWidth: 10,
+            originalHeight: 10,
+            tag: 1,
+        };
+        const path = await writeJsonl([
+            { type: "user.message", content: "see [Image #1]", images: [image] },
+            { type: "turn.start", turnIndex: 0 },
+            { type: "model.toolCall", id: "r", name: "Read", args: { path: "/a.png" } },
+            { type: "tool.start", id: "r", name: "Read", args: {} },
+            {
+                type: "tool.end",
+                id: "r",
+                name: "Read",
+                result: { ok: true, value: { kind: "image", text: "<read>", image } },
+            },
+            { type: "turn.end", stopReason: "end_turn" },
+        ]);
+        const out = await replaySessionFile(path);
+        expect(out.history[0]).toEqual({
+            role: "user",
+            content: "see [Image #1]",
+            images: [image],
+        });
+        expect(out.history[2]).toEqual({
+            role: "tool",
+            tool_call_id: "r",
+            content: "<read>",
+            images: [image],
+        });
+        expect(out.toolCalls[0]?.resultText).toBe("<read>");
+    });
+
     test("rebuilds a simple user→assistant exchange", async () => {
         const path = await writeJsonl([
             { type: "user.message", content: "hello" },

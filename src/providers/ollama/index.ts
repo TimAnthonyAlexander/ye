@@ -27,7 +27,7 @@ export const createOllamaProvider = (deps: OllamaDeps): Provider => {
         capabilities: {
             promptCache: false,
             toolUse: true,
-            vision: true,
+            vision: false,
             serverSideWebSearch: false,
         },
 

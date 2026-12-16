@@ -9,6 +9,12 @@
 // Must be imported BEFORE any Ink module. Import at the very top of cli.tsx.
 
 import { transform } from "./ui/csiRewrite.ts";
+import {
+    disableBracketedPaste,
+    emitEmptyPaste,
+    enableBracketedPaste,
+    scanPastes,
+} from "./ui/bracketedPaste.ts";
 import { popKittyKeyboard, pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
 
 // Intercept process.stdin.read() to accumulate and transform Kitty/modifyOtherKeys
@@ -32,6 +38,16 @@ process.stdin.read = function (size?: number) {
     }
 
     if (buf.length === 0) return chunk;
+
+    // A paste is held until its end marker arrives, so Ink gets it in one piece
+    // with the markers gone.
+    const paste = scanPastes(buf);
+    if (paste.kind === "wait") return null;
+    if (paste.kind === "done") {
+        buf = "";
+        for (let i = 0; i < paste.emptyPastes; i++) emitEmptyPaste();
+        return paste.output.length > 0 ? Buffer.from(paste.output) : null;
+    }
 
     // Check for a complete CSI u or modifyOtherKeys sequence.
     const transformed = transform(buf);
@@ -60,3 +76,5 @@ process.stdin.read = function (size?: number) {
 // with the raw escape.
 pushKittyKeyboard();
 process.once("exit", popKittyKeyboard);
+enableBracketedPaste();
+process.once("exit", disableBracketedPaste);

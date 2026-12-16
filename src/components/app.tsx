@@ -25,6 +25,13 @@ import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
 import { refreshDarioModels } from "../providers/dario/discovery.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
+import { enableBracketedPaste, onEmptyPaste } from "../ui/bracketedPaste.ts";
+import { bunImage } from "../images/bunImage.ts";
+import { addDraftImage, type ImageDraft, newImageDraft, takeDraftImages } from "../images/draft.ts";
+import { isTempScreenshot, replaceImagePaths } from "../images/paste.ts";
+import { imageDir, prepareClipboardImage, prepareImageFile } from "../images/prepare.ts";
+import type { ImageRef } from "../images/types.ts";
+import { toAbsolutePath } from "../tools/paths.ts";
 import { type InstallOffer, pendingOffers, recordDecline } from "../lsp/install/index.ts";
 import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
@@ -174,6 +181,7 @@ type QueuedSend =
           readonly text: string;
           readonly expanded: string;
           readonly attachments: readonly ExpandedAttachment[];
+          readonly images: readonly ImageRef[];
       }
     | { readonly kind: "hidden"; readonly prompt: string };
 
@@ -446,6 +454,7 @@ export const App = ({
     const bgWakeupRef = useRef<AbortController | null>(null);
     const idleCompactRef = useRef<AbortController | null>(null);
     const chatInputRef = useRef<ChatInputHandle | null>(null);
+    const imageDraftRef = useRef<ImageDraft>(newImageDraft());
     // Track total work time across a chain of queued sends so the
     // "Worked for Xs" message reflects the full hand-off duration, not just
     // the final turn.
@@ -585,6 +594,7 @@ export const App = ({
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
             pushKittyKeyboard();
+            enableBracketedPaste();
         }
     };
 
@@ -708,6 +718,50 @@ export const App = ({
     const addSystemMessage = (text: string): void => {
         setItems((prev) => [...prev, { kind: "system", id: newChatItemId(), content: text }]);
     };
+
+    const currentImageDir = (): string | null => {
+        const state = stateRef.current;
+        return state ? imageDir(state.projectId, state.sessionId) : null;
+    };
+
+    // A pasted image path becomes a tag only for a file that exists: anything
+    // else stays the text it was. A macOS screenshot thumbnail's file can be
+    // gone already, and its image is then read off the clipboard instead.
+    const pasteText = (text: string): string => {
+        const dir = currentImageDir();
+        if (dir === null) return text;
+        const replaced = replaceImagePaths(text, (path) => {
+            const abs = toAbsolutePath(path, process.cwd());
+            if (existsSync(abs)) {
+                return addDraftImage(imageDraftRef.current, (tag) =>
+                    prepareImageFile(abs, { dir, tag }),
+                );
+            }
+            if (isTempScreenshot(abs) && bunImage()?.hasClipboardImage() === true) {
+                return addDraftImage(imageDraftRef.current, (tag) =>
+                    prepareClipboardImage({ dir, tag }),
+                );
+            }
+            return null;
+        });
+        return replaced ?? text;
+    };
+
+    const pasteClipboardImage = (): void => {
+        const dir = currentImageDir();
+        if (dir === null) return;
+        if (bunImage()?.hasClipboardImage() !== true) {
+            addSystemMessage("No image on the clipboard.");
+            return;
+        }
+        const tag = addDraftImage(imageDraftRef.current, (t) =>
+            prepareClipboardImage({ dir, tag: t }),
+        );
+        chatInputRef.current?.insert(`${tag} `);
+    };
+    const pasteClipboardImageRef = useRef(pasteClipboardImage);
+    pasteClipboardImageRef.current = pasteClipboardImage;
+    useEffect(() => onEmptyPaste(() => pasteClipboardImageRef.current()), []);
 
     // Progress lines are batched into whole chat items rather than mutated in
     // place: outside a stream every item is committed to Ink's <Static> as soon
@@ -1466,15 +1520,17 @@ export const App = ({
         syncQueueDisplay();
         if (queued.length === 0 && lead === undefined) return false;
         const parts: string[] = lead !== undefined ? [lead] : [];
+        const images: ImageRef[] = [];
         for (const q of queued) {
             if (q.kind === "user") {
                 appendUserToChat(q.text, q.attachments);
                 parts.push(q.expanded);
+                images.push(...q.images);
             } else {
                 parts.push(q.prompt);
             }
         }
-        await sendNow(parts.join("\n\n"));
+        await sendNow(parts.join("\n\n"), images);
         return true;
     };
 
@@ -1726,7 +1782,7 @@ export const App = ({
         }
     });
 
-    const sendNow = async (text: string): Promise<void> => {
+    const sendNow = async (text: string, images: readonly ImageRef[] = []): Promise<void> => {
         idleCompactRef.current?.abort();
         dispatchSuggestion({ type: "send" });
         if (chainStartRef.current === null) {
@@ -1866,6 +1922,7 @@ export const App = ({
                 state: stateRef.current!,
                 session: sessionRef.current!,
                 userPrompt: text,
+                images,
                 signal: abortRef.current.signal,
             });
 
@@ -2237,6 +2294,10 @@ export const App = ({
         setError(null);
         dispatchSuggestion({ type: "send" });
         recordHistory(text);
+        // Taken before any branch, so a slash or `!` command still empties the
+        // draft rather than leaving its images for the next prompt.
+        const pasted = await takeDraftImages(imageDraftRef.current, text);
+        for (const e of pasted.errors) addSystemMessage(`${e} (not sent)`);
 
         // Abort any pending background-task wakeup — user input takes priority.
         bgWakeupRef.current?.abort();
@@ -2305,13 +2366,14 @@ export const App = ({
                 text,
                 expanded,
                 attachments,
+                images: pasted.images,
             });
             syncQueueDisplay();
             return;
         }
 
         appendUserToChat(text, attachments);
-        await sendNow(expanded);
+        await sendNow(expanded, pasted.images);
     };
 
     const sendHiddenPrompt = (prompt: string): void => {
@@ -2699,6 +2761,8 @@ export const App = ({
                                 suggestion={suggestion.text}
                                 onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
                                 onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
+                                onPasteText={pasteText}
+                                onClipboardPaste={pasteClipboardImage}
                             />
                         </>
                     )}

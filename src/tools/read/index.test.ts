@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../config/index.ts";
+import { isImageToolValue } from "../../images/types.ts";
 import type { Provider } from "../../providers/index.ts";
+import { getProjectDir } from "../../storage/paths.ts";
 import type { ToolContext } from "../types.ts";
 import { destroyBackgroundManager, getBackgroundManager } from "../bash/background.ts";
 import { ReadTool } from "./index.ts";
@@ -18,6 +20,13 @@ const stubProvider: Provider = {
         return 100_000;
     },
 };
+
+const visionProvider: Provider = {
+    ...stubProvider,
+    capabilities: { ...stubProvider.capabilities, vision: true },
+};
+
+const SAMPLE_PNG = join(import.meta.dir, "../../../img/YE_Mention.png");
 
 const stubConfig: Config = {
     defaultProvider: "stub",
@@ -48,6 +57,12 @@ beforeEach(async () => {
 
 afterEach(async () => {
     await rm(workDir, { recursive: true, force: true });
+});
+
+// An image Read stores its copy under the project's own directory in ~/.ye;
+// the project id here is this suite's alone.
+afterAll(async () => {
+    await rm(getProjectDir("read-test-project"), { recursive: true, force: true });
 });
 
 describe("ReadTool", () => {
@@ -193,7 +208,7 @@ describe("ReadTool", () => {
         expect(ctx.turnState.readFiles.get(path)?.hash.length ?? 0).toBeGreaterThan(0);
     });
 
-    test("R13 rejects a PNG instead of decoding it lossily", async () => {
+    test("R13 rejects a PNG on a provider that sends no images", async () => {
         const path = join(workDir, "shot.png");
         const png = new Uint8Array(4096);
         png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
@@ -203,8 +218,31 @@ describe("ReadTool", () => {
         expect(r.ok).toBe(false);
         if (!r.ok) {
             expect(r.error).toContain("binary file");
-            expect(r.error).toContain("cannot see this file");
+            expect(r.error).toContain("does not receive images");
         }
+    });
+
+    test("R13b returns a PNG as an image on a provider that sends images", async () => {
+        const path = join(workDir, "real.png");
+        await writeFile(path, await Bun.file(SAMPLE_PNG).bytes());
+        const r = await ReadTool.execute({ path }, makeCtx({ provider: visionProvider }));
+        expect(r.ok).toBe(true);
+        if (r.ok && isImageToolValue(r.value)) {
+            expect(r.value.image.mediaType).toBe("image/png");
+            expect(r.value.image.source).toBe(path);
+            expect(r.value.text).toStartWith(`<read path="${path}" image="image/png" size="`);
+            expect(await Bun.file(r.value.image.path).exists()).toBe(true);
+        } else {
+            throw new Error("expected an image value");
+        }
+    });
+
+    test("R13c a non-image behind an image extension is an error, not mojibake", async () => {
+        const path = join(workDir, "fake.png");
+        await writeFile(path, new Uint8Array([0x00, 0x01, 0x02, 0x00, 0xff]));
+        const r = await ReadTool.execute({ path }, makeCtx({ provider: visionProvider }));
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("not an image");
     });
 
     test("R14 a rejected binary file is not recorded as read", async () => {

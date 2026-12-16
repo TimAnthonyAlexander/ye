@@ -1,4 +1,5 @@
 import { FALLBACK_CONTEXT_WINDOW, type Config } from "../config/index.ts";
+import type { ImageRef } from "../images/types.ts";
 import type { Message, Provider } from "../providers/index.ts";
 import { openSession, type SessionHandle } from "../storage/index.ts";
 import type { MailboxDrain } from "../subagents/mailbox.ts";
@@ -65,6 +66,8 @@ export interface QueryLoopInput {
     readonly state: SessionState;
     readonly session: SessionHandle;
     readonly userPrompt: string;
+    // Images pasted into the prompt, already stored (see images/prepare.ts).
+    readonly images?: readonly ImageRef[];
     readonly signal?: AbortSignal;
     // Override the per-loop turn budget (subagents pass their own narrower limit).
     readonly maxTurnsOverride?: number;
@@ -86,7 +89,8 @@ export const mainChainTurnCap = (config: Config): number => {
 // Drives turns until a terminal stop reason fires. Yields all turn events
 // to the caller.
 export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
-    const userMessage: Message = { role: "user", content: input.userPrompt };
+    const images = input.images && input.images.length > 0 ? { images: input.images } : {};
+    const userMessage: Message = { role: "user", content: input.userPrompt, ...images };
     input.state.history.push(userMessage);
     input.state.ghostWaitFiredThisPrompt = false;
     input.state.ghostWaitSuppressNext = false;
@@ -94,7 +98,11 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
     // Recording it now lets /rewind map "user message N" → "first turn that
     // ran for it = checkpoint to revert against".
     const firstTurnGlobalIdx = input.state.globalTurnIndex + 1;
-    await input.session.appendEvent({ type: "user.message", content: input.userPrompt });
+    await input.session.appendEvent({
+        type: "user.message",
+        content: input.userPrompt,
+        ...images,
+    });
     await input.session.appendEvent({
         type: "prompt.start",
         firstTurnGlobalIdx,

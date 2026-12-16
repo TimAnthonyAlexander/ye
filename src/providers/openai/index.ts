@@ -12,7 +12,8 @@ const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 export const OPENAI_CAPABILITIES: ProviderCapabilities = {
     promptCache: true,
     toolUse: true,
-    vision: true,
+    // The models see images; the adapter does not send them yet.
+    vision: false,
     // Hosted web_search exists but is not wired in Ye yet.
     serverSideWebSearch: false,
 };

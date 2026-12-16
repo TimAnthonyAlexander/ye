@@ -1,3 +1,4 @@
+import { isImageToolValue } from "../images/types.ts";
 import type { ToolRefusal } from "../pipeline/events.ts";
 import type { ToolResult } from "../tools/index.ts";
 import { prettyPath } from "../ui/path.ts";
@@ -99,6 +100,8 @@ const objectValue = (value: unknown): Record<string, unknown> | null => {
 };
 
 const readSize = (text: string): ResultSize | null => {
+    const image = /^<read path="[^"]*" image="image\/(\w+)" size="(\d+x\d+)"/.exec(text);
+    if (image) return { text: `${image[1]} image ${image[2]}`, tone: "muted" };
     const m = /^<read path="[^"]*" lines="(\d+)" range="(\d+)-(\d+)">/.exec(text);
     if (!m) return null;
     const total = Number(m[1]);
@@ -171,7 +174,12 @@ export const resultSize = (
 ): ResultSize | null => {
     if (!result || !result.ok) return null;
     const a = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
-    const text = typeof result.value === "string" ? result.value : "";
+    const text =
+        typeof result.value === "string"
+            ? result.value
+            : isImageToolValue(result.value)
+              ? result.value.text
+              : "";
     switch (name) {
         case "Read":
             return readSize(text);

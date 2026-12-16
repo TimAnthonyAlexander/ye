@@ -1,3 +1,5 @@
+import { imageCaption, readImageBase64 } from "../../images/messages.ts";
+import type { ImageRef } from "../../images/types.ts";
 import type { Message, ProviderInput, ReasoningDetail, ToolDefinition } from "../types.ts";
 import {
     type ClaudeEffort,
@@ -22,10 +24,15 @@ interface AnthropicToolUseBlock {
     input: unknown;
 }
 
+interface AnthropicImageBlock {
+    type: "image";
+    source: { type: "base64"; media_type: string; data: string };
+}
+
 interface AnthropicToolResultBlock {
     type: "tool_result";
     tool_use_id: string;
-    content: string;
+    content: string | (AnthropicTextBlock | AnthropicImageBlock)[];
     cache_control?: { type: "ephemeral" };
 }
 
@@ -42,6 +49,7 @@ interface AnthropicRedactedThinkingBlock {
 
 type AnthropicContentBlock =
     | AnthropicTextBlock
+    | AnthropicImageBlock
     | AnthropicToolUseBlock
     | AnthropicToolResultBlock
     | AnthropicThinkingBlock
@@ -209,6 +217,45 @@ interface Converted {
     readonly thinking: ReadonlyMap<number, ReplayableThinking>;
 }
 
+// An image block carries the stored file's path in `data` until the prefix
+// hashes are taken (`inlineImages`): hashing megabytes of base64 on every
+// request would say nothing the path does not, since a stored image's name is
+// its content hash.
+const imageBlocks = (
+    refs: readonly ImageRef[] | undefined,
+): (AnthropicImageBlock | AnthropicTextBlock)[] =>
+    (refs ?? []).flatMap((ref): (AnthropicImageBlock | AnthropicTextBlock)[] => [
+        { type: "image", source: { type: "base64", media_type: ref.mediaType, data: ref.path } },
+        { type: "text", text: imageCaption(ref) },
+    ]);
+
+const toolResultContent = (m: Message): AnthropicToolResultBlock["content"] => {
+    const text = typeof m.content === "string" ? m.content : "";
+    if (!m.images || m.images.length === 0) return text;
+    return [...(hasText(text) ? [{ type: "text" as const, text }] : []), ...imageBlocks(m.images)];
+};
+
+const MISSING_IMAGE = (path: string): string =>
+    `[An image was here, but its stored copy ${path} no longer exists.]`;
+
+const inlineBlock = <B extends AnthropicContentBlock>(block: B): B | AnthropicTextBlock => {
+    if (block.type !== "image") return block;
+    const data = readImageBase64(block.source.data);
+    if (data === null) return { type: "text", text: MISSING_IMAGE(block.source.data) };
+    return { ...block, source: { ...block.source, data } };
+};
+
+const inlineImages = (messages: AnthropicMessage[]): void => {
+    for (const msg of messages) {
+        msg.content = msg.content.map((block) => {
+            if (block.type === "tool_result" && Array.isArray(block.content)) {
+                return { ...block, content: block.content.map(inlineBlock) };
+            }
+            return inlineBlock(block);
+        });
+    }
+};
+
 // Convert Ye's flat OpenAI-style message list into Anthropic's shape:
 //   - Adjacent `tool` results merge into a single user message with multiple
 //     `tool_result` blocks (Anthropic's required shape).
@@ -228,6 +275,7 @@ const convertMessages = (rest: readonly Message[]): Converted => {
     };
     for (const m of rest) {
         if (m.role === "user") {
+            for (const b of imageBlocks(m.images)) pushUserBlock(b);
             if (hasText(m.content)) pushUserBlock({ type: "text", text: m.content });
             continue;
         }
@@ -243,7 +291,7 @@ const convertMessages = (rest: readonly Message[]): Converted => {
             pushUserBlock({
                 type: "tool_result",
                 tool_use_id: m.tool_call_id,
-                content: typeof m.content === "string" ? m.content : "",
+                content: toolResultContent(m),
             });
             continue;
         }
@@ -363,6 +411,7 @@ export const buildRequest = (
     // Before any cache breakpoint or thinking block goes in: the API leaves
     // both out of its prefix comparison.
     const hashes = prefixHashes(systemTexts.filter(hasText), combined, messages);
+    inlineImages(messages);
 
     const system = buildSystem(systemTexts);
 

@@ -5,6 +5,7 @@ import { findActiveEmoji } from "../emoji/index.ts";
 import { visibleSuggestion } from "../suggest/index.ts";
 import { editInEditor } from "../ui/editor.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
+import { enableBracketedPaste } from "../ui/bracketedPaste.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 import { theme } from "../ui/theme.ts";
 
@@ -131,10 +132,19 @@ interface ChatInputProps {
     readonly suggestion?: string | null;
     readonly onSuggestionAccept?: () => void;
     readonly onSuggestionDismiss?: () => void;
+
+    // Rewrites a paste before it lands in the buffer: App turns a pasted image
+    // path into an `[Image #N]` tag here.
+    readonly onPasteText?: (text: string) => string;
+    // Ctrl+V: App reads an image off the clipboard and inserts its tag.
+    readonly onClipboardPaste?: () => void;
 }
 
 export interface ChatInputHandle {
     clear(): void;
+    // Inserts at the cursor, for text that arrives after the keystroke that
+    // asked for it (a clipboard image that took a moment to store).
+    insert(text: string): void;
     isSearching(): boolean;
     cancelSearch(): void;
 }
@@ -187,6 +197,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onEmojiMove,
         onEmojiAccept,
         onEmojiDismiss,
+        onPasteText,
+        onClipboardPaste,
     },
     ref,
 ) {
@@ -234,6 +246,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 setHistoryIndex(null);
                 setLiveBuffer("");
                 applySearch(null);
+            },
+            insert: (text: string) => {
+                const v = valueRef.current;
+                const c = cursorRef.current;
+                apply(v.slice(0, c) + text + v.slice(c), c + text.length);
             },
             isSearching: () => searchRef.current !== null,
             cancelSearch: () => {
@@ -337,6 +354,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
             pushKittyKeyboard();
+            enableBracketedPaste();
         }
     };
 
@@ -419,7 +437,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         // codepoint (e.g. an emoji surrogate pair) flow through here too —
         // semantics are identical to single-char insertion.
         if (input.length > 1) {
-            const text = normalizePaste(input);
+            const pasted = normalizePaste(input);
+            const text = onPasteText ? onPasteText(pasted) : pasted;
             if (ghost !== null) onSuggestionDismiss?.();
             exitHistoryNav();
             const v = valueRef.current;
@@ -464,6 +483,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             apply("", 0);
             setHistoryIndex(null);
             setLiveBuffer("");
+            return;
+        }
+
+        if (key.ctrl && input === "v") {
+            onClipboardPaste?.();
             return;
         }
 

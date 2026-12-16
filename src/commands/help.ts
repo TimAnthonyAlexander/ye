@@ -12,6 +12,7 @@ const KEYS: readonly (readonly [string, string])[] = [
     ["Ctrl+R", "search prompt history across sessions"],
     ["Ctrl+G", "compose the current buffer in $VISUAL / $EDITOR"],
     ["Ctrl+W", "delete the word before the cursor"],
+    ["Ctrl+V", "paste the clipboard image as [Image #N] (Cmd+V works where the terminal allows)"],
     ["!cmd", "run one shell command"],
     ["@", "open the file-mention picker"],
     ["/", "open the command picker"],

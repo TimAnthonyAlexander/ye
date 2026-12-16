@@ -74,7 +74,8 @@ export const buildDarioOpenAIFromConfig = (config: Config): Provider => {
         capabilities: {
             promptCache: true,
             toolUse: true,
-            vision: true,
+            // Shares the OpenAI adapter, which does not send images yet.
+            vision: false,
             // dario runs the plan's own search only for a Messages request
             // declaring web_search_20260209; /v1/responses goes through
             // untranslated, so WebSearch falls through to Brave/DuckDuckGo.
