@@ -787,18 +787,19 @@ export const App = ({
         );
     };
 
-    // ↑ on an empty input pulls the newest queued message back out for editing.
-    // Only the raw typed text is restored — mentions are re-expanded (and their
-    // attachments rebuilt) when it's submitted again.
+    // ↑ on an empty input pulls every queued message back out for editing, one
+    // per line, so they go out again as one message — the queue sends as one
+    // prompt anyway. Only the raw typed text is restored: mentions are
+    // re-expanded (and their attachments rebuilt) when it's submitted again.
+    // Hidden prompts stay queued; they were never typed.
     const popQueuedForEdit = (): string | null => {
-        for (let i = queueRef.current.length - 1; i >= 0; i--) {
-            const entry = queueRef.current[i]!;
-            if (entry.kind !== "user") continue;
-            queueRef.current.splice(i, 1);
-            syncQueueDisplay();
-            return entry.text;
-        }
-        return null;
+        const typed = queueRef.current.filter(
+            (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
+        );
+        if (typed.length === 0) return null;
+        queueRef.current = queueRef.current.filter((q) => q.kind !== "user");
+        syncQueueDisplay();
+        return typed.map((q) => q.text).join("\n");
     };
 
     const appendUserToChat = (text: string, attachments: readonly ExpandedAttachment[]): void => {
@@ -1330,15 +1331,7 @@ export const App = ({
 
         // Queued sends only drain at the end of a stream, and an aside holds the
         // same streaming flag — without this they would sit there forever.
-        const next = queueRef.current.shift();
-        syncQueueDisplay();
-        if (next === undefined) return;
-        if (next.kind === "user") {
-            appendUserToChat(next.text, next.attachments);
-            await sendNow(next.expanded);
-            return;
-        }
-        await sendNow(next.prompt);
+        await drainQueue();
     };
 
     const runSlash = async (text: string): Promise<void> => {
@@ -1459,6 +1452,28 @@ export const App = ({
     // `!<command>` runs the command in the local shell, shows the output in the
     // chat, and feeds it to the model as a turn so it can react. Detected in
     // `send` before @-expansion, mirroring the slash short-circuit.
+    // Everything queued goes out as one prompt, after a turn, an aside or a `!`
+    // command alike. Draining one message per turn made the model answer each
+    // in sequence, repeating itself. Each user message still gets its own
+    // bubble in the chat; `lead` (a `!` command's output) goes first.
+    const drainQueue = async (lead?: string): Promise<boolean> => {
+        const queued = queueRef.current;
+        queueRef.current = [];
+        syncQueueDisplay();
+        if (queued.length === 0 && lead === undefined) return false;
+        const parts: string[] = lead !== undefined ? [lead] : [];
+        for (const q of queued) {
+            if (q.kind === "user") {
+                appendUserToChat(q.text, q.attachments);
+                parts.push(q.expanded);
+            } else {
+                parts.push(q.prompt);
+            }
+        }
+        await sendNow(parts.join("\n\n"));
+        return true;
+    };
+
     const runBang = async (raw: string): Promise<void> => {
         const state = stateRef.current;
         if (!state) {
@@ -1510,21 +1525,12 @@ export const App = ({
         if (ctrl.signal.aborted) {
             // The Ctrl+C handler already posted "(stopped)" or, with a message
             // queued, left the drain to us.
-            const next = queueRef.current.shift();
-            syncQueueDisplay();
-            if (next !== undefined) {
-                if (next.kind === "user") {
-                    appendUserToChat(next.text, next.attachments);
-                    await sendNow(next.expanded);
-                } else {
-                    await sendNow(next.prompt);
-                }
-            }
+            await drainQueue();
             return;
         }
-        // Sent directly, ahead of anything queued while the command ran: the
-        // model reacts to the output first, and the queue drains after.
-        await sendNow(
+        // The output leads, and whatever was typed while the command ran rides
+        // in the same prompt, so the model answers both at once.
+        await drainQueue(
             `I ran a shell command in the terminal via the \`!\` prefix:\n\n$ ${command}\n\n${output}`,
         );
     };
@@ -2082,17 +2088,7 @@ export const App = ({
         // the chat history at this point — that's the moment they "actually
         // send", and they should appear in scrollback in the right slot
         // relative to the streaming output that follows.
-        const next = queueRef.current.shift();
-        syncQueueDisplay();
-        if (next !== undefined) {
-            if (next.kind === "user") {
-                appendUserToChat(next.text, next.attachments);
-                await sendNow(next.expanded);
-            } else {
-                await sendNow(next.prompt);
-            }
-            return;
-        }
+        if (await drainQueue()) return;
 
         // Chain complete — true hand-off back to the user. Post the elapsed
         // time only on the clean path (no aborts, errors, or turn.end errors).
