@@ -241,9 +241,9 @@ describe("blankBefore", () => {
         ["a tool after text gets none (text leaves its own)", [text("m"), tool("1", "Bash")], "00"],
         ["text after a user bubble gets none", [text("u", "user"), text("m")], "00"],
         [
-            "a thinking line after a tool gets none",
+            "a thinking line after a tool gets one; the tool after it none",
             [tool("1", "Bash"), think("k", 20_000), tool("2", "Bash")],
-            "000",
+            "010",
         ],
         ["text after a thinking line gets one", [think("k", 20_000), text("m")], "01"],
     ] as const)("%s", (_, items, expected) => {

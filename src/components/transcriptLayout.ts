@@ -148,13 +148,20 @@ export const endsWithBlank = (unit: RenderUnit): boolean =>
 
 const isProse = (unit: RenderUnit): boolean => endsWithBlank(unit);
 
-// Blank lines go only around the model's text: one before prose that follows
-// a tool or thinking line (prose already leaves one after itself), none
-// between tool lines. Decided by the unit being drawn and the one before it,
+// Blank lines go around the model's text and before a thinking line: one
+// before prose or thinking that follows a tool line (prose already leaves one
+// after itself), none between tool lines. Decided by the unit being drawn and the one before it,
 // never the one after, because a unit committed to <Static> cannot be redrawn
 // when its successor arrives.
 export const blankBefore = (prev: RenderUnit | undefined, unit: RenderUnit): boolean =>
-    prev !== undefined && !endsWithBlank(prev) && (isProse(unit) || drawsDiff(prev));
+    prev !== undefined &&
+    !endsWithBlank(prev) &&
+    (isProse(unit) || drawsDiff(prev) || (isThinking(unit) && !isThinking(prev)));
+
+// A thinking line opens the model's next step, so it sits apart from the calls
+// above it, even when a short think later folds into the following tool line.
+const isThinking = (unit: RenderUnit): boolean =>
+    unit.kind === "single" && unit.item.kind === "thinking";
 
 // An Edit draws a multi-row diff under its line; whatever follows it, even
 // another tool or thinking line, needs a gap or it reads as part of the diff.
