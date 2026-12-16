@@ -25,6 +25,10 @@ PLAN exists to make planning the default workflow for non-trivial work, without 
 - **ExitPlanMode flow:** the tool writes the proposed plan to `getProjectPlansDir(projectId)/<word>-<word>.md` and then fires a permission prompt asking the user to accept the plan and flip to NORMAL (or AUTO). On accept: mode flips, the loop continues with the new mode. On deny: mode stays PLAN, the plan file remains on disk (orphan plans are intentional; they persist for later reuse).
 - **Loop guard.** The pipeline tracks consecutive denials of the same tool in PLAN mode. **Two in a row → terminate the turn** with a stop reason of `plan_loop_guard` and a message asking the user to switch modes. (Without this, a model that doesn't take the denial message seriously will spin trying to call Edit until max turns.)
 
+## When nobody can answer a prompt
+
+A would-prompt decision becomes a deny in `executeToolCalls` when no human can answer: in a subagent, in a headless (`-p`) run, or anywhere with `permissions.denyInsteadOfPrompting: true` (default false, also in `/config`). The tool result says the call was denied without asking and why (`promptUnavailableDenial` in `messages.ts`), so the model does not read it as the user refusing — which is what the old `respond("deny")` in the subagent isolate and the headless pump produced (`User denied this action.`).
+
 ## NORMAL mode prompt options
 
 When NORMAL prompts on a state-modifying tool, the UI offers three choices:

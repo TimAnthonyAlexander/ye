@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Config } from "../../config/index.ts";
 import type { Provider } from "../../providers/index.ts";
 import type { ToolContext } from "../types.ts";
-import { GrepTool } from "./index.ts";
+import { GrepTool, pageLines } from "./index.ts";
 
 const stubProvider: Provider = {
     id: "stub",
@@ -131,5 +131,26 @@ describe("GrepTool", () => {
         if (r.ok && typeof r.value === "string") {
             expect(r.value).toContain("`hi`");
         }
+    });
+});
+
+describe("pageLines", () => {
+    const out = ["a:1:x", "b:2:x", "c:3:x", "d:4:x", "e:5:x", ""].join("\n");
+
+    test("P1 no paging keys leaves output untouched", () => {
+        expect(pageLines(out, undefined, undefined)).toBe(out);
+    });
+
+    test("P2 head_limit keeps the first lines and says how to get the rest", () => {
+        expect(pageLines(out, undefined, 2)).toBe(
+            ["a:1:x", "b:2:x", "… 3 more lines (pass offset: 2 for the next page)"].join("\n"),
+        );
+    });
+
+    test("P3 offset is page two, not page one again", () => {
+        expect(pageLines(out, 2, 2)).toBe(
+            ["c:3:x", "d:4:x", "… 1 more lines (pass offset: 4 for the next page)"].join("\n"),
+        );
+        expect(pageLines(out, 4, undefined)).toBe("e:5:x");
     });
 });

@@ -44,6 +44,8 @@ Current chain (cheapest → most expensive):
 4. **Context Collapse** — one model call. Fires at `compact.collapseThreshold` (default 0.48). Mechanically identical to Auto-Compact but with a wider preserve-recent window (`compact.collapsePreserveRecent`, default 12) and a slightly lighter summary prompt (≤200 words). Uses the shared `summarize.ts` helper, which carries the boundary-pairing guard.
 5. **Auto-Compact** — last-resort. Fires when `currentTokens / contextWindow >= config.compact.threshold` (default 0.5). Preserves only the last 4 messages. Same shared `summarize.ts` helper.
 
+Outside the chain, **idle compaction** (`shapers/idleCompact.ts`, interactive only) runs the `/compact` summariser after `compact.idleMinutes` (default 54) of no turn and no input, when the estimate is at least `min(compact.idleMinTokens = 200K, contextWindow × threshold)`. It saves the next prompt from re-sending a huge prefix to a cold cache. A keystroke or any new turn aborts it, and an aborted summary replaces nothing.
+
 Each history-mutating shaper carries a one-shot `state.shapingFlags.<name>` flag, reset at turn start. The orchestrator caps total `"applied"` count at `MAX_SHAPER_APPLIED_PER_TURN = 4` per turn — belt-and-suspenders against the leaked-Claude-Code retry-loop bug. After the chain ends, a finalizer re-runs `clampBudget()` to take advantage of any space prompt-shrinking shapers freed.
 
 Each `"applied"` emits a `shaper.applied` event (`name`, `tokensFreed`) — picked up by the UI for a one-line dim status and persisted to the session JSONL.

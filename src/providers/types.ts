@@ -92,6 +92,7 @@ export type ProviderErrorKind =
     | "bad_request" // 400 — generic
     | "max_tokens_invalid" // 400 — maxTokens parameter rejected
     | "prompt_too_long" // 400 — prompt exceeds context window
+    | "refusal" // model safety classifier declined (Anthropic stop_reason "refusal")
     | "network" // fetch-level (DNS, connection refused, TLS)
     | "stream_error" // mid-stream parse/disconnect
     | "unknown";
@@ -155,6 +156,16 @@ export type ProviderEvent =
           readonly args: unknown;
       }
     | { readonly type: "usage"; readonly usage: ProviderUsage }
+    // Another model answered than the one asked for. `refusal` is Anthropic's
+    // server-side fallback (a `fallback` content block, the asked model
+    // declined); `pool` is dario's `x-dario-pool-fallback` (every seat for the
+    // asked model was drained). Absent means refusal. Ids are provider-native.
+    | {
+          readonly type: "model.fallback";
+          readonly from: string;
+          readonly to: string;
+          readonly reason?: "refusal" | "pool";
+      }
     | { readonly type: "stop"; readonly reason: StopReason; readonly error?: ProviderError };
 
 export interface ProviderCapabilities {
@@ -162,7 +173,7 @@ export interface ProviderCapabilities {
     readonly toolUse: boolean;
     readonly vision: boolean;
     // True when the provider exposes server-side built-in tools (e.g.
-    // Anthropic's web_search_20250305). Tools may opt in via
+    // Anthropic's web_search tool). Tools may opt in via
     // providerOptions.builtinTools.
     readonly serverSideWebSearch: boolean;
 }

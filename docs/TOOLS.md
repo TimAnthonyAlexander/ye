@@ -40,7 +40,7 @@ type ToolResult<T = unknown> =
 
 ## Registered tools
 
-Sixteen tools below. Subagents, web tools, skills, and memory tools shipped; MCP deferred. `src/tools/registry.ts` is the live list and has since grown past this table (the LSP trio, Diagnostics, Monitor, and the background-task tools).
+Sixteen tools below. Subagents, web tools, skills, and memory tools shipped; MCP deferred. `src/tools/registry.ts` is the live list and has since grown past this table (the LSP trio, Diagnostics, Monitor, the background-task tools, SendMessage and ScheduleWakeup — 28 registered; YE.md keeps the counts).
 
 | Tool | readOnly | Notes |
 |------|----------|-------|
@@ -54,11 +54,13 @@ Sixteen tools below. Subagents, web tools, skills, and memory tools shipped; MCP
 | AskUserQuestion | yes | One question, 2–4 options, optional multi-select. |
 | Task | no | Spawns a subagent (`explore` / `general` / `verification`). Sidechain transcript, single summary returned. |
 | WebFetch | yes | Fetch a URL, HTML→markdown, small-model summarise. 15-min cache. HTTP auto-upgrades to HTTPS. Cross-host redirects fail closed. |
-| WebSearch | yes | Web search. Anthropic server-side when available, Brave / DuckDuckGo fallback. Title + URL only; follow up with WebFetch to read content. |
+| WebSearch | yes | Web search. Provider server-side search when available; otherwise DuckDuckGo → Brave through a headless Chrome-family browser, then the same two over plain fetch (DuckDuckGo first: Brave now cloaks result links). First result line names the engine. Title + URL only; follow up with WebFetch to read content. |
 | Skill | yes | Invoke a registered skill by name. Read-only metadata load; the skill body may instruct the model to call other tools. |
 | SaveMemory | no | Persist a memory note under the project's memory dir; auto-selected in future sessions. |
 | ForgetMemory | no | Delete a memory: its file and its `MEMORY.md` entry together. Takes the saved title or the filename from the index. |
 | EnterPlanMode | no | Model-initiated request to flip *into* PLAN mode. Triggers a permission prompt. |
+| SendMessage | no | Message a background subagent by id (or unique kind). Running: queued in its mailbox. Completed: resumed from its sidechain under the same id, turn budget spanning runs. Failed/killed: refused. Main chain only. |
+| ScheduleWakeup | yes | `{delaySeconds 60–3600, reason, prompt?, stop?}`. One pending wakeup per session, raced as a fourth background kind; a user prompt, Ctrl+C or `/clear` cancels it. 300s cap headless. Main chain only. |
 | ExitPlanMode | no | Writes the proposed plan to `getProjectPlansDir(projectId)/<word>-<word>.md`, then fires a permission prompt to flip out of PLAN mode. The **only state-modifying tool allowed in PLAN mode** (alongside Skill, which is read-only). |
 
 ### Notable design calls
@@ -71,6 +73,18 @@ Sixteen tools below. Subagents, web tools, skills, and memory tools shipped; MCP
 - **No `dangerouslyDisableSandbox` flag in v1.** It only makes sense once we have a sandbox to disable. Phase 5.
 - **`ExitPlanMode` writes before it prompts.** The plan file lands on disk in `~/.ye/projects/<hash>/plans/<word>-<word>.md` *before* the permission prompt fires. If the user denies the mode-flip, the plan stays as an orphan — which matches the "plans persist deliberately" intent. Cleanup is manual. (Alternative was write-on-accept; rejected — adds a temp-file dance for a single-user tool.)
 - **Plan filename comes from `randomPlanName()`** in `src/storage/wordlist.ts`. No tool generates filenames inline.
+
+### Claude Code compatibility
+
+Claude models call Claude Code's tool and parameter names whatever schema they are given, so `turn.ts` rewrites each call before the permission gate: `resolveToolAlias` (`src/tools/toolAliases.ts`) for tool names, then `applyArgAliases` (`src/tools/argAliases.ts`) for parameters, then `normalizePathArg`. The gate, rules, hooks and transcript see the canonical call; history keeps the verbatim one.
+
+- `Agent` → `Task`.
+- `TaskStop {task_id | shell_id}` → KillShell, KillMonitor or KillAgent by what the id is; an id matching nothing reaches the unadvertised `TaskStop` tool, which reports what is running.
+- Monitor: `command` → `condition`, `description` → `reason`, `timeout_ms` → `giveUpAfterSec` (ms → s). A `ws` WebSocket watch is refused with an explanation.
+- Grep: `include` → `glob`; `head_limit` and `offset` are real params (line paging).
+- Read on a path whose basename is a live background id answers with the tool that holds the output, not `file not found`.
+
+YE.md has the reasoning for each.
 
 ## Tool pool assembly
 
@@ -139,6 +153,7 @@ src/tools/
 - [x] Tool: ExitPlanMode (write plan to `getProjectPlansDir(projectId)/<randomPlanName()>.md` then return a result that triggers a permission prompt to flip out of PLAN mode; on denial, plan stays on disk)
 - [x] Tool: WebFetch (fetch URL, HTML→markdown, small-model summarise via configured model; 15-min cache by URL; cross-host redirects fail closed; HTTP auto-upgrades to HTTPS; domain gate with built-in + config block/allow lists)
 - [x] Tool: WebSearch (Anthropic server-side web_search when available, DuckDuckGo HTML-scrape fallback; configurable via `webTools.searchFallback`; per-call `allowed_domains`/`blocked_domains`; returns title+URL only)
+- [x] WebSearch browser fallback (`src/browser/`: discovery, hand-rolled CDP client, per-process profile under `~/.ye/browser/profiles`, UA de-headlessed from `Browser.getVersion`; `webTools.browser` / `webTools.browserPath`). Brave 429s Bun's `fetch` by TLS/HTTP fingerprint after about one search while curl and a real browser from the same IP are served; DuckDuckGo serves an anomaly page to curl but results to headless Chrome. Brave's per-block parser now drops url-cloaked (`/go/v1/…`) results instead of mispairing them.
 - [x] `webShared/domainGate.ts` — shared domain gate (built-in blocklist, user config allow/block, per-call allow/block overrides)
 - [x] Each tool: unit test against a tmpdir
 - [x] Smoke test: dispatcher runs Read → Edit → Bash in a single turn against a tmpdir, transcript captures all three

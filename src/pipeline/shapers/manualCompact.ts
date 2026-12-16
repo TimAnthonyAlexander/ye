@@ -54,6 +54,7 @@ export const runManualCompact = async (input: ManualCompactInput): Promise<Manua
         preserveRecent: PRESERVE_RECENT,
         promptStyle: "auto-compact",
         ...(focus.trim().length > 0 ? { focus: focus.trim() } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
     });
 
     return {

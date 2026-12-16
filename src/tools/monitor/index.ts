@@ -15,7 +15,25 @@ interface MonitorArgs {
 // would hold the process open for as long as that deadline.
 const HEADLESS_GIVE_UP_CAP_SEC = 3600;
 
+// Claude Code's Monitor can hold a WebSocket open and wake on each message. Ours
+// only polls a shell command, so a `ws` watch is refused out loud: dropped
+// silently, the call would fail on a missing condition and say nothing of why.
+const WEBSOCKET_KEYS = ["ws", "url", "protocols"] as const;
+
+const websocketRefusal = (rawArgs: unknown): string | null => {
+    if (typeof rawArgs !== "object" || rawArgs === null) return null;
+    const present = WEBSOCKET_KEYS.filter((key) => key in rawArgs);
+    if (present.length === 0) return null;
+    return (
+        `Monitor here cannot open a WebSocket (got ${present.join(", ")}). It polls a shell ` +
+        "`condition` until it exits 0. To watch a feed, poll an endpoint instead, e.g. " +
+        "condition: `curl -sf https://host/status | grep -q ready`."
+    );
+};
+
 const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
+    const refusal = websocketRefusal(rawArgs);
+    if (refusal !== null) return { ok: false, error: refusal };
     const v = validateArgs<MonitorArgs>(rawArgs, MonitorTool.schema);
     if (!v.ok) return v;
 

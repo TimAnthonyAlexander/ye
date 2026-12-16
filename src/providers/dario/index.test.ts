@@ -88,9 +88,15 @@ describe("context sizes", () => {
         expect(DARIO_CONTEXT_SIZES["claude-haiku-4-5[1m]"]).toBeUndefined();
     });
 
-    test("an unknown id falls back", async () => {
+    test("a discovered Claude id is sized by the [1m] rule", async () => {
         const provider = buildDarioFromConfig(DEFAULT_CONFIG);
-        expect(await provider.getContextSize("claude-nope-9")).toBe(FALLBACK_CONTEXT_WINDOW);
+        expect(await provider.getContextSize("claude-opus-6")).toBe(200_000);
+        expect(await provider.getContextSize("claude-opus-6[1m]")).toBe(1_000_000);
+    });
+
+    test("an id outside the Claude namespace falls back", async () => {
+        const provider = buildDarioFromConfig(DEFAULT_CONFIG);
+        expect(await provider.getContextSize("opus")).toBe(FALLBACK_CONTEXT_WINDOW);
     });
 });
 
@@ -106,10 +112,10 @@ describe("registry wiring", () => {
         expect(block?.apiKeyEnv).not.toBe(DEFAULT_CONFIG.providers["anthropic"]?.apiKeyEnv);
     });
 
-    test("dario models are registered and default to Opus 4.8", () => {
+    test("dario models are registered and default to Opus 5.5", () => {
         const models = listModels("dario");
         expect(models.length).toBeGreaterThan(0);
-        expect(defaultModelFor("dario")?.id).toBe("claude-opus-4-8");
+        expect(defaultModelFor("dario")?.id).toBe("claude-opus-5-5");
         expect(models.map((m) => m.id)).toContain("claude-opus-5[1m]");
     });
 

@@ -16,11 +16,13 @@ import type {
     PermissionsConfig,
     ProviderConfig,
     ProviderSort,
+    ReasoningEffort,
     RecoveryConfig,
     RecoveryFallbackModel,
     RoutingStrategy,
     SuggestionsConfig,
     VerifyConfig,
+    WebSearchBrowser,
     WebSearchFallback,
     WebToolsConfig,
 } from "./types.ts";
@@ -28,6 +30,7 @@ import type {
 const PERMISSION_MODES: readonly PermissionMode[] = ["AUTO", "NORMAL", "PLAN"];
 const PROVIDER_SORTS: readonly ProviderSort[] = ["price", "throughput", "latency"];
 const ROUTING_STRATEGIES: readonly RoutingStrategy[] = ["cheapest", "fastest", "latency", "sticky"];
+const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 class ConfigValidationError extends Error {
     constructor(message: string) {
@@ -178,9 +181,23 @@ const validateModelSetting = (value: unknown): ModelSetting => {
         routing = value.routing as RoutingStrategy;
     }
 
+    let effort: ReasoningEffort | undefined;
+    if (value.effort !== undefined) {
+        if (
+            typeof value.effort !== "string" ||
+            !REASONING_EFFORTS.includes(value.effort as ReasoningEffort)
+        ) {
+            throw new ConfigValidationError(
+                `defaultModel.effort must be one of: ${REASONING_EFFORTS.join(", ")}`,
+            );
+        }
+        effort = value.effort as ReasoningEffort;
+    }
+
     return {
         provider: value.provider,
         model: value.model,
+        ...(effort !== undefined ? { effort } : {}),
         ...(providerOrder !== undefined ? { providerOrder } : {}),
         ...(allowFallbacks !== undefined ? { allowFallbacks } : {}),
         ...(providerSort !== undefined ? { providerSort } : {}),
@@ -200,6 +217,8 @@ const validateCompactConfig = (value: unknown): CompactConfig => {
     }
     const out: {
         threshold: number;
+        idleMinutes?: number;
+        idleMinTokens?: number;
         defaultMaxTokens?: number;
         minReplyTokens?: number;
         snipThreshold?: number;
@@ -212,6 +231,21 @@ const validateCompactConfig = (value: unknown): CompactConfig => {
         collapseThreshold?: number;
         collapsePreserveRecent?: number;
     } = { threshold: value.threshold };
+    if (value.idleMinutes !== undefined) {
+        if (
+            typeof value.idleMinutes !== "number" ||
+            !Number.isInteger(value.idleMinutes) ||
+            value.idleMinutes < 0
+        ) {
+            throw new ConfigValidationError(
+                "compact.idleMinutes must be a non-negative integer (0 disables)",
+            );
+        }
+        out.idleMinutes = value.idleMinutes;
+    }
+    if (value.idleMinTokens !== undefined) {
+        out.idleMinTokens = validatePositiveInt("compact.idleMinTokens", value.idleMinTokens);
+    }
     if (value.defaultMaxTokens !== undefined) {
         out.defaultMaxTokens = validatePositiveInt(
             "compact.defaultMaxTokens",
@@ -339,15 +373,24 @@ const validatePermissionsConfig = (value: unknown): PermissionsConfig => {
             value.persistSessionRules,
         );
     }
+    let denyInsteadOfPrompting: boolean | undefined;
+    if (value.denyInsteadOfPrompting !== undefined) {
+        denyInsteadOfPrompting = validateBoolean(
+            "permissions.denyInsteadOfPrompting",
+            value.denyInsteadOfPrompting,
+        );
+    }
     return {
         defaultMode: value.defaultMode as PermissionMode,
         rules,
         heuristicGating,
         ...(persistSessionRules !== undefined ? { persistSessionRules } : {}),
+        ...(denyInsteadOfPrompting !== undefined ? { denyInsteadOfPrompting } : {}),
     };
 };
 
 const SEARCH_FALLBACKS: readonly WebSearchFallback[] = ["duckduckgo", "off"];
+const SEARCH_BROWSERS: readonly WebSearchBrowser[] = ["auto", "off"];
 
 const validateStringArray = (path: string, value: unknown): readonly string[] => {
     if (!Array.isArray(value) || !value.every(isString)) {
@@ -368,6 +411,8 @@ const validateWebToolsConfig = (value: unknown): WebToolsConfig => {
         blockedDomains?: readonly string[];
         summarizeModel?: string;
         searchFallback?: WebSearchFallback;
+        browser?: WebSearchBrowser;
+        browserPath?: string;
     } = {};
     if (value.cacheTtlMs !== undefined) {
         out.cacheTtlMs = validatePositiveInt("webTools.cacheTtlMs", value.cacheTtlMs);
@@ -403,6 +448,23 @@ const validateWebToolsConfig = (value: unknown): WebToolsConfig => {
             );
         }
         out.searchFallback = value.searchFallback as WebSearchFallback;
+    }
+    if (value.browser !== undefined) {
+        if (
+            !isString(value.browser) ||
+            !SEARCH_BROWSERS.includes(value.browser as WebSearchBrowser)
+        ) {
+            throw new ConfigValidationError(
+                `webTools.browser must be one of ${SEARCH_BROWSERS.join(" | ")}`,
+            );
+        }
+        out.browser = value.browser as WebSearchBrowser;
+    }
+    if (value.browserPath !== undefined) {
+        if (!isString(value.browserPath) || value.browserPath.trim().length === 0) {
+            throw new ConfigValidationError("webTools.browserPath must be a non-empty string");
+        }
+        out.browserPath = value.browserPath;
     }
     return out;
 };
@@ -500,10 +562,18 @@ const validateHookEntry = (path: string, value: unknown): HookEntry => {
         }
         timeout = value.timeout;
     }
+    if (
+        value.onFailure !== undefined &&
+        value.onFailure !== "continue" &&
+        value.onFailure !== "block"
+    ) {
+        throw new ConfigValidationError(`${path}.onFailure must be "continue" or "block"`);
+    }
     return {
         type: "command",
         command: value.command,
         ...(timeout !== undefined ? { timeout } : {}),
+        ...(value.onFailure !== undefined ? { onFailure: value.onFailure } : {}),
     };
 };
 

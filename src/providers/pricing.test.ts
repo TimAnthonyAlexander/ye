@@ -18,23 +18,42 @@ describe("lookupPricing", () => {
         expect(p?.output).toBe(30.0);
     });
 
-    test("deepseek-v4-pro resolves (75% promotional rate)", () => {
+    test("new Claude models resolve with 1.25x cache writes", () => {
+        expect(lookupPricing("anthropic", "claude-opus-5-5")).toEqual({
+            input: 4.0,
+            output: 20.0,
+            cacheRead: 0.2,
+            cacheWrite: 5.0,
+        });
+        expect(lookupPricing("anthropic", "claude-sonnet-5")?.input).toBe(2.0);
+        expect(lookupPricing("anthropic", "claude-haiku-5-5")?.cacheWrite).toBe(0.125);
+    });
+
+    test("gpt-6 models resolve", () => {
+        expect(lookupPricing("openai", "gpt-6.2-sol")).toEqual({
+            input: 2.0,
+            output: 10.0,
+            cacheRead: 0.1,
+        });
+        expect(lookupPricing("openai", "gpt-6-luna")?.input).toBe(0.1);
+    });
+
+    test("deepseek-v4-pro resolves at the off-peak rate", () => {
         const p = lookupPricing("deepseek", "deepseek-v4-pro");
-        expect(p?.input).toBe(0.435);
-        expect(p?.output).toBe(0.87);
-        expect(p?.cacheRead).toBe(0.003625);
+        expect(p?.input).toBe(0.66);
+        expect(p?.output).toBe(1.98);
+        expect(p?.cacheRead).toBe(0.022);
     });
 
-    test("deepseek-v4-flash resolves", () => {
-        const p = lookupPricing("deepseek", "deepseek-v4-flash");
-        expect(p?.input).toBe(0.14);
-        expect(p?.output).toBe(0.28);
-        expect(p?.cacheRead).toBe(0.0028);
+    test("deepseek-flash resolves; the retired v4-flash name keeps its rate", () => {
+        const p = lookupPricing("deepseek", "deepseek-flash");
+        expect(p).toEqual({ input: 0.15, output: 0.6, cacheRead: 0.003 });
+        expect(lookupPricing("deepseek", "deepseek-v4-flash")).toEqual(p);
     });
 
-    test("legacy deepseek-chat / deepseek-reasoner alias to V4 Flash pricing", () => {
-        expect(lookupPricing("deepseek", "deepseek-chat")?.input).toBe(0.14);
-        expect(lookupPricing("deepseek", "deepseek-reasoner")?.input).toBe(0.14);
+    test("legacy deepseek-chat / deepseek-reasoner alias to Flash pricing", () => {
+        expect(lookupPricing("deepseek", "deepseek-chat")?.input).toBe(0.15);
+        expect(lookupPricing("deepseek", "deepseek-reasoner")?.input).toBe(0.15);
     });
 
     test("openrouter and unknown providers return undefined (cost from API)", () => {
@@ -50,7 +69,7 @@ describe("computeCostUsd", () => {
             inputTokens: 1_000_000,
             outputTokens: 1_000_000,
         });
-        expect(c).toBeCloseTo(0.435 + 0.87, 6);
+        expect(c).toBeCloseTo(0.66 + 1.98, 6);
     });
 
     test("deepseek V4 Pro: cache-hit input billed at cacheRead rate", () => {
@@ -59,8 +78,8 @@ describe("computeCostUsd", () => {
             outputTokens: 50_000,
             cacheReadTokens: 900_000,
         });
-        // 100k * 0.435 + 50k * 0.87 + 900k * 0.003625, all / 1M
-        const expected = (100_000 * 0.435 + 50_000 * 0.87 + 900_000 * 0.003625) / 1_000_000;
+        // 100k * 0.66 + 50k * 1.98 + 900k * 0.022, all / 1M
+        const expected = (100_000 * 0.66 + 50_000 * 1.98 + 900_000 * 0.022) / 1_000_000;
         expect(c).toBeCloseTo(expected, 6);
     });
 

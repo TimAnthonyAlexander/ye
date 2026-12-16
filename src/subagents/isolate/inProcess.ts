@@ -1,4 +1,4 @@
-import type { Config } from "../../config/index.ts";
+import type { Config, ReasoningEffort } from "../../config/index.ts";
 import { runEventHooks } from "../../hooks/index.ts";
 import type { Event } from "../../pipeline/events.ts";
 import {
@@ -8,7 +8,7 @@ import {
     type SessionState,
 } from "../../pipeline/index.ts";
 import type { Message, Provider } from "../../providers/index.ts";
-import { openSidechainSession } from "../../storage/index.ts";
+import { openSidechainSession, reopenSessionFile } from "../../storage/index.ts";
 import type { MailboxDrain } from "../mailbox.ts";
 import { SubagentError, type SubagentResult } from "../types.ts";
 
@@ -25,6 +25,11 @@ export interface InProcessRun {
     // by the resolver, so the subagent's shapers can mutate it freely.
     readonly seedHistory?: readonly Message[];
     readonly model?: string;
+    readonly effort?: ReasoningEffort;
+    readonly includeNotes?: boolean;
+    // A resumed run appends to the sidechain it already has instead of opening a
+    // new one, so the transcript stays one file per agent.
+    readonly resumePath?: string;
     readonly config: Config;
     readonly provider: Provider;
     readonly signal: AbortSignal;
@@ -33,7 +38,10 @@ export interface InProcessRun {
 }
 
 export const runInProcess = async (input: InProcessRun): Promise<SubagentResult> => {
-    const session = await openSidechainSession(input.parentProjectId, input.parentSessionId);
+    const session =
+        input.resumePath !== undefined
+            ? reopenSessionFile(input.resumePath)
+            : await openSidechainSession(input.parentProjectId, input.parentSessionId);
 
     const subState: SessionState = {
         sessionId: session.sessionId,
@@ -56,6 +64,8 @@ export const runInProcess = async (input: InProcessRun): Promise<SubagentResult>
         ghostWaitFiredThisPrompt: false,
         ghostWaitSuppressNext: false,
         ...(input.model !== undefined ? { activeModel: input.model } : {}),
+        ...(input.effort !== undefined ? { effortOverride: input.effort } : {}),
+        ...(input.includeNotes === true ? { includeNotes: true } : {}),
     };
 
     // Everything below this index is the subagent's own output. Without it, a
@@ -80,8 +90,8 @@ export const runInProcess = async (input: InProcessRun): Promise<SubagentResult>
             if (evt.type === "turn.start") turnCount = evt.turnIndex + 1;
             if (evt.type === "turn.end" && evt.error !== undefined)
                 errorMessage = evt.error.message;
-            // Subagents force AUTO mode and have a narrowed tool pool, so prompts
-            // shouldn't fire. Defensive: deny anything that does.
+            // executeToolCalls already denies a would-prompt call in a subagent
+            // with a message saying no one could be asked. Defensive only.
             if (evt.type === "permission.prompt") evt.respond("deny");
         }
     } finally {

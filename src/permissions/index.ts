@@ -6,7 +6,12 @@ import { matchFirst } from "./rules.ts";
 import type { Decision, ToolCall } from "./types.ts";
 
 export type { PermissionMode, PermissionRule } from "../config/index.ts";
-export { USER_DENIED, PLAN_MODE_BLOCKED } from "./messages.ts";
+export {
+    USER_DENIED,
+    PLAN_MODE_BLOCKED,
+    promptUnavailableDenial,
+    type PromptUnavailableReason,
+} from "./messages.ts";
 export { PLAN_ALLOWED } from "./modes.ts";
 export { isBlanketDeny } from "./rules.ts";
 export { deriveAlwaysRule, type Derivation } from "./derive.ts";

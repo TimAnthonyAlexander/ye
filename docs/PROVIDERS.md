@@ -173,13 +173,27 @@ Provider id `dario`, labelled "Anthropic (Subscription)" in `/provider`.
 
 - POST `${baseUrl}/v1/messages` (default `baseUrl` = `http://localhost:3456`).
 - [dario](https://github.com/askalf/dario) is an unofficial, third-party local proxy. Its client-facing surface is the **standard Anthropic Messages API**; it re-auths each request with the subscriber's own Pro/Max OAuth token and rebuilds it into Claude Code's wire shape before forwarding to `api.anthropic.com`. So this is not a new protocol — `adapt.ts` and `stream.ts` are shared with the `anthropic` provider verbatim, and `src/providers/dario/wire.test.ts` pins that against a `Bun.serve` stand-in.
-- `createAnthropicProvider` takes optional `id`, `contextSizes` and `capabilities`; omitting all three reproduces `api.anthropic.com` exactly, which is what `buildAnthropicFromConfig` still does.
+- `createAnthropicProvider` takes optional `id`, `contextSizes`, `capabilities`, `headers` and `responseEvents`; omitting them reproduces `api.anthropic.com` exactly, which is what `buildAnthropicFromConfig` still does.
 - Auth: **no key required**, like Ollama. `resolveApiKey` falls back to the placeholder `"dario"` — the proxy ignores the client key unless the operator set `DARIO_API_KEY` on the daemon, in which case the same value is sent. `DARIO_API_KEY` is deliberately distinct from `ANTHROPIC_API_KEY`, which stays with the per-token provider.
 - **Capabilities:** `promptCache: true`, `toolUse: true`, `vision: true`, `serverSideWebSearch: false`. The OAuth path carries no `web_search` server tool, so `WebSearch` falls through to Ye's own Brave/DuckDuckGo engines.
-- **Model namespace is dario's, not the raw API's.** A trailing `[1m]` is a client-side label: the proxy strips it and rides the `context-1m-2025-08-07` beta instead, because the literal `X[1m]` id 404s upstream. Plain ids are therefore 200K and `[1m]` ids are 1M. Every family except haiku has a `[1m]` variant — real Claude Code never offers a 1M haiku.
-- **Two marker system blocks buy Ye's own tools back.** dario's default path replaces the request with Claude Code's — CC's ~25KB system prompt and CC's canonical tool definitions, with anything CC lacks (Task, TodoWrite, BashOutput, Kill*, Diagnostics, SaveMemory, the LSP tools) round-robined onto a fallback slot and never advertised. Its `isGenuineCCClient()` passthrough forwards `system` and `tools` byte-faithfully instead, and the discriminator is structural: `system` an array of 2+ blocks, block 0 containing `x-anthropic-billing-header:`, block 1 opening with a CC system-prompt opener or naming the Claude Agent SDK. `providers/dario/passthrough.ts` prepends exactly those two blocks (dario overwrites block 0 with its own billing tag) and sends an empty `user-agent`, because that header is forwarded verbatim on this path and Bun's default is not what a CC request looks like. `anthropic/adapt.ts` emits one system block per system message so the shape is expressible at all. Measured on dario 5.5.32: without the markers the model answers `Read{file_path}`; with them, `Read{path}`. Both classify `five_hour` at `GET /analytics`.
+- **Model namespace is dario's, not the raw API's.** A trailing `[1m]` is a client-side label: the proxy strips it and rides the `context-1m-2025-08-07` beta instead, because the literal `X[1m]` id 404s upstream. Plain ids are therefore 200K and `[1m]` ids are 1M. Every family except haiku has a `[1m]` variant — real Claude Code never offers a 1M haiku. The static list is the fallback: `/model` lists what dario's `GET /v1/models` advertises (its `anthropic`-owned `claude-` ids, aliases skipped), and `darioContextSize` sizes a discovered id by the same rule.
+- **Headers both ways.** Every request carries `x-dario-consumer: ye` (dario-local attribution; not a CC identity header, so the passthrough never forwards it upstream). A response with `x-dario-pool-fallback: <model>` — another model served because the asked one's seats were drained — yields a `model.fallback` event with `reason: "pool"` and the `↻ dario pool drained · dario/<model> answered instead` notice.
+- **Two marker system blocks buy Ye's own tools back.** dario's default path replaces the request with Claude Code's — CC's ~25KB system prompt and CC's canonical tool definitions, with anything CC lacks (Task, TodoWrite, BashOutput, Kill*, Diagnostics, SaveMemory, the LSP tools) round-robined onto a fallback slot and never advertised. Its `isGenuineCCClient()` passthrough forwards `system` and `tools` byte-faithfully instead, and the discriminator is structural: `system` an array of 2+ blocks, block 0 containing `x-anthropic-billing-header:`, block 1 opening with a CC system-prompt opener or naming the Claude Agent SDK. `providers/dario/passthrough.ts` prepends exactly those two blocks (dario overwrites block 0 with its own billing tag) and sends an empty `user-agent`, because that header is forwarded verbatim on this path and Bun's default is not what a CC request looks like. `anthropic/adapt.ts` emits one system block per system message so the shape is expressible at all. Measured on dario 5.5.32: without the markers the model answers `Read{file_path}`; with them, `Read{path}`. Both classify `five_hour` at `GET /analytics`. On that path dario strips every client `cache_control` (system, messages, tools) and stamps its own breakpoints where Claude Code puts them; since 5.5.80 it also skips its orchestration-tag scrub for such requests, so the `<system-reminder>` → `<system-note>` rename in `reminders.ts` is now a safety net for older proxies, not a necessity.
 - **Absent from `pricing.ts` on purpose.** `lookupPricing` returns `undefined` for any id it does not name, so subscription turns record null cost. Adding them to `ANTHROPIC_PRICING` would invent per-token dollars for a flat-fee plan and corrupt lifetime totals.
-- **Setup lives in `src/dario/`, not here.** Selecting the provider offers, with explicit consent at each step, to install dario, start the proxy detached, and run `dario login` with the terminal handed over. See YE.md for the flow; nothing there is implicit and only a declined install aborts the switch.
+- **Setup lives in `src/dario/`, not here.** Selecting the provider offers, with explicit consent at each step, to install dario, upgrade one older than 6.23.5 (through brew or npm, whichever owns the resolved binary), start the proxy detached, and run `dario login` with the terminal handed over. See YE.md for the flow; nothing there is implicit and only a declined install aborts the switch. `/status`, `/usage` and the status bar show dario's own `GET /usage` seat readings (5h/7d used, resets, weekly pace) as dario's.
+
+## ChatGPT (Subscription) via dario (shipped)
+
+Provider id `dario-openai`, labelled "ChatGPT (Subscription)" in `/provider`.
+
+- POST `${baseUrl}/v1/responses` (default `baseUrl` = `http://localhost:3456`, the same proxy root as `dario`; the builder appends `/v1`). dario forwards that body as written to `chatgpt.com/backend-api/codex` on the stored ChatGPT seat and streams the backend's SSE back untouched.
+- A thin builder (`providers/dario/chatgpt.ts`) over `createOpenAIProvider`, which now takes optional `id`, `label`, `contextSize`, `capabilities`, `headers`, `build`, `shapeBody`, `alwaysStream` and `responseEvents`; omitting them reproduces `api.openai.com`.
+- **Body allowlist.** The Codex backend 400s on anything outside `model input stream store instructions tools tool_choice parallel_tool_calls reasoning include prompt_cache_key text`, and dario does not scrub the verbatim route, so `toCodexBody` keeps exactly those. `max_output_tokens`, `temperature`, `prompt_cache_retention` and `prompt_cache_options` never leave Ye on this provider.
+- **Always streams.** Non-streaming is a 400 there; `alwaysStream` makes the recovery layer's batch fallback a streamed retry.
+- **`instructions`, not a developer message,** on every model, matching what the Codex CLI and dario's translators send this backend. `store:false` and encrypted-reasoning `include` pass through.
+- Keyless (placeholder `dario`, `DARIO_API_KEY` when the proxy is keyed), context sizes from `OPENAI_CONTEXT_SIZES`, absent from `pricing.ts`, `serverSideWebSearch: false` (dario's ChatGPT web search exists only for Messages requests declaring `web_search_20260209`).
+- Models: `/model` lists the seat's `openai`-owned ids from `GET /v1/models`, falling back to a static `gpt-5.6-sol/terra/luna` + `gpt-5.5` list. The session-title pick is the smallest Luna the seat lists, else no title.
+- Setup shares `ensureDarioReady` with `plan: "chatgpt"`: no Claude login is ever asked for; readiness is `GET /codex`; no seat → `dario add altman` with the terminal handed over; a proxy Ye starts for a user with no Claude login gets `--no-claude-auth`.
 
 ## System prompt variant for local models
 
@@ -216,8 +230,9 @@ Current entries (full list lives in `src/providers/models.ts`):
 | anthropic | `claude-sonnet-5`, `claude-sonnet-4-6` | Sonnet 5 / 4.6 |
 | anthropic | `claude-fable-5` | Fable 5 |
 | anthropic | `claude-haiku-4-5` | Haiku 4.5 |
-| dario | `claude-opus-4-8`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5` (each also as `…[1m]`) | … (Subscription) |
-| dario | `claude-haiku-4-5` | Haiku 4.5 (Subscription) |
+| dario | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-opus-4-8` (each also as `…[1m]`) | … (Subscription) — fallback for dario's live `/v1/models` |
+| dario | `claude-haiku-5-5`, `claude-haiku-4-5` | Haiku (Subscription) |
+| dario-openai | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` | … (Subscription) — fallback for the seat's discovered list |
 | openai | `gpt-5.5-pro`, `gpt-5.5`, `gpt-5.4`, `gpt-5.3-codex` | GPT-5.5 / 5.4 / 5.3-codex |
 | openai | `gpt-5.2-pro`, `gpt-5.2-codex`, `gpt-5.2`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.1` | GPT-5.2 / 5.1 family |
 | openai | `gpt-5-codex-mini`, `gpt-5`, `gpt-5-mini`, `codex-mini-latest` | GPT-5 family + codex-mini |
@@ -252,10 +267,13 @@ src/providers/
 │   ├── adapt.ts        # Ye Message[] → Anthropic body (system split, tool_use/tool_result blocks, cache marker)
 │   ├── stream.ts       # event: + data: SSE → ProviderEvent
 │   └── models.ts       # per-model context-size table + rejectsSampling() guard
-├── dario/              # Anthropic (Subscription) — shipped
+├── dario/              # Anthropic (Subscription) + ChatGPT (Subscription) — shipped
 │   ├── index.ts        # thin builder over createAnthropicProvider (no MissingKeyError — keyless)
+│   ├── chatgpt.ts      # dario-openai: thin builder over createOpenAIProvider + Codex body allowlist
 │   ├── passthrough.ts  # marker system blocks + blank user-agent → dario forwards Ye's own tools
-│   ├── reminders.ts    # <system-reminder> → <system-note>, which dario does not scrub
+│   ├── reminders.ts    # <system-reminder> → <system-note>, safety net for pre-5.5.80 proxies
+│   ├── poolFallback.ts # x-dario-pool-fallback → model.fallback (reason "pool")
+│   ├── discovery.ts    # GET /v1/models, split by owner into the two plans
 │   └── models.ts       # dario's namespace: plain ids 200K, generated [1m] ids 1M
 ├── openai/             # Phase 3 — shipped
 │   ├── index.ts        # Provider impl, MissingOpenAIKeyError

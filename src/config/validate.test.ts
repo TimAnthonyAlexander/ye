@@ -228,6 +228,25 @@ describe("validateConfig lsp", () => {
     });
 });
 
+describe("validateConfig webTools browser", () => {
+    test("accepts browser and browserPath", () => {
+        const webTools = { browser: "off", browserPath: "/opt/chrome/chrome" } as const;
+        expect(validateConfig(withKeys({ webTools })).webTools).toEqual(webTools);
+    });
+
+    test("rejects an unknown browser mode", () => {
+        expect(() => validateConfig(withKeys({ webTools: { browser: "firefox" } }))).toThrow(
+            ConfigValidationError,
+        );
+    });
+
+    test("rejects an empty browserPath", () => {
+        expect(() => validateConfig(withKeys({ webTools: { browserPath: "  " } }))).toThrow(
+            ConfigValidationError,
+        );
+    });
+});
+
 describe("validateConfig permissions.persistSessionRules", () => {
     test("passes the flag through", () => {
         const out = validateConfig(
@@ -264,5 +283,83 @@ describe("validateConfig without the new keys", () => {
         expect(out.cheapModel).toBeUndefined();
         expect(out.suggestions).toBeUndefined();
         expect(out.lsp).toBeUndefined();
+    });
+});
+
+describe("validateConfig defaultModel.effort", () => {
+    test("accepts every effort level", () => {
+        for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+            const out = validateConfig(
+                withKeys({ defaultModel: { ...base.defaultModel, effort } }),
+            );
+            expect(out.defaultModel.effort).toBe(effort as typeof out.defaultModel.effort);
+        }
+    });
+
+    test("rejects an unknown level", () => {
+        expect(() =>
+            validateConfig(withKeys({ defaultModel: { ...base.defaultModel, effort: "none" } })),
+        ).toThrow(ConfigValidationError);
+    });
+
+    test("stays undefined when unset", () => {
+        expect(validateConfig(base).defaultModel.effort).toBeUndefined();
+    });
+});
+
+describe("validateConfig idle compaction", () => {
+    test("accepts idleMinutes (0 disables) and idleMinTokens", () => {
+        const compact = { threshold: 0.5, idleMinutes: 0, idleMinTokens: 150_000 };
+        expect(validateConfig(withKeys({ compact })).compact).toEqual(compact);
+    });
+
+    test("rejects a negative or fractional idleMinutes and a zero floor", () => {
+        for (const bad of [{ idleMinutes: -1 }, { idleMinutes: 1.5 }, { idleMinTokens: 0 }]) {
+            expect(() => validateConfig(withKeys({ compact: { threshold: 0.5, ...bad } }))).toThrow(
+                ConfigValidationError,
+            );
+        }
+    });
+});
+
+describe("validateConfig permissions.denyInsteadOfPrompting", () => {
+    test("accepts a boolean", () => {
+        const out = validateConfig(
+            withKeys({
+                permissions: { defaultMode: "NORMAL", rules: [], denyInsteadOfPrompting: true },
+            }),
+        );
+        expect(out.permissions?.denyInsteadOfPrompting).toBe(true);
+    });
+
+    test("rejects a non-boolean", () => {
+        expect(() =>
+            validateConfig(
+                withKeys({
+                    permissions: { defaultMode: "NORMAL", rules: [], denyInsteadOfPrompting: 1 },
+                }),
+            ),
+        ).toThrow(ConfigValidationError);
+    });
+});
+
+describe("validateConfig hook onFailure", () => {
+    const hooks = (onFailure: unknown): unknown =>
+        withKeys({
+            hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "true", onFailure }] }] },
+        });
+
+    test("passes continue and block through", () => {
+        for (const policy of ["continue", "block"] as const) {
+            expect(validateConfig(hooks(policy)).hooks?.PreToolUse?.[0]?.hooks[0]).toEqual({
+                type: "command",
+                command: "true",
+                onFailure: policy,
+            });
+        }
+    });
+
+    test("rejects anything else", () => {
+        expect(() => validateConfig(hooks("deny"))).toThrow(ConfigValidationError);
     });
 });

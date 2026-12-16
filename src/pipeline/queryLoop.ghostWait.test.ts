@@ -50,6 +50,9 @@ const makeConfig = (): Config => ({
     compact: { threshold: 0.5, defaultMaxTokens: 16_384, minReplyTokens: 1024 },
     maxTurns: { master: 100, subagent: 25 },
     permissions: { defaultMode: "NORMAL", rules: [], heuristicGating: false },
+    // Keeps the verify loop out. Not by marking the state a subagent: a subagent
+    // never raises a permission prompt, and one test here needs a prompt.
+    verify: { enabled: false },
 });
 
 const makeState = (projectRoot: string, mode: SessionState["mode"] = "AUTO"): SessionState => ({
@@ -67,8 +70,6 @@ const makeState = (projectRoot: string, mode: SessionState["mode"] = "AUTO"): Se
     selectedMemory: [],
     turnState: newTurnState(),
     headless: false,
-    // Keeps the verify loop out, exactly as it stays out of real subagent runs.
-    parentSessionId: "parent-session",
     ghostWaitFiredThisPrompt: false,
     ghostWaitSuppressNext: false,
 });

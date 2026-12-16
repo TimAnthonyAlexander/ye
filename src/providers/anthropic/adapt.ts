@@ -1,5 +1,12 @@
 import type { Message, ProviderInput, ToolDefinition } from "../types.ts";
-import { rejectsSampling } from "./models.ts";
+import {
+    type ClaudeEffort,
+    clampEffort,
+    isClaudeEffort,
+    rejectsSampling,
+    supportsServerFallback,
+    thinkingSpecFor,
+} from "./models.ts";
 
 interface AnthropicTextBlock {
     type: "text";
@@ -47,7 +54,7 @@ interface AnthropicTool {
 // model each variant. Validation is deferred to the API.
 type AnthropicBuiltinTool = Readonly<Record<string, unknown>> & { readonly type: string };
 
-interface AnthropicRequestBody {
+export interface AnthropicRequestBody {
     model: string;
     messages: AnthropicMessage[];
     max_tokens: number;
@@ -55,9 +62,37 @@ interface AnthropicRequestBody {
     system?: AnthropicSystemBlock[];
     tools?: (AnthropicTool | AnthropicBuiltinTool)[];
     temperature?: number;
+    thinking?: AnthropicThinking;
+    output_config?: { effort: ClaudeEffort };
+    fallbacks?: "default";
 }
 
+type AnthropicThinking =
+    | { type: "adaptive"; display?: "summarized" }
+    | { type: "disabled" }
+    | { type: "between_tools" };
+
+export interface BuildOptions {
+    // Server-side refusal fallbacks. Only the Claude API serves them; dario's
+    // OAuth path has never been exercised with the beta, so it stays off there.
+    readonly serverFallbacks?: boolean;
+}
+
+export const SERVER_FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
 const DEFAULT_MAX_TOKENS = 4096;
+
+// The main chain's effort when the config names none. Opus 5.5 and Haiku 5.5
+// default to medium server-side, the rest to high, so it is always sent to make
+// every model run at the same level. xhigh is the coding sweet spot on Opus
+// 4.7/4.8, Sonnet 5 and Fable 5 but spends noticeably more; it is one config
+// key away (`defaultModel.effort`).
+const DEFAULT_EFFORT: ClaudeEffort = "high";
+
+// Adaptive thinking spends from max_tokens. Internal calls ask for a few dozen
+// tokens (a title, a one-line suggestion), and on a model whose thinking cannot
+// be turned off that budget can be gone before the first word of text.
+const MIN_TOKENS_WITH_THINKING = 1024;
 
 // Anthropic rejects a text block whose text is empty *or* whitespace-only.
 // Ye's history legitimately holds both — `Message.content` is `string | null`,
@@ -231,7 +266,10 @@ const markLastMessageCacheable = (messages: AnthropicMessage[]): void => {
     }
 };
 
-export const buildRequestBody = (input: ProviderInput): AnthropicRequestBody => {
+export const buildRequestBody = (
+    input: ProviderInput,
+    options: BuildOptions = {},
+): AnthropicRequestBody => {
     const { systemTexts, rest } = splitSystem(input.messages);
     const messages = convertMessages(rest);
     ensureUserTail(messages);
@@ -274,9 +312,48 @@ export const buildRequestBody = (input: ProviderInput): AnthropicRequestBody => 
         body.tools = combined;
     }
 
-    if (input.temperature !== undefined && !rejectsSampling(input.model)) {
+    const thinkingOn = applyReasoning(body, input);
+
+    // With thinking on, the API accepts temperature 1 only; Ye's callers only
+    // ever ask for 0, on calls that turned thinking off.
+    if (input.temperature !== undefined && !rejectsSampling(input.model) && !thinkingOn) {
         body.temperature = input.temperature;
     }
 
+    if (options.serverFallbacks && supportsServerFallback(input.model)) {
+        body.fallbacks = "default";
+    }
+
     return body;
+};
+
+// `reasoning: false` is the cross-provider "this call does not need to think"
+// flag internal calls set (internalCall.ts, titles, suggestions). Here it maps
+// to the cheapest setting the model accepts — see ThinkingOff in models.ts.
+// Otherwise the model gets adaptive thinking at the configured effort. Returns
+// whether the request leaves thinking on.
+const applyReasoning = (body: AnthropicRequestBody, input: ProviderInput): boolean => {
+    const spec = thinkingSpecFor(input.model);
+    const opts = input.providerOptions ?? {};
+
+    if (opts["reasoning"] === false) {
+        const low = clampEffort("low", spec.efforts);
+        if (low !== undefined) body.output_config = { effort: low };
+        if (spec.off === "disabled") body.thinking = { type: "disabled" };
+        else if (spec.off === "between_tools") body.thinking = { type: "between_tools" };
+        const stillThinks = spec.thinking === "adaptive" && spec.off === "omit";
+        if (stillThinks) body.max_tokens = Math.max(body.max_tokens, MIN_TOKENS_WITH_THINKING);
+        return stillThinks;
+    }
+
+    if (spec.thinking === "none") return false;
+
+    body.thinking = spec.summarized
+        ? { type: "adaptive", display: "summarized" }
+        : { type: "adaptive" };
+    const requested = isClaudeEffort(opts["effort"]) ? opts["effort"] : DEFAULT_EFFORT;
+    const effort = clampEffort(requested, spec.efforts);
+    if (effort !== undefined) body.output_config = { effort };
+    body.max_tokens = Math.max(body.max_tokens, MIN_TOKENS_WITH_THINKING);
+    return true;
 };

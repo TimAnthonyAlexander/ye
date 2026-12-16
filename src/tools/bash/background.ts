@@ -163,6 +163,10 @@ class BackgroundTaskManager {
         return this.tasks.get(id);
     }
 
+    allTasks(): IterableIterator<BackgroundTask> {
+        return this.tasks.values();
+    }
+
     kill(id: string): boolean {
         const task = this.tasks.get(id);
         if (!task || task.status !== "running") return false;
@@ -265,6 +269,10 @@ class BackgroundTaskManager {
 }
 
 const managers = new Map<string, BackgroundTaskManager>();
+
+// For lookups that must not create a manager no destroy path will clear.
+export const peekBackgroundManager = (sessionId: string): BackgroundTaskManager | undefined =>
+    managers.get(sessionId);
 
 export const getBackgroundManager = (sessionId: string): BackgroundTaskManager => {
     let mgr = managers.get(sessionId);

@@ -1,9 +1,11 @@
-import { resolveAgent } from "./catalogue.ts";
+import { resolveAgent, type ResolvedAgent } from "./catalogue.ts";
 import { subagentBudgetFor, type SpawnContext } from "./index.ts";
 import { runInProcess } from "./isolate/inProcess.ts";
-import { SubagentMailbox, type EnqueueResult } from "./mailbox.ts";
+import { SubagentMailbox } from "./mailbox.ts";
 import type { SubagentKind, SubagentResult, SubagentSpec } from "./types.ts";
 import type { Event } from "../pipeline/events.ts";
+import type { Message } from "../providers/index.ts";
+import { replaySessionFile } from "../storage/index.ts";
 
 export interface SubagentToolItem {
     readonly kind: "tool";
@@ -35,6 +37,27 @@ const nextItemId = (): string => `sa-${++itemSeq}`;
 
 const MAX_ITEMS = 200;
 
+const pushItem = (items: SubagentItem[], item: SubagentItem): void => {
+    items.push(item);
+    if (items.length > MAX_ITEMS) items.shift();
+};
+
+interface RunInput {
+    readonly prompt: string;
+    readonly maxTurns: number;
+    readonly seedHistory?: readonly Message[];
+    // Resume: rebuild history from this sidechain and keep appending to it.
+    readonly replayPath?: string;
+}
+
+export type MessageResult =
+    | {
+          readonly ok: true;
+          readonly kind: "queued" | "resumed";
+          readonly task: BackgroundSubagentTask;
+      }
+    | { readonly ok: false; readonly error: string };
+
 // Backstop watchdog: if a running subagent emits no events for this long it is
 // presumed dead and force-failed, so it can never stay "running" forever (which
 // would leave the parent waiting on a ghost). The threshold sits above the
@@ -61,10 +84,12 @@ export interface BackgroundSubagentTask {
     lastActivityAt: number;
     abortController: AbortController | null;
     readonly items: SubagentItem[];
-    // UI-driven steering inbox. Closed the moment the task leaves "running", so
-    // a message typed at an agent that already finished is refused rather than
-    // sitting in a queue nothing will ever read.
+    // Steering inbox. Closed the moment the task leaves "running", so a message
+    // typed at an agent that already finished is refused rather than sitting in
+    // a queue nothing will ever read; a resume reopens it.
     readonly mailbox: SubagentMailbox;
+    // Kept so a resume runs the same agent: prompt, tools, model, turn ceiling.
+    readonly resolved: ResolvedAgent;
 }
 
 type TerminalStatus = "completed" | "failed" | "killed";
@@ -77,29 +102,19 @@ const CLOSE_REASON: Readonly<Record<TerminalStatus, string>> = {
 
 class BackgroundSubagentManager {
     private readonly tasks = new Map<string, BackgroundSubagentTask>();
+    private readonly flushers = new Map<string, () => void>();
     private counter = 0;
     private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
     start(spec: SubagentSpec, ctx: SpawnContext): string {
         const id = `subagent-${++this.counter}`;
+        const resolved = resolveAgent(spec, ctx.parentProjectRoot, subagentBudgetFor(ctx.config));
 
         const items: SubagentItem[] = [];
-        const pushItem = (item: SubagentItem): void => {
-            items.push(item);
-            if (items.length > MAX_ITEMS) items.shift();
-        };
-
-        let textBuf = "";
-        const flushText = (): void => {
-            if (textBuf.length === 0) return;
-            pushItem({ kind: "text", id: nextItemId(), content: textBuf });
-            textBuf = "";
-        };
-
         const mailbox = new SubagentMailbox({
             onDelivered: (message) => {
-                flushText();
-                pushItem({ kind: "user", id: message.id, content: message.text });
+                this.flushers.get(id)?.();
+                pushItem(items, { kind: "user", id: message.id, content: message.text });
             },
         });
 
@@ -118,14 +133,30 @@ class BackgroundSubagentManager {
             abortController: null,
             items,
             mailbox,
+            resolved,
         };
         this.tasks.set(id, task);
         this.ensureSweep();
+        this.run(task, ctx, {
+            prompt: resolved.userPrompt,
+            seedHistory: resolved.seedHistory,
+            maxTurns: resolved.maxTurns,
+        });
+        return id;
+    }
 
-        const resolved = resolveAgent(spec, ctx.parentProjectRoot, subagentBudgetFor(ctx.config));
-
+    private run(task: BackgroundSubagentTask, ctx: SpawnContext, run: RunInput): void {
+        const { items, resolved } = task;
         const abort = new AbortController();
         task.abortController = abort;
+
+        let textBuf = "";
+        const flushText = (): void => {
+            if (textBuf.length === 0) return;
+            pushItem(items, { kind: "text", id: nextItemId(), content: textBuf });
+            textBuf = "";
+        };
+        this.flushers.set(task.id, flushText);
 
         const onChildEvent = (evt: Event): void => {
             task.lastActivityAt = Date.now();
@@ -135,7 +166,7 @@ class BackgroundSubagentManager {
                     return;
                 case "tool.start":
                     flushText();
-                    pushItem({
+                    pushItem(items, {
                         kind: "tool",
                         id: evt.id,
                         name: evt.name,
@@ -149,12 +180,10 @@ class BackgroundSubagentManager {
                         const item = items[i];
                         if (item?.kind === "tool" && item.id === evt.id) {
                             item.status = evt.result.ok ? "done" : "error";
-                            // Append the formatted line as post-label
                             return;
                         }
                     }
-                    // Orphan tool.end — create a done item.
-                    pushItem({
+                    pushItem(items, {
                         kind: "tool",
                         id: evt.id,
                         name: evt.name,
@@ -180,35 +209,131 @@ class BackgroundSubagentManager {
             }
         };
 
-        void runInProcess({
-            parentProjectId: ctx.parentProjectId,
-            parentProjectRoot: ctx.parentProjectRoot,
-            parentSessionId: ctx.parentSessionId,
-            contextWindow: ctx.contextWindow,
-            prompt: resolved.userPrompt,
-            systemPrompt: resolved.systemPrompt,
-            allowedTools: resolved.allowedTools,
-            maxTurns: resolved.maxTurns,
-            seedHistory: resolved.seedHistory,
-            config: ctx.config,
-            provider: ctx.provider,
-            signal: abort.signal,
-            ...(resolved.model !== undefined ? { model: resolved.model } : {}),
-            onChildEvent,
-            mailbox,
-        })
+        const execute = async (): Promise<SubagentResult> => {
+            const seedHistory =
+                run.replayPath !== undefined
+                    ? (await replaySessionFile(run.replayPath)).history
+                    : run.seedHistory;
+            return runInProcess({
+                parentProjectId: ctx.parentProjectId,
+                parentProjectRoot: ctx.parentProjectRoot,
+                parentSessionId: ctx.parentSessionId,
+                contextWindow: ctx.contextWindow,
+                prompt: run.prompt,
+                systemPrompt: resolved.systemPrompt,
+                allowedTools: resolved.allowedTools,
+                maxTurns: run.maxTurns,
+                seedHistory,
+                config: ctx.config,
+                provider: ctx.provider,
+                signal: abort.signal,
+                ...(resolved.model !== undefined ? { model: resolved.model } : {}),
+                ...(resolved.effort !== undefined ? { effort: resolved.effort } : {}),
+                includeNotes: resolved.includeNotes,
+                ...(run.replayPath !== undefined ? { resumePath: run.replayPath } : {}),
+                onChildEvent,
+                mailbox: task.mailbox,
+            });
+        };
+
+        // A kill or the stall sweep settles the task before the run unwinds; the
+        // run ending afterwards must not overwrite that with "completed", or a
+        // stopped agent would read as resumable.
+        void execute()
             .then((result: SubagentResult) => {
+                flushText();
+                if (task.status !== "running") return;
                 task.summary = result.summary;
                 task.transcriptPath = result.transcriptPath;
-                task.turnCount = result.turnCount;
+                task.turnCount += result.turnCount;
                 this.settle(task, "completed");
             })
             .catch((err: unknown) => {
+                flushText();
+                if (task.status !== "running") return;
                 task.error = err instanceof Error ? err.message : String(err);
                 this.settle(task, "failed");
             });
+    }
 
-        return id;
+    // An id, or an agent kind that names exactly one task. Claude Code addresses
+    // agents by name; ours have only a kind, which is a name only while unique.
+    find(ref: string): BackgroundSubagentTask | string {
+        const byId = this.tasks.get(ref);
+        if (byId) return byId;
+        const key = ref.trim().toLowerCase();
+        const byKind = [...this.tasks.values()].filter((t) => t.kind.toLowerCase() === key);
+        if (byKind.length === 1) return byKind[0]!;
+        if (byKind.length > 1) {
+            return `"${ref}" names ${byKind.length} subagents (${byKind
+                .map((t) => `${t.id} ${t.status}`)
+                .join(", ")}); address one by id.`;
+        }
+        const known = [...this.tasks.values()].map((t) => `${t.id} (${t.kind}, ${t.status})`);
+        return (
+            `no background subagent with id or name "${ref}" in this session. ` +
+            (known.length > 0 ? `Known: ${known.join(", ")}.` : "No subagents have run.")
+        );
+    }
+
+    // The one path for a message to an agent, from SendMessage or from the
+    // transcript composer. A running agent reads it at the top of its next turn;
+    // a completed one is resumed from its sidechain under the same id, so its new
+    // result drains like any other.
+    message(ref: string, text: string, ctx: SpawnContext): MessageResult {
+        const found = this.find(ref);
+        if (typeof found === "string") return { ok: false, error: found };
+        const task = found;
+        if (text.trim().length === 0) return { ok: false, error: "message is empty" };
+        switch (task.status) {
+            case "running": {
+                const queued = task.mailbox.enqueue(text);
+                return queued.ok ? { ok: true, kind: "queued", task } : queued;
+            }
+            case "failed":
+                return {
+                    ok: false,
+                    error: `${task.id} failed and cannot be resumed (${task.error || "no details"}). Start a fresh subagent.`,
+                };
+            case "killed":
+                return {
+                    ok: false,
+                    error: `${task.id} was stopped and cannot be resumed. Start a fresh subagent.`,
+                };
+            case "completed":
+                return this.resume(task, text.trim(), ctx);
+        }
+    }
+
+    private resume(task: BackgroundSubagentTask, text: string, ctx: SpawnContext): MessageResult {
+        // Resuming wipes `summary`; before the parent has drained it, that
+        // would silently lose the first run's result.
+        if (!task.delivered) {
+            return {
+                ok: false,
+                error: `${task.id} finished but its result has not been delivered yet; it arrives at the start of the next turn. Send the message after reading it.`,
+            };
+        }
+        const remaining = task.resolved.maxTurns - task.turnCount;
+        if (remaining <= 0) {
+            return {
+                ok: false,
+                error: `${task.id} already used all ${task.resolved.maxTurns} of its turns (maxTurns.subagent), so it cannot be resumed. Start a fresh subagent.`,
+            };
+        }
+        if (task.transcriptPath.length === 0) {
+            return { ok: false, error: `${task.id} has no transcript to resume from.` };
+        }
+        task.status = "running";
+        task.delivered = false;
+        task.summary = "";
+        task.error = "";
+        task.lastActivityAt = Date.now();
+        task.mailbox.reopen();
+        pushItem(task.items, { kind: "user", id: nextItemId(), content: text });
+        this.ensureSweep();
+        this.run(task, ctx, { prompt: text, replayPath: task.transcriptPath, maxTurns: remaining });
+        return { ok: true, kind: "resumed", task };
     }
 
     // Single exit for every terminal transition. The mailbox has to close on all
@@ -217,15 +342,6 @@ class BackgroundSubagentManager {
     private settle(task: BackgroundSubagentTask, status: TerminalStatus): void {
         task.status = status;
         task.mailbox.close(CLOSE_REASON[status]);
-    }
-
-    // UI-driven steering. Deliberately not reachable from any tool: the parent
-    // already has Task, and a model-facing steering tool is a second way to do
-    // the same thing.
-    steer(id: string, text: string): EnqueueResult {
-        const task = this.tasks.get(id);
-        if (!task) return { ok: false, error: `no background subagent with id "${id}"` };
-        return task.mailbox.enqueue(text);
     }
 
     poll(id: string): BackgroundSubagentTask | undefined {
@@ -341,9 +457,11 @@ class BackgroundSubagentManager {
         for (const task of this.tasks.values()) {
             if (task.status === "running") {
                 this.settle(task, "killed");
+                task.abortController?.abort();
             }
         }
         this.tasks.clear();
+        this.flushers.clear();
     }
 }
 

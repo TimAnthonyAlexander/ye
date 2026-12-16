@@ -1,20 +1,22 @@
 import type { Message } from "../types.ts";
 
-// dario scrubs a list of "orchestration tags" out of every outbound request —
-// `<system-reminder>` among them (ORCHESTRATION_TAG_NAMES in its proxy.js).
-// Ye's history is full of them: git status, background task and monitor
+// dario scrubs a list of "orchestration tags" out of requests —
+// `<system-reminder>` among them (ORCHESTRATION_TAG_NAMES in its proxy.js) —
+// and Ye's history is full of them: git status, background task and monitor
 // notices, verify failures, lazily-loaded subdirectory notes, the plan and
-// ghost-wait nudges. Through dario none of it ever reached the model, and a
+// ghost-wait nudges. Against dario 5.5.32 none of it reached the model, and a
 // message that was *only* a reminder reached Anthropic as an empty text block
-// with Ye's cache breakpoint still on it:
+// still carrying Ye's cache breakpoint — a non-retryable 400 that killed the
+// turn.
 //
-//   400 messages.N.content.0.text: cache_control cannot be set for empty text
-//       blocks                                          (non-retryable, kills the turn)
-//
-// dario has a `--preserve-orchestration-tags` opt-out, but it is set on the
-// daemon at startup and the user may be running their own proxy, so Ye cannot
-// rely on it. Renaming the tag is what Ye controls: same framing for the model,
-// no name on dario's scrub list.
+// Neither is true of a current dario. Since 5.5.80 `sanitizeMessages` returns
+// before scrubbing anything for a request `isGenuineCCClient` accepts, which
+// every Ye request is (./passthrough.ts), and the empty-block breakpoint bug
+// was fixed upstream (dario#1117). The rename stays as a safety net: it costs
+// the model nothing (same framing, another name), and it keeps reminders alive
+// if a request ever misses the passthrough shape or meets an older proxy the
+// user runs themselves — dario's own `--preserve-orchestration-tags` opt-out
+// is a daemon flag Ye cannot rely on.
 const OPEN = /<system-reminder>/g;
 const CLOSE = /<\/system-reminder>/g;
 

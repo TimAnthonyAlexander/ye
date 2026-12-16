@@ -42,15 +42,25 @@ export interface SearchResult {
     readonly url: string;
 }
 
-export interface DdgSearchArgs {
-    readonly query: string;
+export interface ResultFilter {
     readonly allowedDomains?: readonly string[];
     readonly blockedDomains?: readonly string[];
-    readonly maxBytes: number;
     readonly limit: number;
     readonly config?: WebToolsConfig;
+}
+
+export type ParseOutcome =
+    | { readonly ok: true; readonly results: readonly SearchResult[] }
+    | { readonly ok: false; readonly error: string; readonly challenge?: boolean };
+
+export interface DdgSearchArgs extends ResultFilter {
+    readonly query: string;
+    readonly maxBytes: number;
     readonly signal: AbortSignal;
 }
+
+export const duckDuckGoSearchUrl = (query: string): string =>
+    `${ENDPOINT}?q=${encodeURIComponent(query)}`;
 
 // Parses `<a class="result__a" href="...">title</a>` from DDG's HTML lite
 // endpoint. The `result__a` class has been stable for years but is the obvious
@@ -63,10 +73,53 @@ const RESULT_LINK_RE =
 // 429/403), so we can't lean on the status code. The page itself is unmistakable.
 const ANOMALY_MARKERS = ["anomaly-modal", "anomaly.js", "challenge-form"];
 
-export const runDuckDuckGoSearch = async (
-    a: DdgSearchArgs,
-): Promise<{ ok: true; results: readonly SearchResult[] } | { ok: false; error: string }> => {
-    const url = `${ENDPOINT}?q=${encodeURIComponent(a.query)}`;
+export const parseDuckDuckGoHtml = (html: string, a: ResultFilter): ParseOutcome => {
+    if (ANOMALY_MARKERS.some((m) => html.includes(m))) {
+        return {
+            ok: false,
+            error: "duckduckgo rate-limited this IP (CAPTCHA challenge served, no results returned)",
+            challenge: true,
+        };
+    }
+
+    const results: SearchResult[] = [];
+    const seen = new Set<string>();
+    for (const m of html.matchAll(RESULT_LINK_RE)) {
+        const href = unwrapDdgRedirect(decodeEntities(m[1] ?? ""));
+        const title = decodeEntities(stripTags(m[2] ?? "")).trim();
+        if (!href || !title) continue;
+
+        let host: string;
+        try {
+            host = new URL(href).hostname;
+        } catch {
+            continue;
+        }
+        const gate = checkDomain({
+            host,
+            ...(a.config ? { config: a.config } : {}),
+            ...(a.allowedDomains ? { allowList: a.allowedDomains } : {}),
+            ...(a.blockedDomains ? { blockList: a.blockedDomains } : {}),
+        });
+        if (!gate.ok) continue;
+
+        if (seen.has(href)) continue;
+        seen.add(href);
+        results.push({ title, url: href });
+        if (results.length >= a.limit) break;
+    }
+
+    if (results.length === 0) {
+        return {
+            ok: false,
+            error: "duckduckgo returned no parseable results — DDG may have changed their markup, or the query was empty",
+        };
+    }
+    return { ok: true, results };
+};
+
+export const runDuckDuckGoSearch = async (a: DdgSearchArgs): Promise<ParseOutcome> => {
+    const url = duckDuckGoSearchUrl(a.query);
     let res: Response;
     try {
         res = await fetch(url, {
@@ -116,46 +169,5 @@ export const runDuckDuckGoSearch = async (
         offset += c.byteLength;
     }
     const html = new TextDecoder("utf-8", { fatal: false }).decode(merged);
-
-    if (ANOMALY_MARKERS.some((m) => html.includes(m))) {
-        return {
-            ok: false,
-            error: "duckduckgo rate-limited this IP (CAPTCHA challenge served, no results returned)",
-        };
-    }
-
-    const results: SearchResult[] = [];
-    const seen = new Set<string>();
-    for (const m of html.matchAll(RESULT_LINK_RE)) {
-        const href = unwrapDdgRedirect(decodeEntities(m[1] ?? ""));
-        const title = decodeEntities(stripTags(m[2] ?? "")).trim();
-        if (!href || !title) continue;
-
-        let host: string;
-        try {
-            host = new URL(href).hostname;
-        } catch {
-            continue;
-        }
-        const gate = checkDomain({
-            host,
-            ...(a.config ? { config: a.config } : {}),
-            ...(a.allowedDomains ? { allowList: a.allowedDomains } : {}),
-            ...(a.blockedDomains ? { blockList: a.blockedDomains } : {}),
-        });
-        if (!gate.ok) continue;
-
-        if (seen.has(href)) continue;
-        seen.add(href);
-        results.push({ title, url: href });
-        if (results.length >= a.limit) break;
-    }
-
-    if (results.length === 0) {
-        return {
-            ok: false,
-            error: "duckduckgo returned no parseable results — DDG may have changed their markup, or the query was empty",
-        };
-    }
-    return { ok: true, results };
+    return parseDuckDuckGoHtml(html, a);
 };

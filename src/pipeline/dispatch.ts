@@ -77,6 +77,8 @@ export async function* streamFromProvider(
     let error: ProviderError | undefined;
     let usage: ProviderUsage | undefined;
     let reasoningDetails: readonly ReasoningDetail[] | undefined;
+    // A server-side fallback changes which model produced (and bills) the reply.
+    let servedModel = input.model;
 
     // Drive the provider stream through a derived signal so a stall aborts only
     // this attempt (the parent stays live for recovery retries). Each chunk
@@ -125,13 +127,24 @@ export async function* streamFromProvider(
                     toolCalls.push({ id: evt.id, name: evt.name, args: evt.args });
                     yield { type: "model.toolCall", id: evt.id, name: evt.name, args: evt.args };
                     break;
+                case "model.fallback":
+                    servedModel = evt.to;
+                    yield {
+                        type: "recovery.retry",
+                        attempt: 1,
+                        kind: evt.reason === "pool" ? "pool_fallback" : "refusal",
+                        action: "fallback_model",
+                        provider: provider.id,
+                        model: evt.to,
+                    };
+                    break;
                 case "usage": {
                     // Stamp costUsd if the provider didn't supply one (Anthropic /
                     // OpenAI direct). OpenRouter already sets it from usage.cost.
                     const enriched: ProviderUsage =
                         evt.usage.costUsd === undefined
                             ? (() => {
-                                  const c = computeCostUsd(provider.id, input.model, evt.usage);
+                                  const c = computeCostUsd(provider.id, servedModel, evt.usage);
                                   return c !== undefined ? { ...evt.usage, costUsd: c } : evt.usage;
                               })()
                             : evt.usage;
@@ -139,7 +152,7 @@ export async function* streamFromProvider(
                     yield {
                         type: "model.usage",
                         provider: provider.id,
-                        model: input.model,
+                        model: servedModel,
                         usage: enriched,
                     };
                     if (onUsage) {
@@ -147,7 +160,7 @@ export async function* streamFromProvider(
                         // turn.end consumers re-aggregate from the file.
                         await onUsage({
                             provider: provider.id,
-                            model: input.model,
+                            model: servedModel,
                             usage: enriched,
                         });
                     }

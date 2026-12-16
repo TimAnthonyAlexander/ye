@@ -1,4 +1,4 @@
-import { classifyMidStreamError } from "../errors.ts";
+import { classifyMidStreamError, refusalError } from "../errors.ts";
 import { sseDataLines } from "../sse.ts";
 import type { ProviderError, ProviderEvent, ProviderUsage, StopReason } from "../types.ts";
 
@@ -23,6 +23,8 @@ interface AnthropicStreamEvent {
         id?: string;
         name?: string;
         input?: unknown;
+        from?: { model?: string };
+        to?: { model?: string };
     };
     message?: {
         usage?: AnthropicUsage;
@@ -36,9 +38,28 @@ interface AnthropicStreamEvent {
         signature?: string;
         stop_reason?: string;
         stop_sequence?: string | null;
+        stop_details?: StopDetails | null;
     };
     error?: { type?: string; message?: string };
 }
+
+interface StopDetails {
+    category?: string | null;
+    explanation?: string | null;
+}
+
+const refusalFrom = (details: StopDetails | null | undefined): ProviderError =>
+    refusalError(details?.category ?? null, details?.explanation ?? null);
+
+// A `fallback` block marks where a declining model handed the reply to another.
+// Both models must be named for it to mean anything to the user.
+const fallbackEvent = (block: {
+    from?: { model?: string };
+    to?: { model?: string };
+}): ProviderEvent | null =>
+    block.from?.model && block.to?.model
+        ? { type: "model.fallback", from: block.from.model, to: block.to.model }
+        : null;
 
 const buildUsage = (
     inputTokens: number,
@@ -85,12 +106,15 @@ interface AnthropicBatchContentBlock {
     id?: string;
     name?: string;
     input?: unknown;
+    from?: { model?: string };
+    to?: { model?: string };
 }
 
 interface AnthropicBatchResponse {
     type?: string;
     content?: ReadonlyArray<AnthropicBatchContentBlock>;
     stop_reason?: string | null;
+    stop_details?: StopDetails | null;
     usage?: AnthropicUsage;
     error?: { type?: string; message?: string };
 }
@@ -122,11 +146,18 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
 
     const stopReason = mapStopReason(json.stop_reason);
 
-    for (const block of json.content ?? []) {
+    // Tool calls the declining model made before a fallback never ran on the
+    // model that answered; the API wants them omitted from history too.
+    const content = json.content ?? [];
+    const lastFallback = content.map((b) => b.type).lastIndexOf("fallback");
+    for (const [i, block] of content.entries()) {
         if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
             yield { type: "text.delta", text: block.text };
-        } else if (block.type === "tool_use" && block.id && block.name) {
+        } else if (block.type === "tool_use" && block.id && block.name && i > lastFallback) {
             yield { type: "tool_call", id: block.id, name: block.name, args: block.input ?? {} };
+        } else if (block.type === "fallback") {
+            const evt = fallbackEvent(block);
+            if (evt) yield evt;
         }
     }
 
@@ -143,7 +174,9 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
         };
     }
 
-    yield { type: "stop", reason: stopReason };
+    yield json.stop_reason === "refusal"
+        ? { type: "stop", reason: stopReason, error: refusalFrom(json.stop_details) }
+        : { type: "stop", reason: stopReason };
 }
 
 // Anthropic SSE → Ye ProviderEvent stream.
@@ -187,6 +220,13 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 if (cb && cb.type === "tool_use" && cb.id && cb.name) {
                     toolBlocks.set(idx, { id: cb.id, name: cb.name, args: "" });
                     yield { type: "tool_call.starting", id: cb.id, name: cb.name };
+                } else if (cb && cb.type === "fallback") {
+                    // Tool calls the declining model started never ran on the
+                    // model that answered; the API wants them omitted from
+                    // history, so they are not emitted at all.
+                    toolBlocks.clear();
+                    const fb = fallbackEvent(cb);
+                    if (fb) yield fb;
                 }
                 break;
             }
@@ -206,12 +246,15 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                     const acc = toolBlocks.get(idx);
                     if (acc) acc.args += d.partial_json;
                 }
-                // signature_delta / citations_delta — ignored for v1.
+                // signature_delta / citations_delta — ignored: Ye does not
+                // replay thinking blocks, and the API accepts a history
+                // without them.
                 break;
             }
             case "message_delta": {
                 const reason = evt.delta?.stop_reason;
                 if (reason) stopReason = mapStopReason(reason);
+                if (reason === "refusal") errorPayload = refusalFrom(evt.delta?.stop_details);
                 const u = evt.usage;
                 if (u) {
                     if (typeof u.output_tokens === "number") {

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../config/index.ts";
 import type { Provider, ProviderEvent, ProviderInput } from "../../providers/index.ts";
+import type { RenderOptions, RenderResult } from "../../browser/index.ts";
 import type { ToolContext } from "../types.ts";
-import { WebSearchTool } from "./index.ts";
+import type { ParseOutcome } from "./duckduckgo.ts";
+import { makeWebSearchTool, WebSearchTool, type FallbackDeps } from "./index.ts";
 
 const makeProvider = (
     id: string,
@@ -27,6 +29,42 @@ const makeProvider = (
         },
     };
     return { provider, calls };
+};
+
+const BRAVE_PAGE =
+    '<div data-type="web"><a href="https://bun.sh/">x</a>' +
+    '<div class="search-snippet-title" title="Bun">Bun</div></div>';
+const DDG_PAGE = '<a class="result__a" href="https://duck.example/">Duck</a>';
+
+interface FakeOptions {
+    readonly browser?: boolean;
+    readonly render?: (url: string, opts: RenderOptions) => RenderResult;
+    readonly fetchBrave?: ParseOutcome;
+    readonly fetchDuckDuckGo?: ParseOutcome;
+}
+
+const fakeDeps = (o: FakeOptions): { deps: FallbackDeps; log: string[] } => {
+    const log: string[] = [];
+    const failed: ParseOutcome = { ok: false, error: "offline" };
+    const deps: FallbackDeps = {
+        resolveBrowser: () =>
+            o.browser === false
+                ? { ok: false, reason: "none" }
+                : { ok: true, path: "/fake/chrome", kind: "chrome", source: "detected" },
+        render: async (_target, url, opts) => {
+            log.push(`render ${new URL(url).hostname}`);
+            return o.render?.(url, opts) ?? { ok: false, error: "no browser" };
+        },
+        fetchBrave: async () => {
+            log.push("fetch brave");
+            return o.fetchBrave ?? failed;
+        },
+        fetchDuckDuckGo: async () => {
+            log.push("fetch duckduckgo");
+            return o.fetchDuckDuckGo ?? failed;
+        },
+    };
+    return { deps, log };
 };
 
 const baseConfig: Config = {
@@ -77,9 +115,11 @@ describe("WebSearchTool dispatch — openrouter", () => {
 
     test("engine=fallback skips OR entirely (no provider.stream call)", async () => {
         const { provider, calls } = makeProvider("openrouter", [], true);
-        // No network access here; fallback to brave/ddg will fail, but the point
-        // is that OR provider.stream was never invoked.
-        await WebSearchTool.execute({ query: "anything", engine: "fallback" }, makeCtx(provider));
+        const { deps } = fakeDeps({ browser: false });
+        await makeWebSearchTool(deps).execute(
+            { query: "anything", engine: "fallback" },
+            makeCtx(provider),
+        );
         expect(calls).toHaveLength(0);
     });
 
@@ -116,5 +156,130 @@ describe("WebSearchTool dispatch — openrouter", () => {
         const r = await WebSearchTool.execute({ query: "x" }, makeCtx(provider));
         expect(r.ok).toBe(false);
         if (!r.ok) expect(r.error).toMatch(/at least 2/);
+    });
+});
+
+describe("WebSearchTool fallback chain", () => {
+    const ollama = (): Provider => makeProvider("ollama", [], false).provider;
+    const progressCtx = (lines: string[]): ToolContext => ({
+        ...makeCtx(ollama()),
+        emitProgress: (l) => lines.push(...l),
+    });
+
+    test("browser DuckDuckGo answers first and the result names its engine", async () => {
+        const { deps, log } = fakeDeps({
+            render: () => ({ ok: true, status: 200, html: DDG_PAGE }),
+        });
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, makeCtx(ollama()));
+        expect(r).toEqual({
+            ok: true,
+            value: "results from duckduckgo (browser)\n- [Duck](https://duck.example/)",
+        });
+        expect(log).toEqual(["render html.duckduckgo.com"]);
+    });
+
+    test("browser Brave still answers when DuckDuckGo fails", async () => {
+        const { deps, log } = fakeDeps({
+            render: (url) =>
+                url.includes("brave")
+                    ? { ok: true, status: 200, html: BRAVE_PAGE }
+                    : { ok: false, error: "boom" },
+        });
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, makeCtx(ollama()));
+        expect(r).toEqual({
+            ok: true,
+            value: "results from brave (browser)\n- [Bun](https://bun.sh/)",
+        });
+        expect(log).toEqual(["render html.duckduckgo.com", "render search.brave.com"]);
+    });
+
+    test("order: browser DuckDuckGo, browser Brave, fetch DuckDuckGo, fetch Brave", async () => {
+        const { deps, log } = fakeDeps({
+            render: () => ({ ok: false, error: "boom" }),
+            fetchBrave: { ok: true, results: [{ title: "B", url: "https://b.example/" }] },
+        });
+        const lines: string[] = [];
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, progressCtx(lines));
+        expect(log).toEqual([
+            "render html.duckduckgo.com",
+            "render search.brave.com",
+            "fetch duckduckgo",
+            "fetch brave",
+        ]);
+        expect(r).toEqual({
+            ok: true,
+            value: "results from brave\n- [B](https://b.example/)",
+        });
+        expect(lines).toContain(
+            "duckduckgo (browser) failed (duckduckgo: boom); falling back to brave (browser)",
+        );
+    });
+
+    test("a challenged browser DuckDuckGo falls through to browser Brave", async () => {
+        const { deps, log } = fakeDeps({
+            render: (url) =>
+                url.includes("duckduckgo")
+                    ? { ok: true, status: 429, html: "<html></html>" }
+                    : { ok: true, status: 200, html: BRAVE_PAGE },
+        });
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, makeCtx(ollama()));
+        expect(r).toEqual({
+            ok: true,
+            value: "results from brave (browser)\n- [Bun](https://bun.sh/)",
+        });
+        expect(log).toEqual(["render html.duckduckgo.com", "render search.brave.com"]);
+    });
+
+    test("no browser: exactly the fetch chain, nothing rendered", async () => {
+        const { deps, log } = fakeDeps({
+            browser: false,
+            fetchBrave: { ok: true, results: [{ title: "B", url: "https://b.example/" }] },
+        });
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, makeCtx(ollama()));
+        expect(r).toEqual({ ok: true, value: "results from brave\n- [B](https://b.example/)" });
+        expect(log).toEqual(["fetch duckduckgo", "fetch brave"]);
+    });
+
+    test("every engine failing names each one", async () => {
+        const { deps } = fakeDeps({ render: () => ({ ok: false, error: "launch failed" }) });
+        const r = await makeWebSearchTool(deps).execute({ query: "bun" }, makeCtx(ollama()));
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("brave (browser): brave: launch failed");
+            expect(r.error).toContain("duckduckgo (browser): duckduckgo: launch failed");
+            expect(r.error).toContain("brave: offline");
+            expect(r.error).toContain("duckduckgo: offline");
+        }
+    });
+
+    test("an abort during the browser step stops the chain", async () => {
+        const ac = new AbortController();
+        const { deps, log } = fakeDeps({
+            render: () => {
+                ac.abort();
+                return { ok: false, error: "aborted" };
+            },
+        });
+        const r = await makeWebSearchTool(deps).execute(
+            { query: "bun" },
+            { ...makeCtx(ollama()), signal: ac.signal },
+        );
+        expect(r).toEqual({ ok: false, error: "WebSearch aborted" });
+        expect(log).toEqual(["render html.duckduckgo.com"]);
+    });
+
+    test("the byte cap and signal reach the browser", async () => {
+        let seen: RenderOptions | undefined;
+        const { deps } = fakeDeps({
+            render: (_url, opts) => {
+                seen = opts;
+                return { ok: true, status: 200, html: BRAVE_PAGE };
+            },
+        });
+        const cfg: Config = { ...baseConfig, webTools: { maxFetchBytes: 1234 } };
+        const ctx = makeCtx(ollama(), cfg);
+        await makeWebSearchTool(deps).execute({ query: "bun" }, ctx);
+        expect(seen?.maxBytes).toBe(1234);
+        expect(seen?.signal).toBe(ctx.signal);
     });
 });

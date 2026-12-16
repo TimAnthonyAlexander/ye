@@ -387,6 +387,10 @@ class Manager implements MonitorManager {
 
 const managers = new Map<string, Manager>();
 
+// For lookups that must not create a manager no destroy path will clear.
+export const peekMonitorManager = (sessionId: string): MonitorManager | undefined =>
+    managers.get(sessionId);
+
 export const getMonitorManager = (sessionId: string): MonitorManager => {
     let mgr = managers.get(sessionId);
     if (!mgr) {

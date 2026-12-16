@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../../config/index.ts";
 import { parseFrontmatter } from "../../skills/parse.ts";
 import type { AgentSource } from "../types.ts";
 
@@ -10,6 +11,8 @@ export interface CustomAgent {
     readonly tools?: readonly string[];
     readonly model?: string;
     readonly maxTurns?: number;
+    readonly effort?: ReasoningEffort;
+    readonly omitClaudeMd?: boolean;
 }
 
 export interface ParseAgentInput {
@@ -63,9 +66,23 @@ const parseTurns = (raw: string | undefined): number | undefined => {
     return n;
 };
 
+const EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+const parseEffort = (raw: string | undefined): ReasoningEffort | undefined => {
+    const value = raw === undefined ? undefined : stripQuotes(raw).toLowerCase();
+    return EFFORTS.find((e) => e === value);
+};
+
+const parseFlag = (raw: string | undefined): boolean | undefined => {
+    const value = raw === undefined ? undefined : stripQuotes(raw).toLowerCase();
+    if (value === "true") return true;
+    if (value === "false") return false;
+    return undefined;
+};
+
 // Agent files are user-authored, so this is a system boundary: anything that
 // doesn't parse returns null and the caller drops that one file. A bad field
-// that isn't required (model, tools, maxTurns) is dropped on its own and the
+// that isn't required (model, tools, maxTurns, effort, omitClaudeMd) is dropped on its own and the
 // agent still loads.
 export const parseAgentFile = (input: ParseAgentInput): CustomAgent | null => {
     const text = input.text.replace(/^﻿/, "");
@@ -100,6 +117,8 @@ export const parseAgentFile = (input: ParseAgentInput): CustomAgent | null => {
     const tools = parseToolList(parsed.fields.get("tools"));
     const model = parseModelId(parsed.fields.get("model"));
     const maxTurns = parseTurns(parsed.fields.get("maxTurns"));
+    const effort = parseEffort(parsed.fields.get("effort"));
+    const omitClaudeMd = parseFlag(parsed.fields.get("omitClaudeMd"));
 
     return {
         name,
@@ -110,5 +129,7 @@ export const parseAgentFile = (input: ParseAgentInput): CustomAgent | null => {
         ...(tools !== undefined ? { tools } : {}),
         ...(model !== undefined ? { model } : {}),
         ...(maxTurns !== undefined ? { maxTurns } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+        ...(omitClaudeMd !== undefined ? { omitClaudeMd } : {}),
     };
 };

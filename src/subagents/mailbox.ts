@@ -13,8 +13,9 @@ export type EnqueueResult =
     | { readonly ok: false; readonly error: string };
 
 // The half of a mailbox the pipeline is given: it can take messages out and
-// refuse them, never put them in. Steering is UI-driven, so the model must not
-// reach a path that lets it write to its own inbox.
+// refuse them, never put them in. Messages come from the user's composer or the
+// parent's SendMessage; a subagent must not reach a path that writes to its own
+// inbox.
 export interface MailboxDrain {
     drain(): readonly MailboxMessage[];
     hasQueued(): boolean;
@@ -82,6 +83,12 @@ export class SubagentMailbox implements MailboxDrain {
         if (this.closedReason.length > 0) return;
         this.closedReason = reason;
         this.rejectQueued(`not delivered — ${reason}`);
+    }
+
+    // A completed agent resumed by SendMessage takes messages again. Messages
+    // refused while it was closed stay refused: they were answered as such.
+    reopen(): void {
+        this.closedReason = "";
     }
 
     isClosed(): boolean {

@@ -90,4 +90,28 @@ describe("runManualCompact", () => {
         expect(result.status).toBe("skipped");
         expect(state.history).toHaveLength(1);
     });
+
+    it("replaces nothing when its signal aborted while the summary was written", async () => {
+        const history = longHistory();
+        const state = makeState(history);
+        const ctrl = new AbortController();
+        const aborting = {
+            ...provider("late summary"),
+            stream: async function* (): AsyncGenerator<ProviderEvent> {
+                ctrl.abort();
+                yield { type: "text.delta", text: "late summary" };
+                yield { type: "stop", reason: "end_turn" };
+            },
+        } as unknown as Provider;
+        const result = await runManualCompact({
+            state,
+            provider: aborting,
+            config,
+            model: "m",
+            focus: "",
+            signal: ctrl.signal,
+        });
+        expect(result.status).toBe("skipped");
+        expect(state.history).toBe(history);
+    });
 });

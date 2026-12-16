@@ -113,19 +113,35 @@ export interface ProbeResult {
     // Rendered from /health's `oauth` + `expiresIn`, which is where dario puts
     // the operator-facing reason ("all tokens expired — run `dario login`").
     readonly detail?: string;
+    // The version the running proxy was started from. dario binds it at import,
+    // so after an upgrade this keeps reporting the old one until a restart —
+    // which is exactly what tells Ye the new template is not live yet.
+    readonly version?: string;
 }
 
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
-const readDetail = async (res: Response): Promise<string | undefined> => {
+interface HealthBody {
+    readonly detail?: string;
+    readonly version?: string;
+}
+
+const readHealth = async (res: Response): Promise<HealthBody> => {
     try {
-        const body = (await res.json()) as { oauth?: unknown; expiresIn?: unknown };
+        const body = (await res.json()) as {
+            oauth?: unknown;
+            expiresIn?: unknown;
+            version?: unknown;
+        };
         const parts: string[] = [];
         if (typeof body.oauth === "string") parts.push(body.oauth);
         if (typeof body.expiresIn === "string") parts.push(body.expiresIn);
-        return parts.length > 0 ? parts.join(" — ") : undefined;
+        return {
+            ...(parts.length > 0 ? { detail: parts.join(" — ") } : {}),
+            ...(typeof body.version === "string" ? { version: body.version } : {}),
+        };
     } catch {
-        return undefined;
+        return {};
     }
 };
 
@@ -138,9 +154,14 @@ export const probeDario = async (
         const res = await f(`${baseUrl}/health`, {
             signal: AbortSignal.timeout(opts.timeoutMs ?? HEALTH_TIMEOUT_MS),
         });
-        if (res.ok) return { status: "running" };
-        const detail = await readDetail(res);
-        return detail === undefined ? { status: "degraded" } : { status: "degraded", detail };
+        const health = await readHealth(res);
+        const version = health.version !== undefined ? { version: health.version } : {};
+        if (res.ok) return { status: "running", ...version };
+        return {
+            status: "degraded",
+            ...(health.detail !== undefined ? { detail: health.detail } : {}),
+            ...version,
+        };
     } catch {
         return { status: "unreachable" };
     }
@@ -169,14 +190,20 @@ const defaultDetachedSpawn: DetachedSpawn = (argv) => {
     proc.unref();
 };
 
+// `--no-claude-auth` is for a proxy that serves only a ChatGPT plan: dario then
+// never loads or refreshes a Claude token, so it cannot rotate the refresh token
+// out from under a Claude Code running on the same machine.
+export const proxyArgs = (claudeAuth: boolean): readonly string[] =>
+    claudeAuth ? ["proxy"] : ["proxy", "--no-claude-auth"];
+
 export const startDarioProxy = (
-    opts: { which?: Which; spawn?: DetachedSpawn } = {},
+    opts: { which?: Which; spawn?: DetachedSpawn; claudeAuth?: boolean } = {},
 ): SpawnedProxy => {
     const which = opts.which ?? defaultWhich;
     const path = which(DARIO_BINARY);
     if (path === null) return { ok: false, error: `\`${DARIO_BINARY}\` is not on PATH` };
     try {
-        (opts.spawn ?? defaultDetachedSpawn)([path, "proxy"]);
+        (opts.spawn ?? defaultDetachedSpawn)([path, ...proxyArgs(opts.claudeAuth !== false)]);
         return { ok: true };
     } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -200,14 +227,31 @@ export const defaultForegroundRunner: ForegroundRunner = (argv) => {
     }
 };
 
-export const loginDario = (
-    opts: { which?: Which; foreground?: ForegroundRunner } = {},
+// The ChatGPT sign-in: prints an authorize URL and reads the pasted-back
+// redirect URL on the tty. It never starts a proxy, so it needs no --no-proxy.
+export const ADD_CHATGPT_ARGS: readonly string[] = ["add", "altman"];
+
+export interface ForegroundOptions {
+    readonly which?: Which;
+    readonly foreground?: ForegroundRunner;
+}
+
+const runForeground = (
+    args: readonly string[],
+    label: string,
+    opts: ForegroundOptions,
 ): { ok: boolean; error?: string } => {
     const which = opts.which ?? defaultWhich;
     const path = which(DARIO_BINARY);
     if (path === null) return { ok: false, error: `\`${DARIO_BINARY}\` is not on PATH` };
-    const code = (opts.foreground ?? defaultForegroundRunner)([path, ...LOGIN_ARGS]);
-    if (code === null) return { ok: false, error: `could not run \`${DARIO_BINARY} login\`` };
-    if (code !== 0) return { ok: false, error: `\`${DARIO_BINARY} login\` exited ${code}` };
+    const code = (opts.foreground ?? defaultForegroundRunner)([path, ...args]);
+    if (code === null) return { ok: false, error: `could not run \`${label}\`` };
+    if (code !== 0) return { ok: false, error: `\`${label}\` exited ${code}` };
     return { ok: true };
 };
+
+export const loginDario = (opts: ForegroundOptions = {}): { ok: boolean; error?: string } =>
+    runForeground(LOGIN_ARGS, `${DARIO_BINARY} login`, opts);
+
+export const addChatGptAccount = (opts: ForegroundOptions = {}): { ok: boolean; error?: string } =>
+    runForeground(ADD_CHATGPT_ARGS, `${DARIO_BINARY} add altman`, opts);

@@ -2,41 +2,66 @@ import { FALLBACK_CONTEXT_WINDOW } from "../../config/index.ts";
 import type { Config } from "../../config/index.ts";
 import { resolveApiKey } from "../apiKey.ts";
 import { classifyHttpError, networkError, streamError } from "../errors.ts";
-import type { Provider, ProviderEvent, ProviderInput } from "../types.ts";
-import { buildRequestBody } from "./adapt.ts";
+import type { Provider, ProviderCapabilities, ProviderEvent, ProviderInput } from "../types.ts";
+import { type BuildOptions, buildRequestBody, type OpenAIRequestBody } from "./adapt.ts";
 import { parseBatch, parseStream } from "./stream.ts";
 import { OPENAI_CONTEXT_SIZES } from "./models.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
+export const OPENAI_CAPABILITIES: ProviderCapabilities = {
+    promptCache: true,
+    toolUse: true,
+    vision: true,
+    // Hosted web_search exists but is not wired in Ye yet.
+    serverSideWebSearch: false,
+};
+
+// Anything that speaks the Responses API shares this adapter and stream parser;
+// the fields below are where one differs. Defaults reproduce api.openai.com.
 export interface OpenAIDeps {
     readonly apiKey: string;
     readonly baseUrl?: string;
+    readonly id?: string;
+    // Prefix for HTTP error messages ("OpenAI 400: …").
+    readonly label?: string;
+    readonly contextSize?: (model: string) => number | undefined;
+    readonly capabilities?: ProviderCapabilities;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly build?: BuildOptions;
+    // Last word on the body before it is sent — the ChatGPT backend's allowlist.
+    readonly shapeBody?: (body: OpenAIRequestBody) => OpenAIRequestBody;
+    // Stream even when the caller asked for a batch response. For a backend
+    // that 400s every non-streaming request, the recovery layer's
+    // streaming→batch fallback has to become a plain streamed retry.
+    readonly alwaysStream?: boolean;
+    readonly responseEvents?: (res: Response, input: ProviderInput) => readonly ProviderEvent[];
 }
 
 export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
     const baseUrl = deps.baseUrl ?? DEFAULT_BASE_URL;
+    const label = deps.label ?? "OpenAI";
 
-    const authHeaders: Record<string, string> = {
+    const requestHeaders: Record<string, string> = {
         Authorization: `Bearer ${deps.apiKey}`,
+        "Content-Type": "application/json",
+        ...deps.headers,
     };
 
     return {
-        id: "openai",
-        capabilities: {
-            promptCache: true, // OpenAI supports prompt caching (90% discount noted in docs)
-            toolUse: true,
-            vision: true,
-            serverSideWebSearch: false, // Hosted web_search exists but not wired in Ye yet
-        },
+        id: deps.id ?? "openai",
+        capabilities: deps.capabilities ?? OPENAI_CAPABILITIES,
 
         async *stream(input: ProviderInput): AsyncIterable<ProviderEvent> {
-            const body = buildRequestBody(input);
+            const streaming = deps.alwaysStream === true || input.stream !== false;
+            const built = buildRequestBody(input, deps.build);
+            built.stream = streaming;
+            const body = deps.shapeBody ? deps.shapeBody(built) : built;
             let res: Response;
             try {
                 res = await fetch(`${baseUrl}/responses`, {
                     method: "POST",
-                    headers: { ...authHeaders, "Content-Type": "application/json" },
+                    headers: requestHeaders,
                     body: JSON.stringify(body),
                     signal: input.signal,
                 });
@@ -52,7 +77,7 @@ export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
 
             if (!res.ok) {
                 const text = await res.text().catch(() => "");
-                let msg = `OpenAI ${res.status}`;
+                let msg = `${label} ${res.status}`;
                 try {
                     const json = JSON.parse(text);
                     if (json.error?.message) msg = `${msg}: ${json.error.message}`;
@@ -71,8 +96,10 @@ export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
                 return;
             }
 
+            if (deps.responseEvents) yield* deps.responseEvents(res, input);
+
             try {
-                if (input.stream === false) {
+                if (!streaming) {
                     yield* parseBatch(res);
                 } else {
                     yield* parseStream(res);
@@ -88,7 +115,10 @@ export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
         },
 
         async getContextSize(model: string): Promise<number> {
-            return OPENAI_CONTEXT_SIZES[model] ?? FALLBACK_CONTEXT_WINDOW;
+            return (
+                (deps.contextSize ?? ((m: string) => OPENAI_CONTEXT_SIZES[m]))(model) ??
+                FALLBACK_CONTEXT_WINDOW
+            );
         },
     };
 };

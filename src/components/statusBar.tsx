@@ -23,6 +23,8 @@ interface StatusBarProps {
     readonly sessionTokenUsage?: TokenUsage;
     readonly bgTaskCount?: number;
     readonly monitorCount?: number;
+    // dario's own reading of the plan's lead seat (dario/usage.ts).
+    readonly planHeadroom?: string | null;
 }
 
 export const usageColor = (pct: number): string => {
@@ -65,6 +67,7 @@ export const StatusBar = ({
     sessionTokenUsage,
     bgTaskCount = 0,
     monitorCount = 0,
+    planHeadroom = null,
 }: StatusBarProps) => {
     const pct = contextWindow > 0 ? (usedTokens / contextWindow) * 100 : 0;
     const showUpdate = updateStatus?.hasUpdate === true;
@@ -135,6 +138,7 @@ export const StatusBar = ({
                 </Text>
                 {bgTaskCount > 0 && <Text dimColor> · {bgTaskCount} bg</Text>}
                 {monitorCount > 0 && <Text dimColor> · {monitorCount} mon</Text>}
+                {planHeadroom !== null && <Text dimColor> · plan {planHeadroom}</Text>}
             </Box>
         </Box>
     );

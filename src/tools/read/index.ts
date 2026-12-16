@@ -1,4 +1,7 @@
+import { basename } from "node:path";
 import { collectNestedNotes } from "../../memory/index.ts";
+import { peekMonitorManager } from "../../monitors/index.ts";
+import { peekBackgroundManager } from "../bash/background.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { hashContent } from "../fs.ts";
 import { toAbsolutePath } from "../paths.ts";
@@ -45,6 +48,31 @@ const nestedNotesReminder = async (path: string, ctx: ToolContext): Promise<stri
     return `\n<system-reminder>\nNested project notes that apply to this file's directory and everything below it:\n\n${blocks}\n</system-reminder>`;
 };
 
+// Claude Code dropped TaskOutput and reads a background task's output file with
+// Read, so a Claude model hands Read the task id itself. A bare
+// "file not found" sends it hunting for the file; naming the tool that holds
+// the output ends that in one call. The subagent manager is imported lazily: it
+// pulls in the whole pipeline, and a static import from a tool module closes the
+// registry → tool cycle for anything that imports this tool first.
+const backgroundOutputHint = async (path: string, sessionId: string): Promise<string | null> => {
+    const id = basename(path).replace(/\.(output|txt|log)$/, "");
+    if (peekBackgroundManager(sessionId)?.poll(id) !== undefined) {
+        return `"${id}" is a background shell, not a file. Its output is read with BashOutput (bash_id: "${id}"), or arrives on its own when it finishes.`;
+    }
+    const { getBackgroundSubagentManager } = await import("../../subagents/background.ts");
+    if (getBackgroundSubagentManager(sessionId).poll(id) !== undefined) {
+        return `"${id}" is a background subagent, not a file. Its result arrives on its own in a <system-reminder> when it finishes; TaskOutput (task_id: "${id}") reads it after that.`;
+    }
+    if (
+        peekMonitorManager(sessionId)
+            ?.list()
+            .some((m) => m.id === id)
+    ) {
+        return `"${id}" is a monitor, not a file. Its outcome arrives on its own in a <system-reminder> when it fires.`;
+    }
+    return null;
+};
+
 const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
     const v = validateArgs<ReadArgs>(rawArgs, ReadTool.schema);
     if (!v.ok) return v;
@@ -53,7 +81,11 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
 
     const file = Bun.file(path);
     if (!(await file.exists())) {
-        return { ok: false, error: `file not found: ${prettyPath(path, ctx.cwd)}` };
+        const hint = await backgroundOutputHint(path, ctx.sessionId);
+        return {
+            ok: false,
+            error: hint ?? `file not found: ${prettyPath(path, ctx.cwd)}`,
+        };
     }
 
     const text = await file.text();

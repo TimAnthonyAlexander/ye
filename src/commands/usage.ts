@@ -1,4 +1,5 @@
 import { formatK, formatUsd } from "../components/statusBar.tsx";
+import { planHeadroomLines } from "../dario/usage.ts";
 import {
     billableInputTokens,
     loadUsageWindows,
@@ -88,7 +89,9 @@ export const UsageCommand: SlashCommand = {
     name: "usage",
     description: "Break down token and USD usage by provider and model over time.",
     execute: async (_args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
-        ctx.addSystemMessage(usageLines(await loadUsageWindows()).join("\n"));
+        const plan = await planHeadroomLines(ctx.config, ctx.providerId);
+        const lines = usageLines(await loadUsageWindows());
+        ctx.addSystemMessage((plan.length > 0 ? [...lines, "", ...plan] : lines).join("\n"));
         return { kind: "ok" };
     },
 };

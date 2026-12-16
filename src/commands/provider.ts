@@ -34,6 +34,11 @@ const PROVIDER_LABELS: Readonly<Record<string, { label: string; description?: st
         description:
             "Claude on your Pro/Max subscription via a local dario proxy at http://localhost:3456. No API key.",
     },
+    "dario-openai": {
+        label: "ChatGPT (Subscription)",
+        description:
+            "GPT on your ChatGPT Plus/Pro plan via the same local dario proxy. No API key.",
+    },
 };
 
 const buildOptions = (): readonly PickerOption[] =>
@@ -65,7 +70,7 @@ const applyChoice = async (next: string, ctx: SlashCommandContext): Promise<Slas
 export const ProviderCommand: SlashCommand = {
     name: "provider",
     description: "Show or switch the active LLM provider.",
-    usage: "/provider [openrouter|anthropic|openai|deepseek|ollama|dario]",
+    usage: "/provider [openrouter|anthropic|openai|deepseek|ollama|dario|dario-openai]",
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const arg = args.trim().toLowerCase();
         if (arg.length === 0) {

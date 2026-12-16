@@ -1,5 +1,6 @@
 export type {
     HookEntry,
+    HookFailurePolicy,
     HookEventName,
     HookEventPayload,
     HookResult,
@@ -35,6 +36,8 @@ export const runEventHooks = async (
         ...(extra.file_paths ? { file_paths: extra.file_paths } : {}),
         ...(extra.prompt ? { prompt: extra.prompt } : {}),
         project_dir: extra.project_dir,
+        ...(extra.model !== undefined ? { model: extra.model } : {}),
+        ...(extra.context_window !== undefined ? { context_window: extra.context_window } : {}),
     };
 
     let contextParts: string[] = [];

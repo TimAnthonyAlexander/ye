@@ -13,6 +13,8 @@ interface GrepArgs {
     readonly glob?: string; // path glob filter
     readonly case_insensitive?: boolean;
     readonly multiline?: boolean;
+    readonly head_limit?: number;
+    readonly offset?: number;
 }
 
 const OUTPUT_CAP = 32_000;
@@ -21,6 +23,26 @@ const truncate = (text: string): string =>
     text.length > OUTPUT_CAP
         ? `${text.slice(0, OUTPUT_CAP)}\n…(truncated, ${text.length - OUTPUT_CAP} more chars)`
         : text;
+
+// Claude Code's paging keys. `head_limit` alone only shrinks an answer the char
+// cap would bound anyway, but `offset` is how a model asks for page two: dropped,
+// it would be handed page one again and read it as new results. Both apply to
+// output lines, after the search, so rg and the fallback agree.
+export const pageLines = (
+    stdout: string,
+    offset: number | undefined,
+    headLimit: number | undefined,
+): string => {
+    if ((offset ?? 0) <= 0 && (headLimit ?? 0) <= 0) return stdout;
+    const lines = stdout.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    const start = Math.max(0, offset ?? 0);
+    const end = headLimit !== undefined && headLimit > 0 ? start + headLimit : lines.length;
+    const page = lines.slice(start, end);
+    const rest = lines.length - Math.min(end, lines.length);
+    const tail = rest > 0 ? [`… ${rest} more lines (pass offset: ${end} for the next page)`] : [];
+    return [...page, ...tail].join("\n");
+};
 
 const flagsForMode = (mode: GrepMode): string[] => {
     switch (mode) {
@@ -82,6 +104,8 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         glob,
         case_insensitive,
         multiline,
+        head_limit,
+        offset,
     } = v.value;
 
     let stdout: string;
@@ -114,7 +138,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         exitCode = stdout.length > 0 ? 0 : 1;
     }
 
-    const output = truncate(stdout);
+    const output = truncate(pageLines(stdout, offset, head_limit));
     const header = `<grep exit_code="${exitCode}">`;
     return { ok: true, value: output.length > 0 ? `${header}\n${output}` : header };
 };
@@ -125,7 +149,8 @@ export const GrepTool: Tool = {
         "Search file contents using ripgrep (falls back to a built-in scanner when `rg` is not installed). " +
         "Modes: content (matching lines, default), " +
         "files_with_matches (paths only), count (matches per file). Supports type/glob filters, " +
-        "`case_insensitive` (rg -i), and `multiline` for patterns that span lines (needs ripgrep).",
+        "`case_insensitive` (rg -i), and `multiline` for patterns that span lines (needs ripgrep). " +
+        "`head_limit` and `offset` page through long output by line.",
     annotations: { readOnlyHint: true },
     schema: {
         type: "object",
@@ -141,6 +166,8 @@ export const GrepTool: Tool = {
             glob: { type: "string" },
             case_insensitive: { type: "boolean" },
             multiline: { type: "boolean" },
+            head_limit: { type: "integer", description: "Return at most this many lines." },
+            offset: { type: "integer", description: "Skip this many lines first (paging)." },
         },
     },
     execute,

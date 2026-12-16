@@ -30,6 +30,25 @@ const withRouting = (routing: Config["defaultModel"]["routing"]): Config => ({
 });
 
 describe("resolveProviderOptions", () => {
+    test("a configured effort rides along with the routing options", () => {
+        const cfg: Config = {
+            ...DEFAULT_CONFIG,
+            defaultModel: { ...DEFAULT_CONFIG.defaultModel, effort: "xhigh" },
+        };
+        expect(resolveProviderOptions(cfg, makeState(), "m").effort).toBe("xhigh");
+        expect(resolveProviderOptions(DEFAULT_CONFIG, makeState(), "m").effort).toBeUndefined();
+    });
+
+    test("a custom agent's frontmatter effort beats the configured one", () => {
+        const cfg: Config = {
+            ...DEFAULT_CONFIG,
+            defaultModel: { ...DEFAULT_CONFIG.defaultModel, effort: "xhigh" },
+        };
+        const state = makeState({ effortOverride: "low" });
+        expect(resolveProviderOptions(cfg, state, "m").effort).toBe("low");
+        expect(resolveProviderOptions(DEFAULT_CONFIG, state, "m").effort).toBe("low");
+    });
+
     test("default → cheapest → providerSort: price", () => {
         const cfg = { ...DEFAULT_CONFIG, defaultModel: { ...DEFAULT_CONFIG.defaultModel } };
         // Remove the explicit routing to test default fallback.

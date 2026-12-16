@@ -20,10 +20,15 @@ import {
 import { runAside } from "../commands/aside.ts";
 import { runInstall } from "../commands/lsp.ts";
 import { ensureDarioReady } from "../dario/setup.ts";
+import { planTargetFor, planUsageCompact, readPlanUsage } from "../dario/usage.ts";
+import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
+import { refreshDarioModels } from "../providers/dario/discovery.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
 import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
 import { type InstallOffer, pendingOffers, recordDecline } from "../lsp/install/index.ts";
 import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
+import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
+import { cancelScheduledWakeup } from "../pipeline/scheduledWakeup.ts";
 import {
     buildSkillToolDescription,
     loadSkillRegistry,
@@ -118,6 +123,7 @@ import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
 import { Chat, type ChatItem, computeDynamicStart, newChatItemId } from "./chat.tsx";
 import {
     flushNotices,
+    formatIdleCompactNotice,
     formatShaperNotice,
     NO_NOTICES,
     reduceRetryNotice,
@@ -135,6 +141,7 @@ import {
     type SubagentItem,
 } from "../subagents/background.ts";
 import { destroyMonitorManager, getMonitorManager } from "../monitors/index.ts";
+import { shutdownBrowser } from "../browser/index.ts";
 import { Home, HOME_MIN_COLS, HOME_MIN_ROWS } from "./home.tsx";
 import { LspOffer } from "./lspOffer.tsx";
 import { pickTip } from "./homeTips.ts";
@@ -416,6 +423,7 @@ export const App = ({
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
     const bgWakeupRef = useRef<AbortController | null>(null);
+    const idleCompactRef = useRef<AbortController | null>(null);
     const chatInputRef = useRef<ChatInputHandle | null>(null);
     // Track total work time across a chain of queued sends so the
     // "Worked for Xs" message reflects the full hand-off duration, not just
@@ -431,6 +439,7 @@ export const App = ({
     const [contextWindow, setContextWindow] = useState(0);
     const [bgTaskCount, setBgTaskCount] = useState(0);
     const [monitorCount, setMonitorCount] = useState(0);
+    const [planHeadroom, setPlanHeadroom] = useState<string | null>(null);
     // null = normal chat view, "main" = tabs visible, task id = inside subagent
     const [subagentView, setSubagentView] = useState<string | null>(null);
     const [subagentTasks, setSubagentTasks] = useState<readonly BackgroundSubagentTask[]>([]);
@@ -467,6 +476,35 @@ export const App = ({
         const target = streaming ? computeDynamicStart(items) : items.length;
         setCommittedCount((prev) => (target > prev ? target : prev));
     }, [items, streaming]);
+
+    // dario's plan headroom for the status bar, and its model list for the title
+    // pick. Fire-and-forget on a one-minute cadence: readPlanUsage caches for
+    // that long anyway, and nothing on the turn path waits for either.
+    useEffect(() => {
+        const target = planTargetFor(cfgRef.current, providerId);
+        setPlanHeadroom(null);
+        if (target === null) return;
+        let cancelled = false;
+        const key = target.apiKey ? { apiKey: target.apiKey } : {};
+        void refreshDarioModels(
+            target.proxyUrl,
+            target.provider === "claude" ? "claude" : "chatgpt",
+            key,
+        );
+        const tick = (): void => {
+            readPlanUsage(target.proxyUrl, key)
+                .then((usage) => {
+                    if (!cancelled) setPlanHeadroom(planUsageCompact(usage, target.provider));
+                })
+                .catch(() => {});
+        };
+        tick();
+        const timer = setInterval(tick, 60_000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [providerId]);
 
     useEffect(() => {
         let cancelled = false;
@@ -560,11 +598,27 @@ export const App = ({
         }
     };
 
+    // Same path SendMessage takes: a running agent queues the message, a
+    // completed one is resumed under its own id.
     const steerSubagent = (taskId: string, text: string): string => {
         const s = stateRef.current;
-        if (!s) return "no active session";
-        const result = getBackgroundSubagentManager(s.sessionId).steer(taskId, text);
-        return result.ok ? "" : result.error;
+        const provider = providerRef.current;
+        if (!s || !provider) return "no active session";
+        const result = getBackgroundSubagentManager(s.sessionId).message(taskId, text, {
+            parentProjectId: s.projectId,
+            parentProjectRoot: s.projectRoot,
+            parentSessionId: s.sessionId,
+            contextWindow: s.contextWindow,
+            config: cfgRef.current,
+            provider,
+            signal: new AbortController().signal,
+        });
+        if (!result.ok) return result.error;
+        if (result.kind === "resumed") {
+            refreshBgCount();
+            void armBackgroundWakeup();
+        }
+        return "";
     };
 
     const killSubagent = (taskId: string): void => {
@@ -770,6 +824,7 @@ export const App = ({
             destroyBackgroundManager(oldSession.sessionId);
             destroyBackgroundSubagentManager(oldSession.sessionId);
             destroyMonitorManager(oldSession.sessionId);
+            cancelScheduledWakeup(oldSession.sessionId);
             await oldSession.close().catch(() => {});
         }
         state.history = [];
@@ -1028,13 +1083,13 @@ export const App = ({
         // dario is a local daemon, not a key: it has its own consent flow and
         // its own failure message, so it must not fall through to "key required".
         let darioNote: string | undefined;
-        if (nextId === DARIO_PROVIDER_ID) {
-            const ready = await ensureDarioReady({
-                pick,
-                addSystemMessage,
-                streamOutput,
-                suspendTty,
-            });
+        if (nextId === DARIO_PROVIDER_ID || nextId === DARIO_OPENAI_PROVIDER_ID) {
+            const ready = await ensureDarioReady(
+                { pick, addSystemMessage, streamOutput, suspendTty },
+                undefined,
+                cfgRef.current.providers[nextId]?.baseUrl,
+                nextId === DARIO_PROVIDER_ID ? "claude" : "chatgpt",
+            );
             if (!ready.ok) throw new Error(ready.error ?? "dario setup cancelled");
             darioNote = ready.note;
         }
@@ -1494,11 +1549,13 @@ export const App = ({
         })();
         return () => {
             cancelled = true;
+            shutdownBrowser();
             const s = sessionRef.current;
             if (s) {
                 destroyBackgroundManager(s.sessionId);
                 destroyBackgroundSubagentManager(s.sessionId);
                 destroyMonitorManager(s.sessionId);
+                cancelScheduledWakeup(s.sessionId);
             }
             s?.close().catch(() => {});
         };
@@ -1540,6 +1597,8 @@ export const App = ({
                     { kind: "system", id: newChatItemId(), content: "(stopped)" },
                 ]);
             }
+            idleCompactRef.current?.abort();
+            cancelPendingWakeup();
             return;
         }
         if (key.ctrl && input === "o") {
@@ -1579,6 +1638,7 @@ export const App = ({
     });
 
     const sendNow = async (text: string): Promise<void> => {
+        idleCompactRef.current?.abort();
         dispatchSuggestion({ type: "send" });
         if (chainStartRef.current === null) {
             chainStartRef.current = Date.now();
@@ -1708,6 +1768,22 @@ export const App = ({
                         );
                         noticesRef.current = step.state;
                         if (step.line !== null) addSystemMessage(step.line);
+                        if (evt.kind === "refusal") {
+                            // The declining model's half-streamed tool calls never
+                            // run; drop their placeholder rows (args not yet known).
+                            setItems((prev) =>
+                                prev.filter(
+                                    (it) =>
+                                        !(
+                                            it.kind === "toolCall" &&
+                                            it.entry.status === "running" &&
+                                            typeof it.entry.args === "object" &&
+                                            it.entry.args !== null &&
+                                            Object.keys(it.entry.args).length === 0
+                                        ),
+                                ),
+                            );
+                        }
                         break;
                     }
                     case "model.reasoning": {
@@ -1979,26 +2055,48 @@ export const App = ({
 
         triggerSuggestion(failed);
 
-        // Proactive background wakeup: if any bash task or subagent is still
-        // running, wait for whichever finishes FIRST and auto-trigger a new turn
-        // so the model sees the notification without the user having to send a
-        // message. One raced wait, not one per kind — waiting on bash first would
-        // hold a finished subagent's summary hostage to an unrelated build.
-        const sessionId = stateRef.current!.sessionId;
-        if (anyBackgroundRunning(sessionId)) {
-            const ctrl = new AbortController();
-            bgWakeupRef.current = ctrl;
-            try {
-                const kind = await waitForAnyBackgroundCompletion(sessionId, ctrl.signal);
-                refreshBgCount();
-                if (!ctrl.signal.aborted) {
-                    await sendNow(WAKEUP_REMINDERS[kind]);
-                }
-            } catch {
-                // Aborted — user sent a message, normal flow takes over.
-            } finally {
-                if (bgWakeupRef.current === ctrl) bgWakeupRef.current = null;
+        await armBackgroundWakeup();
+    };
+
+    const cancelPendingWakeup = (): void => {
+        const s = stateRef.current;
+        if (!s) return;
+        const cancelled = cancelScheduledWakeup(s.sessionId);
+        if (cancelled === undefined) return;
+        addSystemMessage(`(scheduled wakeup cancelled — ${cancelled.reason})`);
+        // The race was armed on the wakeup alone; with it gone nothing would
+        // ever resolve it, and an armed waiter blocks the next one.
+        if (!anyBackgroundRunning(s.sessionId)) {
+            bgWakeupRef.current?.abort();
+            bgWakeupRef.current = null;
+        }
+    };
+
+    // Proactive background wakeup: if any bash task, subagent, monitor or
+    // scheduled wakeup is still pending, wait for whichever finishes FIRST and
+    // auto-trigger a new turn so the model sees the notification without the
+    // user having to send a message. One raced wait, not one per kind — waiting
+    // on bash first would hold a finished subagent's summary hostage to an
+    // unrelated build. Armed at chain end, and again whenever the user resumes a
+    // finished subagent from its transcript while the chat is idle.
+    const armBackgroundWakeup = async (): Promise<void> => {
+        const s = stateRef.current;
+        if (!s || bgWakeupRef.current !== null || streamingRef.current) return;
+        const sessionId = s.sessionId;
+        if (!anyBackgroundRunning(sessionId)) return;
+        const ctrl = new AbortController();
+        bgWakeupRef.current = ctrl;
+        try {
+            const kind = await waitForAnyBackgroundCompletion(sessionId, ctrl.signal);
+            refreshBgCount();
+            if (!ctrl.signal.aborted) {
+                bgWakeupRef.current = null;
+                await sendNow(WAKEUP_REMINDERS[kind]);
             }
+        } catch {
+            // Aborted — user sent a message, normal flow takes over.
+        } finally {
+            if (bgWakeupRef.current === ctrl) bgWakeupRef.current = null;
         }
     };
 
@@ -2017,8 +2115,15 @@ export const App = ({
 
         if (parseSlash(text)) {
             await runSlash(text);
+            // The abort above disarmed the waiter; a slash command must not end
+            // a pending ScheduleWakeup or strand a running subagent's auto-wake.
+            void armBackgroundWakeup();
             return;
         }
+
+        // A prompt from the user ends a self-paced loop; a slash command does
+        // not, so /status and /monitors can still show the pending wakeup.
+        cancelPendingWakeup();
 
         if (text.trimStart().startsWith("!")) {
             await runBang(text);
@@ -2117,6 +2222,54 @@ export const App = ({
             cancelled = true;
         };
     }, [mentionEnabled]);
+
+    // Idle compaction: the timer restarts on every keystroke and every chain,
+    // so it only fires after the full idle window with an empty input. Typing
+    // or a background wakeup (sendNow) aborts a run in flight, and an aborted
+    // run leaves history untouched.
+    const compactWhileIdle = async (): Promise<void> => {
+        const s = stateRef.current;
+        const p = providerRef.current;
+        if (!s || !p || streamingRef.current || idleCompactRef.current !== null) return;
+        const ctrl = new AbortController();
+        idleCompactRef.current = ctrl;
+        try {
+            const result = await runIdleCompact({
+                state: s,
+                provider: p,
+                config: cfgRef.current,
+                model: s.activeModel ?? cfgRef.current.defaultModel.model,
+                signal: ctrl.signal,
+            });
+            if (result?.status === "compacted" && !ctrl.signal.aborted) {
+                const delay = idleCompactDelayMs(cfgRef.current) ?? 0;
+                addSystemMessage(
+                    formatIdleCompactNotice(
+                        result.beforeTokens - result.afterTokens,
+                        Math.round(delay / 60_000),
+                    ),
+                );
+                setUsedTokens(estimateTokens(s.history));
+            }
+        } catch {
+            // Aborted, or the summary call failed: either way nothing was replaced.
+        } finally {
+            if (idleCompactRef.current === ctrl) idleCompactRef.current = null;
+        }
+    };
+
+    useEffect(() => {
+        if (streaming) return;
+        if (currentInput.length > 0) {
+            idleCompactRef.current?.abort();
+            return;
+        }
+        const delay = idleCompactDelayMs(cfgRef.current);
+        if (delay === null) return;
+        const timer = setTimeout(() => void compactWhileIdle(), delay);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+    }, [streaming, currentInput]);
 
     const mentionMatches: readonly MentionOption[] = useMemo(() => {
         if (!mentionEnabled || activeMention === null || fileIndex.length === 0) return [];
@@ -2433,6 +2586,7 @@ export const App = ({
                 sessionTokenUsage={sessionTokenUsage}
                 bgTaskCount={bgTaskCount}
                 monitorCount={monitorCount}
+                planHeadroom={planHeadroom}
             />
             {subagentView !== null && (
                 <SubagentTabBar

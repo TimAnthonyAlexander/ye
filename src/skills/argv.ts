@@ -49,13 +49,23 @@ export const parseArgs = (raw: string): ParsedArgs => {
 
 const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
+// One pass, so text substituted in is never scanned again — the old two-pass
+// version rewrote a `$5` inside the user's own arguments. `$N` keeps taking every
+// digit, as it always has here: Claude Code narrowed it to one digit so `$20`
+// survives as a price, but a Ye command written against `$12` would silently
+// lose its argument. `$ARGUMENTS[N]` is Claude Code's spelling for the same
+// 0-based positional and works alongside it.
+const PLACEHOLDER = /\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)/g;
+
 export const substituteArgs = (body: string, raw: string): string => {
     const parsed = parseArgs(raw);
-    let out = body.replace(/\$ARGUMENTS/g, parsed.raw);
-    out = out.replace(/\$(\d+)/g, (_match, digits: string) => {
-        const i = Number.parseInt(digits, 10);
-        const v = parsed.positional[i];
-        return v === undefined ? "" : shellQuote(v);
-    });
-    return out;
+    return body.replace(
+        PLACEHOLDER,
+        (_match, indexed: string | undefined, digits: string | undefined) => {
+            const position = indexed ?? digits;
+            if (position === undefined) return parsed.raw;
+            const v = parsed.positional[Number.parseInt(position, 10)];
+            return v === undefined ? "" : shellQuote(v);
+        },
+    );
 };

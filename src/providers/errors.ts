@@ -114,5 +114,17 @@ export const classifyMidStreamError = (rawMessage: string): ProviderError => {
     return { kind: "stream_error", message: rawMessage, retryable: true };
 };
 
+// A refusal is a verdict on the request, not a transport fault: re-sending the
+// same request gets the same answer, so it is never retryable.
+export const refusalError = (
+    category: string | null,
+    explanation: string | null,
+): ProviderError => {
+    const parts = [`The model declined this request${category ? ` (category: ${category})` : ""}.`];
+    if (explanation) parts.push(explanation);
+    parts.push("Rephrase it, or switch model with /model.");
+    return { kind: "refusal", message: parts.join(" "), retryable: false };
+};
+
 export const isRetryable = (err: ProviderError): boolean =>
     err.retryable && RETRYABLE_KINDS.has(err.kind);

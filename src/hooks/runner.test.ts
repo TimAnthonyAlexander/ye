@@ -121,3 +121,58 @@ describe("runHooks", () => {
         expect(result!.stderr).toContain("stopped");
     });
 });
+
+describe("onFailure", () => {
+    const failing = (command: string, extra: Partial<HookEntry> = {}): readonly HookEntry[] => [
+        { type: "command", command, onFailure: "block", ...extra },
+    ];
+
+    test("F1 a timeout blocks, and says the hook failed rather than decided", async () => {
+        const result = await runHooks(failing("sleep 10", { timeout: 1 }), basicPayload, signal);
+        expect(result!.action).toBe("block");
+        expect(result!.stderr).toContain("hook failed (timed out after 1s)");
+        expect(result!.stderr).toContain("not because the hook decided to block");
+    });
+
+    test("F2 an unexpected exit code blocks and keeps the hook's stderr", async () => {
+        const result = await runHooks(failing("echo boom >&2; exit 3"), basicPayload, signal);
+        expect(result!.action).toBe("block");
+        expect(result!.stderr).toContain("exit code 3");
+        expect(result!.stderr).toContain("boom");
+    });
+
+    test("F3 exit 0 still continues and exit 2 still blocks as a decision", async () => {
+        expect((await runHooks(failing("exit 0"), basicPayload, signal))!.action).toBe("continue");
+        const decided = await runHooks(failing("echo no >&2; exit 2"), basicPayload, signal);
+        expect(decided!.action).toBe("block");
+        expect(decided!.stderr).not.toContain("hook failed");
+    });
+
+    test("F4 an abort blocks under onFailure block", async () => {
+        const ctrl = new AbortController();
+        const promise = runHooks(failing("sleep 5"), basicPayload, ctrl.signal);
+        await new Promise((r) => setTimeout(r, 50));
+        ctrl.abort();
+        const result = await promise;
+        expect(result!.action).toBe("block");
+        expect(result!.stderr).toContain("hook failed (aborted)");
+    });
+
+    test("F5 the default still fails open", async () => {
+        const result = await runHooks(
+            [{ type: "command", command: "exit 3" }],
+            basicPayload,
+            signal,
+        );
+        expect(result!.action).toBe("continue");
+    });
+
+    test("F6 YE_MODEL is set from the payload's model", async () => {
+        const result = await runHooks(
+            [{ type: "command", command: "cat > /dev/null; echo $YE_MODEL" }],
+            { ...basicPayload, model: "claude-opus-4-8", context_window: 200_000 },
+            signal,
+        );
+        expect(result!.stdout).toContain("claude-opus-4-8");
+    });
+});

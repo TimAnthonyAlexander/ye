@@ -29,6 +29,12 @@ export type ProviderSort = "price" | "throughput" | "latency";
 //              caught and remembered from the SSE chunk-level `provider` field.
 export type RoutingStrategy = "cheapest" | "fastest" | "latency" | "sticky";
 
+// Reasoning effort for the main chain. Claude (anthropic, dario) sends it as
+// `output_config.effort`, defaulting to "high" when unset; OpenAI native sends
+// it as `reasoning.effort`, defaulting per model size. Each adapter clamps it to
+// the levels the model accepts. OpenRouter keeps its per-model policy.
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface ModelSetting {
     readonly provider: ProviderId;
     readonly model: string;
@@ -41,10 +47,17 @@ export interface ModelSetting {
     // OpenRouter only. Default "cheapest". User-facing routing strategy
     // adjusted via /routing. Ignored when `providerOrder` is explicitly set.
     readonly routing?: RoutingStrategy;
+    readonly effort?: ReasoningEffort;
 }
 
 export interface CompactConfig {
     readonly threshold: number;
+    // Idle compaction: once the interactive session has sat idle this long with
+    // a context estimate at or above the floor, run the /compact summariser so
+    // the next prompt does not pay for a cold cache on a huge prefix. 0 disables.
+    readonly idleMinutes?: number;
+    // Token floor for idle compaction, capped at the compaction trigger.
+    readonly idleMinTokens?: number;
     // Default reply token budget the pipeline asks the model for. Phase 4's
     // Budget Reduction shaper may clamp this down on tight turns.
     readonly defaultMaxTokens?: number;
@@ -110,12 +123,17 @@ export interface PermissionsConfig {
     // commands even under AUTO mode — "rm -rf /", "git push --force", etc.
     // are elevated to prompt. Disable to turn off all heuristic intervention.
     readonly heuristicGating?: boolean;
-    // When true, "allow for the rest of this session" decisions are written
-    // back to the config as rules instead of living only in session memory.
+    // When true (default), "allow for the rest of this session" grants are
+    // written to the session JSONL and restored when the session is resumed.
     readonly persistSessionRules?: boolean;
+    // When true, a call that would raise a permission prompt is denied instead,
+    // with a result telling the model why. Headless runs and subagents behave
+    // this way regardless — nobody is there to answer.
+    readonly denyInsteadOfPrompting?: boolean;
 }
 
 export type WebSearchFallback = "duckduckgo" | "off";
+export type WebSearchBrowser = "auto" | "off";
 
 export interface WebToolsConfig {
     readonly cacheTtlMs?: number;
@@ -126,6 +144,9 @@ export interface WebToolsConfig {
     // When unset, WebFetch's summariser uses the active provider's active model.
     readonly summarizeModel?: string;
     readonly searchFallback?: WebSearchFallback;
+    readonly browser?: WebSearchBrowser;
+    // Forces the headless-browser binary instead of discovering one.
+    readonly browserPath?: string;
 }
 
 export interface GitStatusConfig {
@@ -174,6 +195,7 @@ export interface HookEntry {
     readonly type: "command";
     readonly command: string;
     readonly timeout?: number;
+    readonly onFailure?: "continue" | "block";
 }
 
 export interface MatcherGroup {

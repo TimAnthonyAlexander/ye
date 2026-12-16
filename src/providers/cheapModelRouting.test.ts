@@ -145,12 +145,13 @@ describe("cheapModel unset (regression)", () => {
     test("titles keep the hardcoded per-provider picks", () => {
         const config = makeConfig();
         expect(resolveTitleCall(config, makeProvider("", "openrouter"))?.model).toBe(
-            "~google/gemini-flash-latest",
+            "google/gemini-2.5-flash-lite",
         );
         expect(resolveTitleCall(config, makeProvider("", "anthropic"))?.model).toBe(
-            "claude-haiku-4-5",
+            "claude-haiku-5-5",
         );
-        expect(resolveTitleCall(config, makeProvider("", "openai"))).toBeNull();
+        expect(resolveTitleCall(config, makeProvider("", "openai"))?.model).toBe("gpt-6-luna");
+        expect(resolveTitleCall(config, makeProvider("", "deepseek"))).toBeNull();
     });
 
     test("WebFetch uses the model the caller resolved", async () => {

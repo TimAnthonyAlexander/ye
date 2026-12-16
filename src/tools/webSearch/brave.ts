@@ -1,8 +1,11 @@
 import { checkDomain } from "../webShared/domainGate.ts";
-import type { WebToolsConfig } from "../../config/index.ts";
-import type { SearchResult } from "./duckduckgo.ts";
+import type { ParseOutcome, ResultFilter, SearchResult } from "./duckduckgo.ts";
 
 const ENDPOINT = "https://search.brave.com/search";
+
+export const braveSearchUrl = (query: string): string =>
+    `${ENDPOINT}?q=${encodeURIComponent(query)}&source=web`;
+
 const USER_AGENT =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -20,24 +23,28 @@ const ENTITIES: Record<string, string> = {
 const decodeEntities = (s: string): string =>
     s.replace(/&(amp|lt|gt|quot|nbsp|#39|#x27);/g, (m) => ENTITIES[m] ?? m);
 
-export interface BraveSearchArgs {
+export interface BraveSearchArgs extends ResultFilter {
     readonly query: string;
-    readonly allowedDomains?: readonly string[];
-    readonly blockedDomains?: readonly string[];
     readonly maxBytes: number;
-    readonly limit: number;
-    readonly config?: WebToolsConfig;
     readonly signal: AbortSignal;
 }
 
 // Brave wraps each web result in a div whose class is Svelte-hashed but whose
-// `data-type="web"` attribute is the stable semantic anchor. The first <a> in
-// that block is the destination URL (no redirector — unlike DDG), and the
-// title text is in `class="search-snippet-title"` with a `title=""` attribute
-// that's already entity-encoded but never truncated. Anchoring on these two
-// stable hooks survives Svelte hash rotations between deploys.
-const RESULT_RE =
-    /data-type="web"[\s\S]*?<a[^>]*href="(https?:\/\/[^"]+)"[\s\S]*?\bsearch-snippet-title\b[^>]*title="([^"]+)"/g;
+// `data-type="web"` attribute is the stable semantic anchor. The page is cut at
+// those anchors and each block is read on its own: matching across the whole
+// page once paired a cloaked result's title with the next absolute link on the
+// page, which belonged to a different result. Within a block the first <a> is
+// the destination and the title is the `title=""` attribute of
+// `search-snippet-title`, entity-encoded but never truncated.
+const BLOCK_MARKER = 'data-type="web"';
+const FIRST_HREF_RE = /<a\b[^>]*\bhref="([^"]+)"/;
+const TITLE_RE = /\bsearch-snippet-title\b[^>]*\btitle="([^"]+)"/;
+
+// As of December 2026 Brave "url-cloaks" result links: the href is
+// `/go/v1/<token>` (rewritten client-side to `/go/v1#<token>`), resolvable only
+// through an interactive server exchange per click. No direct URL appears
+// anywhere in the page, so a cloaked result is dropped rather than guessed.
+const CLOAKED_PREFIX = "/go/";
 
 // Cloudflare interstitials and Brave's own bot-challenge page. Any of these in
 // the body means we never reached the result list — surface that distinctly so
@@ -51,10 +58,68 @@ const ANTIBOT_MARKERS = [
     "captcha-bypass",
 ];
 
-export const runBraveSearch = async (
-    a: BraveSearchArgs,
-): Promise<{ ok: true; results: readonly SearchResult[] } | { ok: false; error: string }> => {
-    const url = `${ENDPOINT}?q=${encodeURIComponent(a.query)}&source=web`;
+export const braveStatusError = (status: number): string | null => {
+    if (status === 429 || status === 403) return `brave rate-limited (http ${status})`;
+    if (status < 200 || status > 299) return `brave http ${status}`;
+    return null;
+};
+
+export const parseBraveHtml = (html: string, a: ResultFilter): ParseOutcome => {
+    if (ANTIBOT_MARKERS.some((m) => html.includes(m))) {
+        return { ok: false, error: "brave served an anti-bot challenge page", challenge: true };
+    }
+
+    const results: SearchResult[] = [];
+    const seen = new Set<string>();
+    let cloaked = 0;
+    for (const block of html.split(BLOCK_MARKER).slice(1)) {
+        const rawHref = decodeEntities(FIRST_HREF_RE.exec(block)?.[1] ?? "");
+        if (rawHref.startsWith(CLOAKED_PREFIX)) {
+            cloaked += 1;
+            continue;
+        }
+        if (!/^https?:\/\//.test(rawHref)) continue;
+        const href = rawHref;
+        const title = decodeEntities(TITLE_RE.exec(block)?.[1] ?? "").trim();
+        if (!title) continue;
+
+        let host: string;
+        try {
+            host = new URL(href).hostname;
+        } catch {
+            continue;
+        }
+        const gate = checkDomain({
+            host,
+            ...(a.config ? { config: a.config } : {}),
+            ...(a.allowedDomains ? { allowList: a.allowedDomains } : {}),
+            ...(a.blockedDomains ? { blockList: a.blockedDomains } : {}),
+        });
+        if (!gate.ok) continue;
+
+        if (seen.has(href)) continue;
+        seen.add(href);
+        results.push({ title, url: href });
+        if (results.length >= a.limit) break;
+    }
+
+    if (results.length === 0 && cloaked > 0) {
+        return {
+            ok: false,
+            error: `brave cloaked all ${cloaked} result links behind its /go/v1 redirector`,
+        };
+    }
+    if (results.length === 0) {
+        return {
+            ok: false,
+            error: "brave returned no parseable results — markup may have shifted",
+        };
+    }
+    return { ok: true, results };
+};
+
+export const runBraveSearch = async (a: BraveSearchArgs): Promise<ParseOutcome> => {
+    const url = braveSearchUrl(a.query);
     let res: Response;
     try {
         res = await fetch(url, {
@@ -72,12 +137,8 @@ export const runBraveSearch = async (
         return { ok: false, error: `brave network: ${msg}` };
     }
 
-    if (res.status === 429 || res.status === 403) {
-        return { ok: false, error: `brave rate-limited (http ${res.status})` };
-    }
-    if (!res.ok) {
-        return { ok: false, error: `brave http ${res.status}` };
-    }
+    const statusError = braveStatusError(res.status);
+    if (statusError !== null) return { ok: false, error: statusError };
 
     const reader = res.body?.getReader();
     if (!reader) return { ok: false, error: "brave: empty body" };
@@ -106,43 +167,5 @@ export const runBraveSearch = async (
         offset += c.byteLength;
     }
     const html = new TextDecoder("utf-8", { fatal: false }).decode(merged);
-
-    if (ANTIBOT_MARKERS.some((m) => html.includes(m))) {
-        return { ok: false, error: "brave served an anti-bot challenge page" };
-    }
-
-    const results: SearchResult[] = [];
-    const seen = new Set<string>();
-    for (const m of html.matchAll(RESULT_RE)) {
-        const href = decodeEntities(m[1] ?? "");
-        const title = decodeEntities(m[2] ?? "").trim();
-        if (!href || !title) continue;
-
-        let host: string;
-        try {
-            host = new URL(href).hostname;
-        } catch {
-            continue;
-        }
-        const gate = checkDomain({
-            host,
-            ...(a.config ? { config: a.config } : {}),
-            ...(a.allowedDomains ? { allowList: a.allowedDomains } : {}),
-            ...(a.blockedDomains ? { blockList: a.blockedDomains } : {}),
-        });
-        if (!gate.ok) continue;
-
-        if (seen.has(href)) continue;
-        seen.add(href);
-        results.push({ title, url: href });
-        if (results.length >= a.limit) break;
-    }
-
-    if (results.length === 0) {
-        return {
-            ok: false,
-            error: "brave returned no parseable results — markup may have shifted",
-        };
-    }
-    return { ok: true, results };
+    return parseBraveHtml(html, a);
 };

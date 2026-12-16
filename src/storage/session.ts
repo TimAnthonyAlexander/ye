@@ -1,5 +1,5 @@
 import { appendFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { PermissionRule } from "../config/index.ts";
 import { SESSION_RULE_EVENT } from "../permissions/persist.ts";
 import { getProjectSessionsDir, getSidechainSessionsDir } from "./paths.ts";
@@ -16,13 +16,7 @@ export interface SessionHandle {
     close(): Promise<void>;
 }
 
-const openSessionInDir = async (dir: string): Promise<SessionHandle> => {
-    const sessionId = crypto.randomUUID();
-    await mkdir(dir, { recursive: true });
-    const path = join(dir, `${sessionId}.jsonl`);
-    // Touch the file so consumers can stat it before any event is appended.
-    await appendFile(path, "");
-
+const handleAt = (sessionId: string, path: string): SessionHandle => {
     let closed = false;
 
     return {
@@ -38,6 +32,20 @@ const openSessionInDir = async (dir: string): Promise<SessionHandle> => {
         },
     };
 };
+
+const openSessionInDir = async (dir: string): Promise<SessionHandle> => {
+    const sessionId = crypto.randomUUID();
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${sessionId}.jsonl`);
+    // Touch the file so consumers can stat it before any event is appended.
+    await appendFile(path, "");
+    return handleAt(sessionId, path);
+};
+
+// Append to a transcript that already exists, by path. A resumed subagent keeps
+// writing to its own sidechain, so a second resume replays both runs.
+export const reopenSessionFile = (path: string): SessionHandle =>
+    handleAt(basename(path, ".jsonl"), path);
 
 export const recordSessionRule = (session: SessionHandle, rule: PermissionRule): Promise<void> =>
     session.appendEvent({

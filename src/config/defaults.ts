@@ -31,6 +31,12 @@ export const DEFAULT_CONFIG: Config = {
             baseUrl: "http://localhost:3456",
             apiKeyEnv: "DARIO_API_KEY",
         },
+        // The same proxy serving a ChatGPT plan. The URL is the proxy's root,
+        // like dario's; the provider appends /v1 for the Responses route.
+        "dario-openai": {
+            baseUrl: "http://localhost:3456",
+            apiKeyEnv: "DARIO_API_KEY",
+        },
     },
     defaultModel: {
         provider: "openrouter",
@@ -57,6 +63,7 @@ export const DEFAULT_CONFIG: Config = {
         maxFetchBytes: 10 * 1024 * 1024,
         maxContentChars: 100_000,
         searchFallback: "duckduckgo",
+        browser: "auto",
     },
     recovery: {
         maxRetries: 3,

@@ -6,6 +6,10 @@ mock.module("./isolate/inProcess.ts", () => ({
     runInProcess: async (): Promise<never> => new Promise(() => {}),
 }));
 
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resolveToolAlias } from "../tools/toolAliases.ts";
 import { destroyBackgroundSubagentManager, getBackgroundSubagentManager } from "./background.ts";
 
 // ---------------------------------------------------------------------------
@@ -459,5 +463,133 @@ describe("destroyBackgroundSubagentManager", () => {
 
     test("is a no-op for an unknown sessionId (does not throw)", () => {
         expect(() => destroyBackgroundSubagentManager("never-registered")).not.toThrow();
+    });
+});
+
+// ---------------------------------------------------------------------------
+// message — SendMessage and the transcript composer share this path
+// ---------------------------------------------------------------------------
+
+describe("message", () => {
+    let sid: string;
+    let ctx: ReturnType<typeof makeCtx>;
+
+    beforeEach(() => {
+        sid = uniqueSession();
+        ctx = makeCtx();
+    });
+
+    afterEach(() => {
+        destroyBackgroundSubagentManager(sid);
+    });
+
+    test("M1 a running agent queues the message in its mailbox", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "general", prompt: "go" }, ctx);
+        const result = mgr.message(id, "also check tests", ctx);
+        expect(result).toMatchObject({ ok: true, kind: "queued" });
+        expect(
+            mgr
+                .poll(id)!
+                .mailbox.queued()
+                .map((m) => m.text),
+        ).toEqual(["also check tests"]);
+    });
+
+    test("M2 failed and killed agents are refused with the reason", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const failed = mgr.start({ kind: "general", prompt: "a" }, ctx);
+        mgr.poll(failed)!.status = "failed";
+        mgr.poll(failed)!.error = "provider exploded";
+        const failedResult = mgr.message(failed, "retry", ctx);
+        expect(failedResult.ok).toBe(false);
+        if (!failedResult.ok) expect(failedResult.error).toContain("provider exploded");
+
+        const killed = mgr.start({ kind: "explore", prompt: "b" }, ctx);
+        mgr.kill(killed);
+        const killedResult = mgr.message(killed, "retry", ctx);
+        expect(killedResult.ok).toBe(false);
+        if (!killedResult.ok) expect(killedResult.error).toContain("was stopped");
+    });
+
+    test("M3 a completed agent resumes under the same id from its sidechain", async () => {
+        const dir = await mkdtemp(join(tmpdir(), "ye-resume-"));
+        const path = join(dir, "side.jsonl");
+        await writeFile(
+            path,
+            [
+                JSON.stringify({ type: "user.message", content: "find the bug" }),
+                JSON.stringify({ type: "turn.start", turnIndex: 0 }),
+                JSON.stringify({ type: "model.text", delta: "found it in a.ts" }),
+                "",
+            ].join("\n"),
+        );
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "general", prompt: "find the bug" }, ctx);
+        const task = mgr.poll(id)!;
+        task.status = "completed";
+        task.delivered = true;
+        task.transcriptPath = path;
+        task.turnCount = 3;
+        task.mailbox.close("the subagent already finished");
+
+        const result = mgr.message(id, "now fix it", ctx);
+        expect(result).toMatchObject({ ok: true, kind: "resumed" });
+        expect(task.status as string).toBe("running");
+        expect(task.delivered).toBe(false);
+        expect(task.mailbox.isClosed()).toBe(false);
+        expect(task.items.at(-1)).toMatchObject({ kind: "user", content: "now fix it" });
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    test("M4 an agent that spent its whole turn budget is not resumed", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "general", prompt: "go" }, ctx);
+        const task = mgr.poll(id)!;
+        task.status = "completed";
+        task.delivered = true;
+        task.transcriptPath = "/tmp/none.jsonl";
+        task.turnCount = task.resolved.maxTurns;
+        const result = mgr.message(id, "more", ctx);
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toContain("maxTurns.subagent");
+        expect(task.status).toBe("completed");
+    });
+
+    test("M4b a finished agent whose result is not yet drained is not resumed", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "general", prompt: "go" }, ctx);
+        const task = mgr.poll(id)!;
+        task.status = "completed";
+        task.delivered = false;
+        task.summary = "first result";
+        task.transcriptPath = "/tmp/none.jsonl";
+        const result = mgr.message(id, "more", ctx);
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toContain("not been delivered");
+        expect(task.summary).toBe("first result");
+    });
+
+    test("M5 a kind names a task only while it is unique", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const first = mgr.start({ kind: "explore", prompt: "a" }, ctx);
+        expect(mgr.find("explore")).toBe(mgr.poll(first)!);
+        mgr.start({ kind: "explore", prompt: "b" }, ctx);
+        expect(mgr.find("explore")).toContain("address one by id");
+        expect(mgr.find("nope")).toContain('no background subagent with id or name "nope"');
+    });
+
+    test("M6 TaskStop on a subagent id or unique kind routes to KillAgent", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "verification", prompt: "check" }, ctx);
+        expect(
+            resolveToolAlias({ id: "1", name: "TaskStop", args: { task_id: id } as unknown }, sid),
+        ).toEqual({ id: "1", name: "KillAgent", args: { task_id: id } });
+        expect(
+            resolveToolAlias(
+                { id: "1", name: "TaskStop", args: { name: "verification" } as unknown },
+                sid,
+            ),
+        ).toEqual({ id: "1", name: "KillAgent", args: { task_id: id } });
     });
 });

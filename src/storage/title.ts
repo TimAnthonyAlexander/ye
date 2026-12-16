@@ -1,4 +1,5 @@
 import type { Config } from "../config/index.ts";
+import { discoveredDarioModels } from "../providers/dario/discovery.ts";
 import { tryResolveCheapModel } from "../providers/internalCall.ts";
 import type { Provider } from "../providers/types.ts";
 import type { SessionHandle } from "./session.ts";
@@ -42,17 +43,36 @@ export const sanitizeTitle = (raw: string): string => {
         : stripped;
 };
 
+// A ChatGPT plan lists models per account, so the pick has to come from what
+// dario discovered: a model the seat does not list is refused outright. Luna is
+// the smallest tier; nothing discovered yet, or no Luna, generates no title
+// rather than spending a flagship's plan quota on one.
+const CHATGPT_TITLE_PREFERENCE: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
+
+export const chatGptTitleModel = (discovered: readonly string[]): string | null =>
+    CHATGPT_TITLE_PREFERENCE.find((id) => discovered.includes(id)) ??
+    discovered.find((id) => id.endsWith("-luna")) ??
+    null;
+
 // Map active provider → small, fast model used only for title generation.
-// Returns null when the active provider has no registered cheap option, in
-// which case the caller skips title generation altogether (still safe; the
-// session just falls back to the user-message preview).
+// Each pick is the cheapest model on that provider that can still follow a
+// one-line instruction. On OpenRouter that is Gemini 2.5 Flash Lite
+// ($0.10/$0.40): Haiku 5.5 costs about the same but thinks by default, and
+// OpenRouter's adapter sends no explicit disable, so a 32-token title cap
+// would end inside its reasoning. GPT-6 Luna is priced the same on OpenAI. Null — DeepSeek and Ollama — means the provider has no model cheap
+// enough to be worth a call nobody asked for, so the caller skips generation
+// and the session falls back to its first-message preview.
 export const titleModelFor = (providerId: string): string | null => {
     switch (providerId) {
         case "openrouter":
-            return "~google/gemini-flash-latest";
+            return "google/gemini-2.5-flash-lite";
         case "anthropic":
         case "dario":
-            return "claude-haiku-4-5";
+            return "claude-haiku-5-5";
+        case "openai":
+            return "gpt-6-luna";
+        case "dario-openai":
+            return chatGptTitleModel(discoveredDarioModels("chatgpt"));
         default:
             return null;
     }

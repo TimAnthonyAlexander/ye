@@ -1,4 +1,17 @@
+// gpt-5.6 windows are not published anywhere Ye can read; 512K matches gpt-5.5,
+// the model they replace. A model that turns out smaller surfaces as
+// prompt_too_long, which recovery answers by compacting. Shut-down ids stay so
+// a resumed session on one still sizes its window.
 export const OPENAI_CONTEXT_SIZES: Readonly<Record<string, number>> = {
+    "gpt-6.3-astra": 1_050_000,
+    "gpt-6.2-astra": 1_050_000,
+    "gpt-6.2-sol": 1_050_000,
+    "gpt-6.1-sol": 1_050_000,
+    "gpt-6.1-terra": 1_050_000,
+    "gpt-6-luna": 1_050_000,
+    "gpt-5.6-sol": 512_000,
+    "gpt-5.6-terra": 512_000,
+    "gpt-5.6-luna": 512_000,
     "gpt-4.1": 128_000,
     "gpt-4.1-mini": 128_000,
     "gpt-4.1-nano": 128_000,
@@ -16,6 +29,7 @@ export const OPENAI_CONTEXT_SIZES: Readonly<Record<string, number>> = {
     "gpt-5.2-codex": 400_000,
     "gpt-5.3-codex": 512_000,
     "gpt-5.4": 512_000,
+    "gpt-5.4-mini": 400_000,
     "gpt-5.5": 512_000,
     "gpt-5.5-pro": 1_500_000,
     "gpt-5-codex-mini": 128_000,

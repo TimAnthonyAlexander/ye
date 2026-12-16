@@ -29,9 +29,11 @@ export type {
     ProviderConfig,
     ProviderId,
     ProviderSort,
+    ReasoningEffort,
     RecoveryConfig,
     RecoveryFallbackModel,
     RoutingStrategy,
+    WebSearchBrowser,
     WebSearchFallback,
     WebToolsConfig,
 } from "./types.ts";

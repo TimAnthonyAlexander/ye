@@ -64,6 +64,14 @@ const MB = 1024 * 1024;
 
 export const CONFIG_FIELDS: readonly ConfigField[] = [
     {
+        path: "defaultModel.effort",
+        section: "model",
+        label: "effort",
+        description:
+            "Reasoning effort for Claude and OpenAI. Unset: high on Claude, per-model on OpenAI.",
+        spec: options("low", "medium", "high", "xhigh", "max"),
+    },
+    {
         path: "defaultModel.routing",
         section: "model",
         label: "routing",
@@ -110,6 +118,15 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Replay session grants when a session is resumed.",
         spec: bool(),
         defaultValue: true,
+    },
+
+    {
+        path: "permissions.denyInsteadOfPrompting",
+        section: "permissions",
+        label: "denyInsteadOfPrompting",
+        description: "Deny a call that would prompt, and tell the model why.",
+        spec: bool(),
+        defaultValue: false,
     },
 
     {
@@ -207,6 +224,22 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Recent messages context collapse keeps verbatim.",
         spec: int(1, 64, 1),
         defaultValue: 12,
+    },
+    {
+        path: "compact.idleMinutes",
+        section: "compact",
+        label: "idleMinutes",
+        description: "Compact a large context after this many idle minutes. 0 disables.",
+        spec: int(0, 1440, 1),
+        defaultValue: 54,
+    },
+    {
+        path: "compact.idleMinTokens",
+        section: "compact",
+        label: "idleMinTokens",
+        description: "Context size idle compaction needs, capped at the compaction trigger.",
+        spec: int(10_000, 2_000_000, 10_000),
+        defaultValue: 200_000,
     },
 
     {
@@ -353,6 +386,21 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Engine used when the provider has no server-side search.",
         spec: options("duckduckgo", "off"),
         defaultValue: "duckduckgo",
+    },
+    {
+        path: "webTools.browser",
+        section: "webTools",
+        label: "browser",
+        description: "Search through a headless Chrome-family browser when one is installed.",
+        spec: options("auto", "off"),
+        defaultValue: "auto",
+    },
+    {
+        path: "webTools.browserPath",
+        section: "webTools",
+        label: "browserPath",
+        description: "Browser binary to use instead of discovering one.",
+        spec: str(),
     },
     {
         path: "webTools.summarizeModel",

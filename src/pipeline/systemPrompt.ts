@@ -14,7 +14,7 @@ export interface SystemPromptEnv {
     //   - any model whose name contains a "mini" or "nano" segment
     //     (e.g. gpt-5.1-codex-mini, gpt-5.4-nano) — see providers/modelTier.ts.
     // OpenAI-specific persistence wording is appended to either variant when
-    // env.providerId === "openai".
+    // the provider is OpenAI or a ChatGPT plan (openai, dario-openai).
     readonly providerId: string;
     // User-supplied PLAN-mode planning style (from .ye/plan.md or ~/.ye/plan.md).
     // When non-empty, PLAN swaps its fixed template for a skeleton that keeps
@@ -376,6 +376,8 @@ Schema:
 - \`glob\` (string, optional) — path glob filter, e.g. \`"*.tsx"\`
 - \`case_insensitive\` (boolean, optional) — ripgrep \`-i\`
 - \`multiline\` (boolean, optional) — let the pattern span lines (\`-U --multiline-dotall\`); needs \`rg\`
+- \`head_limit\` (integer, optional) — return at most this many output lines
+- \`offset\` (integer, optional) — skip this many output lines first; with \`head_limit\`, pages through long results
 
 Notes:
 - Falls back to a built-in scanner when \`rg\` is missing. The fallback is line-based, so \`multiline\` returns an error there rather than silently matching nothing.
@@ -557,6 +559,36 @@ Notes:
 - Has no effect on already-completed tasks.
 - KillAgent is state-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
 
+## SendMessage
+
+Sends a follow-up to a background subagent. A running one reads it at the start of its next turn. One that already **completed** is resumed: it continues from its own earlier conversation with your message as the next prompt, under the same id, and its new result is delivered to you exactly like the first. Prefer this to a fresh subagent when the follow-up builds on work it already did.
+
+Schema:
+- \`to\` (string, required) — the subagent id (e.g. \`"subagent-1"\`), or its kind when only one subagent of that kind has run
+- \`message\` (string, required)
+- \`summary\` (string, optional) — a 5-10 word preview
+
+Notes:
+- A failed or stopped subagent cannot be resumed; start a fresh one. The subagent's turn budget covers all its runs together, so one that used it up is refused.
+- After sending, end your turn as you would after Task — the result wakes you.
+- Unavailable inside a subagent. State-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
+
+## ScheduleWakeup
+
+Paces your own loop: the conversation resumes after a delay with your reason in a \`<system-reminder>\`, instead of you waiting now. For work you will check again later — a deploy settling, a CI run, a long job — where a cheap shell condition (Monitor) does not fit.
+
+Schema:
+- \`delaySeconds\` (number) — 60 to 3600 (at most 300 in a headless run)
+- \`reason\` (string) — what you will do when woken
+- \`prompt\` (string, optional) — the instruction for that iteration
+- \`stop\` (boolean, optional) — cancel the pending wakeup and end the loop
+
+Notes:
+- One wakeup is pending at a time: a new call replaces it. To keep looping, call it again at the end of each iteration; to stop, don't (or pass \`stop: true\`).
+- A message from the user, Ctrl+C, or \`/clear\` cancels it.
+- After scheduling, END YOUR TURN.
+- Read-only (it schedules a nudge and nothing else): auto-allowed in NORMAL, blocked in PLAN. Main conversation only.
+
 ## Monitor
 
 Waits on state you do not own — a remote job, a CI run, a file appearing, a wall-clock time. Returns immediately with an id (e.g. \`monitor-1\`) and wakes you with a \`<system-reminder>\` exactly like a background bash task or subagent, so the shape is the same: start it, then end your turn.
@@ -701,7 +733,7 @@ Hooks are shell commands the user can configure to fire on specific events. They
 
 ## How hooks work
 
-Each hook is a shell command invoked via \`sh -c\`. The event payload is piped as JSON on stdin. Env vars \`YE_EVENT\`, \`YE_TOOL_NAME\`, \`YE_PROJECT_DIR\`, and \`YE_FILE_PATHS\` (space-separated, PostToolUse only) are also set.
+Each hook is a shell command invoked via \`sh -c\`. The event payload is piped as JSON on stdin; tool events also carry \`model\` and \`context_window\`. Env vars \`YE_EVENT\`, \`YE_TOOL_NAME\`, \`YE_PROJECT_DIR\`, \`YE_MODEL\` (tool events), and \`YE_FILE_PATHS\` (space-separated, PostToolUse only) are also set.
 
 Exit codes:
 - \`0\` — success. stdout is collected (injected as context for UserPromptSubmit; discarded for other events).
@@ -709,6 +741,8 @@ Exit codes:
 - Any other non-zero — non-blocking error. stderr is logged but execution proceeds.
 
 Default timeout: 60 seconds. Configurable per-hook with \`"timeout": <seconds>\`.
+
+\`"onFailure": "block"\` on a hook makes a hook that fails to start, times out, or exits with anything but 0 or 2 block the action instead of letting it through (default \`"continue"\`). Use it for safety hooks on PreToolUse, UserPromptSubmit and PreCompact — the only events that can block. The block reason says the hook failed, not that it decided.
 
 ## Event reference
 
@@ -911,11 +945,17 @@ Re-fetches the final summary of a background subagent you already know finished,
 ## KillAgent { task_id }
 Stops a running background subagent. No effect on already-completed tasks. Prompted in NORMAL.
 
+## SendMessage { to, message, summary? }
+Follow-up to a background subagent by id. A running one reads it next turn; a COMPLETED one is resumed from its own conversation under the same id and its new result wakes you like the first. Failed or stopped ones cannot be resumed. End your turn after sending. Prompted in NORMAL.
+
+## ScheduleWakeup { delaySeconds, reason, prompt?, stop? }
+Resume this conversation after 60-3600s with \`reason\` in a \`<system-reminder>\`, for work you will check again later. One pending at a time (a new call replaces it; \`stop: true\` cancels); a user message cancels it. End your turn after scheduling. Read-only.
+
 ## Monitor { reason, condition?, capture?, at?, intervalSec?, giveUpAfterSec? }
 Waits on state you do NOT own — a job on a remote host, a CI run, a file appearing, a clock time — which nothing else will ever wake you for. \`condition\` is shell, polled every \`intervalSec\` (default 30, floor 5): exit 0 = met, 1 = not yet, anything else = broken. \`at\` is an ISO 8601 timestamp or \`"HH:MM"\`; \`at\` and \`condition\` combine as OR. \`capture\` runs once when met and its stdout comes back to you, so keep \`condition\` quiet (\`grep -q\`) and put the payload there. Returns an id immediately and wakes you with a \`<system-reminder>\` — start it and END YOUR TURN. **This is what you use instead of an \`echo\`/\`sleep\` loop.** The condition runs unattended, possibly hundreds of times, so it must be cheap and side-effect-free — approving the monitor approves every future poll. Outcomes: \`condition_met\`, \`time_reached\`, \`gave_up\` (default after 86400s — means the condition was never seen true, NOT that the thing failed), \`broken\`, \`killed\`. Monitors die with the session. \`KillMonitor { monitor_id }\` stops one. Prompted in NORMAL.
 
-## Grep { pattern, path?, output_mode?, type?, glob?, case_insensitive?, multiline? }
-Ripgrep regex. \`output_mode\`: \`"content"\` (default), \`"files_with_matches"\`, \`"count"\`. Exit 1 = no matches (not error). Read-only.
+## Grep { pattern, path?, output_mode?, type?, glob?, case_insensitive?, multiline?, head_limit?, offset? }
+Ripgrep regex. \`output_mode\`: \`"content"\` (default), \`"files_with_matches"\`, \`"count"\`. \`head_limit\`/\`offset\` page output lines. Exit 1 = no matches (not error). Read-only.
 
 ## Glob { pattern, path? }
 Match files by glob (e.g. \`"**/*.ts"\`). Returns up to 200 absolute paths sorted by mtime descending. Read-only.
@@ -959,8 +999,12 @@ You are an agent. Keep going until the user's request is fully resolved before e
 
 "Resolved" means what the user asked for. If they asked a question ("how can we…", "could we…"), it is resolved by a good answer — never by an implementation they did not request. This block says don't stop early; it does not authorize unrequested file changes.`;
 
+// GPT models on a ChatGPT plan stop early the same way they do on the API.
+const isOpenAIFamily = (providerId: string): boolean =>
+    providerId === "openai" || providerId === "dario-openai";
+
 export const buildSmallSystemPrompt = (env: SystemPromptEnv): string => {
-    const persistenceApplies = env.providerId === "openai" && env.mode !== "PLAN";
+    const persistenceApplies = isOpenAIFamily(env.providerId) && env.mode !== "PLAN";
     const blocks = [
         SMALL_HEADER,
         SMALL_OUTPUT_BLOCK,
@@ -995,7 +1039,7 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     // overwhelms small models — instruction salience drops, and the
     // OpenAI-only persistence directive in particular benefits from a less
     // crowded context. buildSmallSystemPrompt appends that directive itself
-    // when env.providerId === "openai".
+    // for openai and dario-openai.
     if (env.providerId === "ollama" || isSmallModel(env.model)) {
         return buildSmallSystemPrompt(env);
     }
@@ -1016,7 +1060,7 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     ];
     // PLAN is conversational — the model is supposed to close turns on text.
     // Persistence + Finalize only apply in NORMAL/AUTO.
-    if (env.providerId === "openai" && env.mode !== "PLAN") {
+    if (isOpenAIFamily(env.providerId) && env.mode !== "PLAN") {
         blocks.push(PERSISTENCE_BLOCK_OPENAI);
     }
     return blocks.join("\n\n");

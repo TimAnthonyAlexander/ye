@@ -14,6 +14,7 @@ import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 const toolMap = new Map<string, Tool>();
 let decideFn: (ctx: DecideContext) => Decision = () => ({ kind: "allow" });
 let hookResult: { blocked: boolean; reason?: string } = { blocked: false };
+const hookCalls: Array<{ event: string; extra: Record<string, unknown> }> = [];
 
 // ---------------------------------------------------------------------------
 // Mocks — hoisted by bun so they take effect before the SUT is imported.
@@ -48,7 +49,10 @@ mock.module("../tools/index.ts", () => ({
 // the real `decide` in permissions/decide.test.ts.
 
 mock.module("../hooks/index.ts", () => ({
-    runEventHooks: async () => hookResult,
+    runEventHooks: async (_config: unknown, event: string, extra: Record<string, unknown>) => {
+        hookCalls.push({ event, extra });
+        return hookResult;
+    },
 }));
 
 // ---------------------------------------------------------------------------
@@ -171,6 +175,7 @@ beforeEach(() => {
     toolMap.clear();
     decideFn = () => ({ kind: "allow" });
     hookResult = { blocked: false };
+    hookCalls.length = 0;
     session = mkSession();
 });
 
@@ -573,6 +578,72 @@ describe("permission gate — prompt", () => {
 // ===========================================================================
 // Sequential loop — unknown tool
 // ===========================================================================
+
+describe("permission gate — nobody to prompt", () => {
+    const runWouldPrompt = async (
+        state: SessionState,
+        config?: Record<string, unknown>,
+    ): Promise<Event[]> => {
+        decideFn = () => ({ kind: "prompt" });
+        let executed = false;
+        toolMap.set(
+            "prompt_tool",
+            mkTool({
+                name: "prompt_tool",
+                execute: async () => {
+                    executed = true;
+                    return { ok: true, value: "ran" };
+                },
+            }),
+        );
+        const base = baseDeps({ toolCalls: [mkCall("np1", "prompt_tool")], state });
+        const deps = config ? { ...base, config: { ...base.config, ...config } } : base;
+        const { events } = await collect(executeToolCalls(deps as typeof base));
+        expect(executed).toBe(false);
+        return events;
+    };
+
+    const denial = (events: readonly Event[]): string => {
+        const end = events.find((e) => e.type === "tool.end") as
+            | (Event & { result: ToolResult })
+            | undefined;
+        expect(end?.result.ok).toBe(false);
+        return end && !end.result.ok ? end.result.error : "";
+    };
+
+    test("NP1 denyInsteadOfPrompting denies without raising a prompt, and says why", async () => {
+        const events = await runWouldPrompt(mkState({ mode: "NORMAL" }), {
+            permissions: { defaultMode: "NORMAL", rules: [], denyInsteadOfPrompting: true },
+        });
+        expect(events.some((e) => e.type === "permission.prompt")).toBe(false);
+        const error = denial(events);
+        expect(error).toContain("denyInsteadOfPrompting");
+        expect(error).toContain("did not see or refuse it");
+    });
+
+    test("NP2 headless denies a would-prompt call itself, never as the user's decision", async () => {
+        const events = await runWouldPrompt(mkState({ headless: true }));
+        expect(events.some((e) => e.type === "permission.prompt")).toBe(false);
+        const error = denial(events);
+        expect(error).toContain("non-interactive");
+        expect(error).not.toBe("User denied this action.");
+    });
+
+    test("NP3 a subagent denies a would-prompt call the same way", async () => {
+        const events = await runWouldPrompt(mkState({ parentSessionId: "parent" }));
+        expect(events.some((e) => e.type === "permission.prompt")).toBe(false);
+        expect(denial(events)).toContain("subagents cannot raise permission prompts");
+    });
+
+    test("NP4 hooks get the model and context window on tool events", async () => {
+        toolMap.set("plain", mkTool({ name: "plain" }));
+        await collect(executeToolCalls(baseDeps({ toolCalls: [mkCall("h1", "plain")] })));
+        const pre = hookCalls.find((c) => c.event === "PreToolUse");
+        expect(pre?.extra).toMatchObject({ model: "stub-model", context_window: 100_000 });
+        const post = hookCalls.find((c) => c.event === "PostToolUse");
+        expect(post?.extra).toMatchObject({ model: "stub-model", context_window: 100_000 });
+    });
+});
 
 describe("unknown tool", () => {
     test("yields tool.start/end with unknownToolError when getTool returns undefined", async () => {

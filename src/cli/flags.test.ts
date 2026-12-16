@@ -109,17 +109,25 @@ describe("parseFlags", () => {
     });
 
     test("--provider accepts every known id", () => {
-        for (const id of ["openrouter", "anthropic", "openai", "deepseek", "ollama", "dario"]) {
+        for (const id of [
+            "openrouter",
+            "anthropic",
+            "openai",
+            "deepseek",
+            "ollama",
+            "dario",
+            "dario-openai",
+        ]) {
             expect(ok(["--provider", id]).provider).toBe(id);
         }
     });
 
     test("--provider rejects missing and unknown values with the valid list", () => {
         expect(err(["--provider"])).toBe(
-            "ye: --provider requires openrouter, anthropic, openai, deepseek, ollama, dario",
+            "ye: --provider requires openrouter, anthropic, openai, deepseek, ollama, dario, dario-openai",
         );
         expect(err(["--provider", "gemini"])).toBe(
-            'ye: unknown provider "gemini" — must be openrouter, anthropic, openai, deepseek, ollama, dario',
+            'ye: unknown provider "gemini" — must be openrouter, anthropic, openai, deepseek, ollama, dario, dario-openai',
         );
         expect(err(["--provider", "OpenAI"])).toContain('unknown provider "OpenAI"');
     });

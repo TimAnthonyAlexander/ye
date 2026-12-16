@@ -25,6 +25,11 @@ export const formatShaperNotice = (event: ShaperEvent): string =>
         ? `${SHAPER_GLYPH} ${event.name} · freed ~${formatTokens(event.tokensFreed)} tokens`
         : `${SHAPER_GLYPH} ${event.name}`;
 
+// Idle compaction has no turn to hang a shaper.applied event on, so it gets its
+// own line in the same voice, saying why it ran while nobody was typing.
+export const formatIdleCompactNotice = (tokensFreed: number, idleMinutes: number): string =>
+    `${SHAPER_GLYPH} idle compact after ${idleMinutes}m · freed ~${formatTokens(Math.max(0, tokensFreed))} tokens`;
+
 const KIND_LABELS: Readonly<Record<string, string>> = {
     rate_limit: "rate limited",
     overloaded: "overloaded",
@@ -33,6 +38,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
     stream_error: "stream interrupted",
     max_tokens_invalid: "reply budget rejected",
     prompt_too_long: "prompt too long",
+    refusal: "declined",
 };
 
 const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind.replace(/_/g, " ");
@@ -46,6 +52,10 @@ export const formatRetryNotice = (event: RetryEvent, limits: RetryLimits): strin
     if (event.action === "fallback_model") {
         const target =
             event.provider && event.model ? `${event.provider}/${event.model}` : "the backup model";
+        if (event.kind === "refusal") return `${RETRY_GLYPH} declined · ${target} answered instead`;
+        if (event.kind === "pool_fallback") {
+            return `${RETRY_GLYPH} dario pool drained · ${target} answered instead`;
+        }
         return `${RETRY_GLYPH} fell back to ${target}`;
     }
     const label = kindLabel(event.kind);

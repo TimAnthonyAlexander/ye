@@ -1,4 +1,5 @@
 import { formatK, formatUsd } from "../components/statusBar.tsx";
+import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
 import {
     billableInputTokens,
@@ -60,11 +61,15 @@ export const CostCommand: SlashCommand = {
         // Subscription turns are recorded with no cost at all, so they land as
         // $0.00 here. That is true — the marginal per-token cost is zero — but
         // a screen of zeros reads like broken accounting without saying why.
-        if (ctx.providerId === DARIO_PROVIDER_ID) {
+        if (ctx.providerId === DARIO_PROVIDER_ID || ctx.providerId === DARIO_OPENAI_PROVIDER_ID) {
+            const [label, plan] =
+                ctx.providerId === DARIO_PROVIDER_ID
+                    ? ["Anthropic (Subscription)", "Claude"]
+                    : ["ChatGPT (Subscription)", "ChatGPT"];
             lines.push(
                 "",
-                "Anthropic (Subscription) turns are not billed per token — they draw on your",
-                "Claude plan, so they contribute $0.00 to these totals.",
+                `${label} turns are not billed per token — they draw on your`,
+                `${plan} plan, so they contribute $0.00 to these totals.`,
             );
         }
 

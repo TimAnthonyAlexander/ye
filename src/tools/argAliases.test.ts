@@ -67,4 +67,43 @@ describe("applyArgAliases", () => {
         applyArgAliases(input);
         expect(input.args).toEqual({ file_path: "/a.ts" });
     });
+
+    test("A8 folds Claude Code's Monitor shape onto ours", () => {
+        expect(
+            applyArgAliases(
+                call("Monitor", {
+                    command: "gh run view 1 --json status | grep -q completed",
+                    description: "CI run finishes",
+                }),
+            ).args,
+        ).toEqual({
+            condition: "gh run view 1 --json status | grep -q completed",
+            reason: "CI run finishes",
+        });
+    });
+
+    test("A9 converts timeout_ms to giveUpAfterSec, rounding up", () => {
+        expect(applyArgAliases(call("Monitor", { timeout_ms: 300_000 })).args).toEqual({
+            giveUpAfterSec: 300,
+        });
+        expect(applyArgAliases(call("Monitor", { timeout_ms: "1500" })).args).toEqual({
+            giveUpAfterSec: 2,
+        });
+        expect(
+            applyArgAliases(call("Monitor", { timeout_ms: 300_000, giveUpAfterSec: 60 })).args,
+        ).toEqual({ timeout_ms: 300_000, giveUpAfterSec: 60 });
+    });
+
+    test("A10 leaves an unconvertible timeout_ms for validation to reject", () => {
+        expect(applyArgAliases(call("Monitor", { timeout_ms: "soon" })).args).toEqual({
+            giveUpAfterSec: "soon",
+        });
+    });
+
+    test("A11 folds Grep's retired include onto glob", () => {
+        expect(applyArgAliases(call("Grep", { pattern: "x", include: "*.ts" })).args).toEqual({
+            pattern: "x",
+            glob: "*.ts",
+        });
+    });
 });

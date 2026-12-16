@@ -1,6 +1,11 @@
 import type { Config } from "../config/index.ts";
 import { runEventHooks } from "../hooks/index.ts";
-import { decide, USER_DENIED } from "../permissions/index.ts";
+import {
+    decide,
+    promptUnavailableDenial,
+    USER_DENIED,
+    type PromptUnavailableReason,
+} from "../permissions/index.ts";
 import type {
     PermissionPromptPayload,
     PromptReason,
@@ -28,6 +33,20 @@ import { recordDenial, resetDenialTrail, type SessionState } from "./state.ts";
 const isToolReadOnly = (toolName: string): boolean => {
     const t = getTool(toolName);
     return Boolean(t?.annotations.readOnlyHint);
+};
+
+// Where no human can answer a prompt, a would-prompt decision is a deny decided
+// here, once, with a message that says so — not a prompt event that the
+// headless pump and the subagent isolate each answer "deny" to, which the model
+// then read as the user refusing.
+export const promptUnavailable = (
+    config: Config,
+    state: SessionState,
+): PromptUnavailableReason | null => {
+    if (state.parentSessionId !== undefined) return "subagent";
+    if (state.headless) return "headless";
+    if (config.permissions?.denyInsteadOfPrompting === true) return "config";
+    return null;
 };
 
 export interface ExecuteToolCallsDeps {
@@ -112,6 +131,8 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                             tool_name: call.name,
                             tool_args: call.args,
                             project_dir: state.projectRoot,
+                            model: activeModel,
+                            context_window: state.contextWindow,
                         },
                         signal,
                     );
@@ -209,6 +230,8 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                         tool_args: call.args,
                         ...(filePaths.length > 0 ? { file_paths: filePaths } : {}),
                         project_dir: state.projectRoot,
+                        model: activeModel,
+                        context_window: state.contextWindow,
                     },
                     signal,
                 );
@@ -222,13 +245,19 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
             continue;
         }
         const toolCall: ToolCall = { id: call.id, name: call.name, args: call.args };
-        const decision = decideImpl({
+        const gateDecision = decideImpl({
             toolCall,
             mode: state.mode,
             rules: [...(config.permissions?.rules ?? []), ...state.sessionRules],
             isReadOnly: isToolReadOnly(call.name),
             heuristicGating: config.permissions?.heuristicGating,
         });
+
+        const noPrompt = gateDecision.kind === "prompt" ? promptUnavailable(config, state) : null;
+        const decision =
+            noPrompt === null
+                ? gateDecision
+                : { kind: "deny" as const, message: promptUnavailableDenial(noPrompt) };
 
         let allowed = decision.kind === "allow";
 
@@ -342,6 +371,8 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 tool_name: call.name,
                 tool_args: call.args,
                 project_dir: state.projectRoot,
+                model: activeModel,
+                context_window: state.contextWindow,
             },
             signal,
         );
@@ -492,6 +523,8 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                     tool_args: call.args,
                     ...(filePaths.length > 0 ? { file_paths: filePaths } : {}),
                     project_dir: state.projectRoot,
+                    model: activeModel,
+                    context_window: state.contextWindow,
                 },
                 signal,
             );

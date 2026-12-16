@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Config } from "../../config/index.ts";
 import type { Provider } from "../../providers/index.ts";
 import type { ToolContext } from "../types.ts";
+import { destroyBackgroundManager, getBackgroundManager } from "../bash/background.ts";
 import { ReadTool } from "./index.ts";
 
 const stubProvider: Provider = {
@@ -242,5 +243,31 @@ describe("ReadTool", () => {
             expect(lines[0]).toBe(`<read path="${path}" lines="1" range="1-1">`);
             expect(lines[1]).toBe("     1\t");
         }
+    });
+});
+
+describe("ReadTool — a background id instead of a path", () => {
+    test("RB1 reading a background shell's id points at BashOutput", async () => {
+        const sid = "read-bg-hint-session";
+        const id = getBackgroundManager(sid).start("sleep 30", workDir, 60_000, "tc");
+        try {
+            const r = await ReadTool.execute(
+                { path: join(workDir, id) },
+                makeCtx({ sessionId: sid }),
+            );
+            expect(r.ok).toBe(false);
+            if (!r.ok) {
+                expect(r.error).toContain("is a background shell, not a file");
+                expect(r.error).toContain("BashOutput");
+            }
+        } finally {
+            destroyBackgroundManager(sid);
+        }
+    });
+
+    test("RB2 an ordinary missing file is still file not found", async () => {
+        const r = await ReadTool.execute({ path: join(workDir, "bash-77") }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("file not found");
     });
 });

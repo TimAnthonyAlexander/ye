@@ -88,6 +88,34 @@ describe("custom agents", () => {
         expect(resolved.systemPrompt).toContain(root);
     });
 
+    test("effort passes through and a custom agent gets the notes unless omitClaudeMd", async () => {
+        await writeAgent(
+            projectAgentsDir(),
+            "fast",
+            agentFile(
+                ["name: fast", "description: Quick look.", "effort: low"].join("\n"),
+                "Be quick.",
+            ),
+        );
+        await writeAgent(
+            projectAgentsDir(),
+            "lean",
+            agentFile(
+                ["name: lean", "description: No notes.", "omitClaudeMd: true", "effort: huge"].join(
+                    "\n",
+                ),
+                "Stay lean.",
+            ),
+        );
+        const fast = resolveAgent({ kind: "fast", prompt: "go" }, root, 25);
+        expect(fast.effort).toBe("low");
+        expect(fast.includeNotes).toBe(true);
+        const lean = resolveAgent({ kind: "lean", prompt: "go" }, root, 25);
+        expect(lean.effort).toBeUndefined();
+        expect(lean.includeNotes).toBe(false);
+        expect(resolveAgent({ kind: "general", prompt: "go" }, root, 25).includeNotes).toBe(false);
+    });
+
     test("the .ye project dir beats the .claude project dir on a name conflict", async () => {
         await writeAgent(
             join(root, ".claude", "agents"),

@@ -36,6 +36,11 @@ In-process is enough for most tasks. Worktree-mode is the right call when an age
 2. Storage opens a *sidechain* JSONL: `~/.ye/projects/<hash>/sessions/<parentId>/sidechains/<subId>.jsonl`.
 3. A new pipeline runs with the subagent's own settings, tools, context, and abort signal.
 4. On completion: subagent returns a single string (its final assistant text). The parent gets that string as the `Task` tool result. **Full subagent history never enters parent context.** This is the whole point.
+5. Resume: `SendMessage {to, message}` to a background subagent that already completed replays its sidechain into history, appends the message, and runs it again in the background under the same id, appending to the same sidechain. The turn budget (`maxTurns.subagent`, clamped per kind) spans every run. Failed and stopped agents are refused. The transcript composer takes the same path, so the user can resume one too. A running agent gets the message in its mailbox instead.
+
+Custom agent frontmatter also honours `effort` (low…max, overrides `defaultModel.effort` for that agent) and `omitClaudeMd`. Custom agents get the project notes hierarchy (`CLAUDE.md` / `YE.md` / `AGENTS.md`) appended to their prompt, as Claude Code's do; `omitClaudeMd: true` skips it. Built-in kinds never get notes.
+
+A subagent never raises a permission prompt: a would-prompt call is denied with a result saying no one could be asked (see PERMISSIONS.md).
 
 ## Coordination
 
@@ -43,7 +48,7 @@ When (Phase 5) we have multiple subagents in flight, file-locking via POSIX `flo
 
 ## Recursion guard
 
-Subagents cannot spawn subagents in Phase 2. Stays simple, prevents loops. Phase 5 may relax this with an explicit depth budget (max 2 levels).
+Subagents cannot spawn subagents, message them (`SendMessage`), or schedule wakeups (`ScheduleWakeup`) — each tool refuses without the parent-only `subagentContext`. Stays simple, prevents loops. Phase 5 may relax this with an explicit depth budget (max 2 levels).
 
 ## SkillTool vs Subagent (the cost line)
 

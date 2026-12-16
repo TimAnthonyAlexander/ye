@@ -56,11 +56,16 @@ export interface AssembleInput {
 
 // Step 3: build the messages array sent to the model.
 // Parent: full system prompt + project notes hierarchy + auto-memory selection.
-// Subagent: honor `systemPromptOverride` exactly (no notes, no memory) so the
-// subagent gets exactly the role/tool framing its kind specifies.
+// Subagent: honor `systemPromptOverride` (never auto-memory) so the subagent
+// gets exactly the role/tool framing its kind specifies. A custom agent also
+// gets the notes hierarchy unless its file opts out with `omitClaudeMd`.
 export const assemble = async ({ state, model, providerId }: AssembleInput): Promise<Message[]> => {
     if (state.systemPromptOverride) {
-        return [{ role: "system", content: state.systemPromptOverride }, ...state.history];
+        const notes = state.includeNotes ? await buildNotesBlock(state.projectRoot) : null;
+        const content = notes
+            ? `${state.systemPromptOverride}\n\n${notes}`
+            : state.systemPromptOverride;
+        return [{ role: "system", content }, ...state.history];
     }
 
     const username = safeUsername();

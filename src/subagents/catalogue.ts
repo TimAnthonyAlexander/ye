@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../config/index.ts";
 import type { Message } from "../providers/index.ts";
 import { loadCustomAgents } from "./custom/load.ts";
 import { copyForkHistory } from "./forkSeed.ts";
@@ -24,6 +25,8 @@ export interface AgentEntry {
     readonly path: string | null;
     readonly model?: string;
     readonly body?: string;
+    readonly effort?: ReasoningEffort;
+    readonly omitClaudeMd?: boolean;
 }
 
 export interface AgentCatalogue {
@@ -100,6 +103,8 @@ export const buildAgentCatalogue = (projectRoot: string): AgentCatalogue => {
             turnsLabel: String(agent.maxTurns ?? generalTurnBudget),
             path: agent.path,
             ...(agent.model !== undefined ? { model: agent.model } : {}),
+            ...(agent.effort !== undefined ? { effort: agent.effort } : {}),
+            ...(agent.omitClaudeMd !== undefined ? { omitClaudeMd: agent.omitClaudeMd } : {}),
             body: agent.body,
         });
     }
@@ -168,6 +173,12 @@ export interface ResolvedAgent {
     readonly userPrompt: string;
     readonly seedHistory: readonly Message[];
     readonly model?: string;
+    readonly effort?: ReasoningEffort;
+    // Custom agents get the project notes hierarchy appended to their prompt, as
+    // Claude Code's do, unless the file sets `omitClaudeMd`. Built-ins never do:
+    // their prompts are written to stand alone, and the notes are the biggest
+    // single block a subagent would otherwise pay for on every turn.
+    readonly includeNotes: boolean;
 }
 
 export const resolveAgent = (
@@ -185,13 +196,16 @@ export const resolveAgent = (
         maxTurns: Math.min(entry.maxTurns, subagentBudget),
         userPrompt: spec.prompt,
         seedHistory: [] as readonly Message[],
+        includeNotes: false,
     };
 
     if (entry.source !== "builtin") {
         return {
             ...base,
             systemPrompt: buildCustomAgentPrompt(entry.body ?? "", cwd, entry.tools),
+            includeNotes: entry.omitClaudeMd !== true,
             ...(entry.model !== undefined ? { model: entry.model } : {}),
+            ...(entry.effort !== undefined ? { effort: entry.effort } : {}),
         };
     }
 

@@ -1,14 +1,15 @@
-import type { Config, ProviderSort, RoutingStrategy } from "../config/index.ts";
+import type { Config, ProviderSort, ReasoningEffort, RoutingStrategy } from "../config/index.ts";
 import type { SessionState } from "./state.ts";
 
-// providerOptions object built per turn. Forwarded into the OpenRouter
-// adapter; other providers ignore these fields entirely. Shape is the open
+// providerOptions object built per turn. The routing fields are OpenRouter's;
+// `effort` is read by the Anthropic (and dario) and OpenAI adapters. Shape is the open
 // `Readonly<Record<string, unknown>>` recovery.ts expects, with typed alias
 // names below for documentation.
 export type ResolvedProviderOptions = Readonly<{
     readonly providerOrder?: readonly string[];
     readonly allowFallbacks?: boolean;
     readonly providerSort?: ProviderSort;
+    readonly effort?: ReasoningEffort;
 }> &
     Readonly<Record<string, unknown>>;
 
@@ -38,8 +39,12 @@ export const resolveProviderOptions = (
 ): ResolvedProviderOptions => {
     const dm = config.defaultModel;
     const allow = dm.allowFallbacks;
-    const withAllow = (out: ResolvedProviderOptions): ResolvedProviderOptions =>
-        allow !== undefined ? { ...out, allowFallbacks: allow } : out;
+    const effort = state.effortOverride ?? dm.effort;
+    const withAllow = (out: ResolvedProviderOptions): ResolvedProviderOptions => ({
+        ...out,
+        ...(allow !== undefined ? { allowFallbacks: allow } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+    });
 
     if (dm.providerOrder && dm.providerOrder.length > 0) {
         return withAllow({ providerOrder: dm.providerOrder });

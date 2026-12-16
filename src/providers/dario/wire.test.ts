@@ -22,6 +22,7 @@ interface Captured {
     apiKey: string | null;
     version: string | null;
     userAgent: string | null;
+    consumer: string | null;
     body: {
         model?: string;
         messages?: unknown[];
@@ -44,11 +45,14 @@ beforeAll(() => {
                 apiKey: req.headers.get("x-api-key"),
                 version: req.headers.get("anthropic-version"),
                 userAgent: req.headers.get("user-agent"),
+                consumer: req.headers.get("x-dario-consumer"),
                 body: (await req.json()) as Captured["body"],
             };
-            return new Response(SSE, {
-                headers: { "content-type": "text/event-stream" },
-            });
+            const headers: Record<string, string> = { "content-type": "text/event-stream" };
+            if (captured.body.model === "claude-opus-5-5-pooled") {
+                headers["x-dario-pool-fallback"] = "gpt-5.6-sol";
+            }
+            return new Response(SSE, { headers });
         },
     });
 });
@@ -99,10 +103,9 @@ describe("dario wire compatibility", () => {
         expect(events.at(-1)).toMatchObject({ type: "stop", reason: "tool_use" });
     });
 
-    // dario deletes `<system-reminder>` blocks from every outbound request, so
-    // a reminder that leaves Ye under that name never reaches the model — and a
-    // message that was only a reminder reaches Anthropic as an empty text block
-    // carrying Ye's cache breakpoint, which is a non-retryable 400.
+    // Outside its passthrough path dario deletes `<system-reminder>` blocks, so
+    // the tag is renamed as a safety net even though a CC-shaped request is no
+    // longer scrubbed (see reminders.ts).
     test("no system-reminder tag survives to the wire", async () => {
         const provider = buildDarioFromConfig(configAt(server.url.origin));
         for await (const _ of provider.stream({
@@ -154,6 +157,38 @@ describe("dario wire compatibility", () => {
         // Blank, so dario forwards its own captured Claude Code user-agent
         // rather than Bun's default.
         expect(captured.userAgent).toBe("");
+    });
+
+    test("every request names Ye as the consumer", async () => {
+        const provider = buildDarioFromConfig(configAt(server.url.origin));
+        for await (const _ of provider.stream({
+            model: "claude-opus-4-8",
+            messages: [{ role: "user", content: "hi" }],
+            tools: [],
+            maxTokens: 16,
+        })) {
+            // drain
+        }
+        expect(captured.consumer).toBe("ye");
+    });
+
+    test("x-dario-pool-fallback surfaces as a pool fallback before the reply", async () => {
+        const provider = buildDarioFromConfig(configAt(server.url.origin));
+        const events: ProviderEvent[] = [];
+        for await (const event of provider.stream({
+            model: "claude-opus-5-5-pooled",
+            messages: [{ role: "user", content: "hi" }],
+            tools: [],
+            maxTokens: 16,
+        })) {
+            events.push(event);
+        }
+        expect(events[0]).toEqual({
+            type: "model.fallback",
+            from: "claude-opus-5-5-pooled",
+            to: "gpt-5.6-sol",
+            reason: "pool",
+        });
     });
 
     test("a configured key overrides the placeholder", async () => {

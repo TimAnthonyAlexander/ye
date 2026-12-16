@@ -16,8 +16,11 @@ import { lspToolsAvailable } from "../lsp/availability.ts";
 import { DefinitionTool, ReferencesTool, SymbolSearchTool } from "./lspTools/index.ts";
 import { ReadTool } from "./read/index.ts";
 import { SaveMemoryTool } from "./saveMemory/index.ts";
+import { ScheduleWakeupTool } from "./scheduleWakeup/index.ts";
+import { SendMessageTool } from "./sendMessage/index.ts";
 import { SkillTool } from "./skill/index.ts";
 import { TaskOutputTool } from "./taskOutput/index.ts";
+import { TaskStopTool } from "./taskStop/index.ts";
 import { TaskTool } from "./task/index.ts";
 import { TodoWriteTool } from "./todoWrite/index.ts";
 import type { Tool } from "./types.ts";
@@ -43,6 +46,7 @@ const TOOLS: readonly Tool[] = [
     AskUserQuestionTool,
     TaskTool,
     TaskOutputTool,
+    SendMessageTool,
     KillAgentTool,
     MonitorTool,
     KillMonitorTool,
@@ -52,9 +56,16 @@ const TOOLS: readonly Tool[] = [
     SaveMemoryTool,
     ForgetMemoryTool,
     KillShellTool,
+    ScheduleWakeupTool,
 ];
 
-const TOOLS_BY_NAME: ReadonlyMap<string, Tool> = new Map(TOOLS.map((t) => [t.name, t]));
+// Executable but never advertised: reached only through resolveToolAlias, for a
+// Claude Code tool name whose call matched nothing Ye could route it to.
+const HIDDEN_TOOLS: readonly Tool[] = [TaskStopTool];
+
+const TOOLS_BY_NAME: ReadonlyMap<string, Tool> = new Map(
+    [...TOOLS, ...HIDDEN_TOOLS].map((t) => [t.name, t]),
+);
 
 const LSP_TOOL_NAMES: ReadonlySet<string> = new Set(LSP_TOOLS.map((t) => t.name));
 

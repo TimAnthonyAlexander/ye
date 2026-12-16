@@ -46,6 +46,7 @@ export {
     openExistingSession,
     openSession,
     openSidechainSession,
+    reopenSessionFile,
     recordSessionRule,
     type SessionEvent,
     type SessionHandle,

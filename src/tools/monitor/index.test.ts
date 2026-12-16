@@ -180,3 +180,17 @@ describe("Monitor", () => {
         });
     });
 });
+
+describe("MonitorTool — Claude Code shapes", () => {
+    test("CC1 a WebSocket watch is refused out loud, not dropped", async () => {
+        const r = await MonitorTool.execute(
+            { description: "feed", ws: { url: "wss://example.test/feed" } },
+            makeCtx(),
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("cannot open a WebSocket");
+            expect(r.error).toContain("ws");
+        }
+    });
+});

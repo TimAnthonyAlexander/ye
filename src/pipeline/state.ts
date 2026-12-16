@@ -1,4 +1,4 @@
-import type { PermissionMode, PermissionRule } from "../config/index.ts";
+import type { PermissionMode, PermissionRule, ReasoningEffort } from "../config/index.ts";
 import type { Message } from "../providers/index.ts";
 import type { TurnState } from "../tools/index.ts";
 
@@ -75,6 +75,12 @@ export interface SessionState {
     parentSessionId?: string;
     allowedTools?: readonly string[];
     systemPromptOverride?: string;
+    // A custom agent's frontmatter `effort`, beating defaultModel.effort for that
+    // agent's calls only.
+    effortOverride?: ReasoningEffort;
+    // Append the notes hierarchy to systemPromptOverride. Custom agents only;
+    // their `omitClaudeMd` clears it.
+    includeNotes?: boolean;
     // Git status injection: hash of the last injected status output. When the new
     // output hashes to the same value, a short "nothing changed" note is injected
     // instead of repeating the full status. undefined = not yet injected.

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { OutputSink, PickerPayload } from "../commands/types.ts";
+import type { ChatGptSeat } from "./accounts.ts";
 import type { DarioInstallResult, ProbeResult } from "./install.ts";
 import { type DarioRuntime, type DarioSurface, ensureDarioReady } from "./setup.ts";
+import type { UpgradePlan, UpgradeResult } from "./upgrade.ts";
 
 const BASE = "http://localhost:3456";
 
@@ -37,7 +39,19 @@ interface RuntimeSpec {
     readonly installed?: boolean;
     readonly install?: DarioInstallResult;
     readonly probes?: readonly ProbeResult[];
+    readonly version?: string | null;
+    readonly upgradePlan?: UpgradePlan;
+    readonly upgrade?: UpgradeResult;
+    readonly claudeLogin?: boolean;
+    readonly localChatGpt?: boolean;
+    readonly seats?: readonly (readonly ChatGptSeat[] | null)[];
 }
+
+const NPM_PLAN: UpgradePlan = {
+    kind: "npm",
+    argv: ["/g/bin/dario", "upgrade"],
+    removal: "npm uninstall -g @askalf/dario",
+};
 
 interface RecordedRuntime {
     readonly rt: DarioRuntime;
@@ -48,6 +62,8 @@ const runtimeOf = (spec: RuntimeSpec): RecordedRuntime => {
     const log: string[] = [];
     let installed = spec.installed ?? true;
     const probes = [...(spec.probes ?? [{ status: "running" as const }])];
+    const seats = [...(spec.seats ?? [[{ alias: "altman", models: [] }]])];
+    const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : (queue[0] as T));
     return {
         log,
         rt: {
@@ -59,19 +75,33 @@ const runtimeOf = (spec: RuntimeSpec): RecordedRuntime => {
                 if (result.ok) installed = true;
                 return result;
             },
+            version: async () => (spec.version === undefined ? "6.30.5" : spec.version),
+            upgradePlan: () => spec.upgradePlan ?? NPM_PLAN,
+            upgrade: async () => {
+                log.push("upgrade");
+                return spec.upgrade ?? { ok: true, version: "6.30.5", output: "" };
+            },
             probe: async () => {
                 log.push("probe");
-                return probes.length > 1
-                    ? (probes.shift() as ProbeResult)
-                    : (probes[0] as ProbeResult);
+                return next(probes);
             },
-            startProxy: () => {
-                log.push("startProxy");
+            startProxy: (claudeAuth) => {
+                log.push(claudeAuth ? "startProxy" : "startProxy --no-claude-auth");
                 return { ok: true };
             },
             login: () => {
                 log.push("login");
                 return { ok: true };
+            },
+            addChatGpt: () => {
+                log.push("addChatGpt");
+                return { ok: true };
+            },
+            hasClaudeLogin: () => spec.claudeLogin ?? true,
+            hasLocalChatGpt: () => spec.localChatGpt ?? true,
+            chatGptSeats: async () => {
+                log.push("seats");
+                return next(seats);
             },
             sleep: async () => {},
         },
@@ -156,5 +186,133 @@ describe("ensureDarioReady", () => {
         const { rt } = runtimeOf({ installed: false });
         const result = await ensureDarioReady(surface, rt, BASE);
         expect(result.ok).toBe(false);
+    });
+});
+
+describe("dario version", () => {
+    test("a current dario is not asked about", async () => {
+        const { surface, titles } = surfaceOf([]);
+        const { rt, log } = runtimeOf({ version: "6.23.5" });
+        await ensureDarioReady(surface, rt, BASE);
+        expect(titles).toHaveLength(0);
+        expect(log).not.toContain("upgrade");
+    });
+
+    test("an old dario is offered the upgrade, with the command and the scope", async () => {
+        const { surface, titles, messages } = surfaceOf(["upgrade"]);
+        const { rt, log } = runtimeOf({ version: "6.12.3" });
+        const result = await ensureDarioReady(surface, rt, BASE);
+        expect(titles[0]).toContain("Upgrade dario 6.12.3");
+        expect(messages.join("\n")).toContain("dario upgrade");
+        expect(messages.join("\n")).toContain("6.23.5");
+        expect(log).toEqual(["upgrade", "probe"]);
+        expect(result).toEqual({ ok: true, note: "dario proxy reachable." });
+    });
+
+    test("declining the upgrade is advisory and says how to do it later", async () => {
+        const { surface } = surfaceOf(["skip"]);
+        const { rt, log } = runtimeOf({ version: "6.12.3" });
+        const result = await ensureDarioReady(surface, rt, BASE);
+        expect(result.ok).toBe(true);
+        expect(result.note).toContain("dario upgrade");
+        expect(log).not.toContain("upgrade");
+    });
+
+    test("a Homebrew install is upgraded through brew", async () => {
+        const { surface, messages } = surfaceOf(["skip"]);
+        const { rt } = runtimeOf({
+            version: "6.12.3",
+            upgradePlan: {
+                kind: "brew",
+                argv: ["brew", "upgrade", "dario"],
+                removal: "brew uninstall dario",
+            },
+        });
+        const result = await ensureDarioReady(surface, rt, BASE);
+        expect(messages.join("\n")).toContain("brew upgrade dario");
+        expect(result.note).toContain("brew upgrade dario");
+    });
+
+    test("a running proxy older than the minimum is told to restart", async () => {
+        const { surface } = surfaceOf([]);
+        const { rt } = runtimeOf({ probes: [{ status: "running", version: "6.12.3" }] });
+        const result = await ensureDarioReady(surface, rt, BASE);
+        expect(result.note).toContain("restart it");
+    });
+});
+
+describe("ensureDarioReady for a ChatGPT plan", () => {
+    test("a running proxy with a seat needs no prompt and never asks for a Claude login", async () => {
+        const { surface, titles } = surfaceOf([]);
+        const { rt, log } = runtimeOf({ probes: [{ status: "degraded", detail: "none" }] });
+        const result = await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(titles).toHaveLength(0);
+        expect(log).toEqual(["probe", "seats"]);
+        expect(result.note).toContain("ChatGPT seat: altman");
+    });
+
+    test("a running proxy with no seat offers dario add altman, then re-reads /codex", async () => {
+        const { surface } = surfaceOf(["add"]);
+        const { rt, log } = runtimeOf({ seats: [[], [{ alias: "altman", models: [] }]] });
+        const result = await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(log).toEqual(["probe", "seats", "addChatGpt", "seats"]);
+        expect(result.note).toContain("altman");
+    });
+
+    test("a ChatGPT-only user gets the proxy started with --no-claude-auth", async () => {
+        const { surface } = surfaceOf(["start"]);
+        const { rt, log } = runtimeOf({
+            claudeLogin: false,
+            probes: [{ status: "unreachable" }, { status: "running" }],
+        });
+        await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(log).toEqual(["probe", "startProxy --no-claude-auth", "probe", "seats"]);
+    });
+
+    test("with a Claude login too the proxy starts plain", async () => {
+        const { surface } = surfaceOf(["start"]);
+        const { rt, log } = runtimeOf({
+            probes: [{ status: "unreachable" }, { status: "running" }],
+        });
+        await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(log).toContain("startProxy");
+    });
+
+    test("no seat on disk and the proxy down: sign in before starting it", async () => {
+        const { surface } = surfaceOf(["add", "start"]);
+        const { rt, log } = runtimeOf({
+            claudeLogin: false,
+            localChatGpt: false,
+            probes: [{ status: "unreachable" }, { status: "running" }],
+        });
+        await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(log).toEqual([
+            "probe",
+            "addChatGpt",
+            "startProxy --no-claude-auth",
+            "probe",
+            "seats",
+        ]);
+    });
+
+    test("declining the sign-in with the proxy down still switches, with a hint", async () => {
+        const { surface } = surfaceOf(["skip"]);
+        const { rt, log } = runtimeOf({
+            localChatGpt: false,
+            probes: [{ status: "unreachable" }],
+        });
+        const result = await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        expect(result.ok).toBe(true);
+        expect(result.note).toContain("dario add altman");
+        expect(log).not.toContain("startProxy");
+    });
+
+    test("the install consent names OpenAI, not Anthropic, as the party to ask", async () => {
+        const { surface, messages } = surfaceOf(["cancel"]);
+        const { rt } = runtimeOf({ installed: false });
+        await ensureDarioReady(surface, rt, BASE, "chatgpt");
+        const text = messages.join("\n");
+        expect(text).toContain("ChatGPT (Subscription) needs the dario proxy");
+        expect(text).toContain("only OpenAI can say");
     });
 });

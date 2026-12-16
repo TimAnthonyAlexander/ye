@@ -12,6 +12,9 @@ export interface SummarizeOptions {
     // Manual /compact steer. Appended to the summarizer prompt so the user can
     // bias what survives compaction.
     readonly focus?: string;
+    // Cancels the summary call. An aborted run replaces nothing: history may
+    // have moved on while the summary was being written.
+    readonly signal?: AbortSignal;
 }
 
 export interface SummarizeOutcome {
@@ -71,6 +74,7 @@ const summarize = async (
     focus: string | undefined,
     sessionId: string,
     projectId: string,
+    signal: AbortSignal | undefined,
 ): Promise<string> => {
     const summarizationMessages: Message[] = [
         ...toCompact,
@@ -92,6 +96,7 @@ const summarize = async (
         model: target.model,
         messages: summarizationMessages,
         providerOptions: target.providerOptions,
+        ...(signal ? { signal } : {}),
     })) {
         if (evt.type === "text.delta") summary += evt.text;
         if (evt.type === "usage") {
@@ -153,8 +158,9 @@ export const runSummarizeAndReplace = async (
         opts.focus,
         state.sessionId,
         state.projectId,
+        opts.signal,
     );
-    if (summary.length === 0) {
+    if (summary.length === 0 || opts.signal?.aborted === true) {
         return { result: "skip", freedTokens: 0 };
     }
 

@@ -74,3 +74,13 @@ describe("openrouter adapt — builtinTools passthrough", () => {
         expect(body.tools).toBeUndefined();
     });
 });
+
+describe("openrouter adapt — Claude sampling", () => {
+    test("temperature is dropped for Claude routes that reject it and kept elsewhere", () => {
+        const t = (model: string) => buildRequestBody({ ...baseInput, model, temperature: 0 });
+        expect(t("anthropic/claude-haiku-5.5").temperature).toBeUndefined();
+        expect(t("anthropic/claude-opus-4.8").temperature).toBeUndefined();
+        expect(t("anthropic/claude-sonnet-4.6").temperature).toBe(0);
+        expect(t("~google/gemini-flash-latest").temperature).toBe(0);
+    });
+});

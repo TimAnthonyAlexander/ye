@@ -1,5 +1,6 @@
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { resolveBrowser, systemDiscoveryDeps } from "../browser/index.ts";
 import { effectiveSettings, resolveLspBinary } from "../config/detect.ts";
 import { CONFIG_FILE, loadConfig } from "../config/index.ts";
 import {
@@ -34,6 +35,21 @@ const checkRipgrep = (): Check => {
           };
 };
 
+const checkBrowser = (ctx: SlashCommandContext): Check => {
+    const resolved = resolveBrowser(ctx.config.webTools, systemDiscoveryDeps());
+    return resolved.ok
+        ? {
+              name: "browser",
+              verdict: "pass",
+              detail: `${resolved.path} (${resolved.source}) — WebSearch fallback searches through it`,
+          }
+        : {
+              name: "browser",
+              verdict: "warn",
+              detail: `${resolved.reason} — WebSearch fallback uses plain fetch, which Brave rate-limits`,
+          };
+};
+
 const checkConfig = async (): Promise<Check> => {
     try {
         await loadConfig();
@@ -58,6 +74,13 @@ const checkApiKey = (ctx: SlashCommandContext): Check => {
     }
     if (ctx.providerId === "ollama") {
         return { name: "api key", verdict: "pass", detail: "ollama runs locally, no key needed" };
+    }
+    if (ctx.providerId === "dario" || ctx.providerId === "dario-openai") {
+        return {
+            name: "api key",
+            verdict: "pass",
+            detail: "the dario proxy holds the subscription login; no key needed",
+        };
     }
     const key = resolveApiKey(provCfg);
     return key
@@ -193,10 +216,11 @@ const languageServerLines = (ctx: SlashCommandContext): readonly string[] => {
 export const DoctorCommand: SlashCommand = {
     name: "doctor",
     description:
-        "Check the local environment: ripgrep, config, key, storage, version, language servers.",
+        "Check the local environment: ripgrep, search browser, config, key, storage, version, language servers.",
     execute: async (_args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const checks: readonly Check[] = [
             checkRipgrep(),
+            checkBrowser(ctx),
             await checkConfig(),
             checkApiKey(ctx),
             await checkStorage(),

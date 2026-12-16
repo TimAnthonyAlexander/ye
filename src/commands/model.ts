@@ -1,5 +1,10 @@
 import { loadConfig } from "../config/index.ts";
 import { findModel, listModels, resolveApiKey } from "../providers/index.ts";
+import {
+    type DarioFamily,
+    fetchDarioModels,
+    rememberDarioModels,
+} from "../providers/dario/discovery.ts";
 import { fetchOllamaTags, type OllamaTag } from "../providers/ollama/models.ts";
 import {
     findFreeModelLabel,
@@ -18,6 +23,13 @@ const HDR_STATIC_ID = "__hdr_static__";
 const HDR_FREE_ID = "__hdr_free__";
 const HDR_OLLAMA_LOCAL_ID = "__hdr_ollama_local__";
 const HDR_OLLAMA_DEFAULTS_ID = "__hdr_ollama_defaults__";
+const HDR_DARIO_LIVE_ID = "__hdr_dario_live__";
+const HDR_DARIO_BUILTIN_ID = "__hdr_dario_builtin__";
+
+const DARIO_FAMILIES: Readonly<Record<string, DarioFamily>> = {
+    dario: "claude",
+    "dario-openai": "chatgpt",
+};
 
 const buildStaticOptions = (providerId: string): PickerOption[] =>
     listModels(providerId).map((m) => ({ id: m.id, label: m.label }));
@@ -63,6 +75,31 @@ const buildOllamaOptions = (tags: readonly OllamaTag[]): PickerOption[] => {
         for (const m of remaining) {
             opts.push({ id: m.id, label: m.label });
         }
+    }
+    return opts;
+};
+
+// Same shape as Ollama's: what the proxy says it serves first, then whatever of
+// the built-in list it did not mention. A discovered id the registry has never
+// heard of is listed under its own name.
+const buildDarioOptions = (
+    providerId: string,
+    discovered: readonly string[] | null,
+): PickerOption[] => {
+    const builtin = listModels(providerId);
+    if (discovered === null || discovered.length === 0) {
+        return builtin.map((m) => ({ id: m.id, label: m.label }));
+    }
+    const opts: PickerOption[] = [
+        { id: HDR_DARIO_LIVE_ID, kind: "header", label: "served by your dario" },
+    ];
+    for (const id of discovered) {
+        opts.push({ id, label: builtin.find((m) => m.id === id)?.label ?? id });
+    }
+    const rest = builtin.filter((m) => !discovered.includes(m.id));
+    if (rest.length > 0) {
+        opts.push({ id: HDR_DARIO_BUILTIN_ID, kind: "header", label: "built-in list" });
+        for (const m of rest) opts.push({ id: m.id, label: m.label });
     }
     return opts;
 };
@@ -142,6 +179,22 @@ export const ModelCommand: SlashCommand = {
                 );
             }
             options = buildOllamaOptions(tags);
+        } else if (DARIO_FAMILIES[ctx.providerId] !== undefined) {
+            const family = DARIO_FAMILIES[ctx.providerId] as DarioFamily;
+            const { config } = await loadConfig();
+            const provCfg = config.providers[ctx.providerId];
+            const baseUrl = provCfg?.baseUrl ?? "http://localhost:3456";
+            const apiKey = provCfg ? resolveApiKey(provCfg) : undefined;
+            let discovered: readonly string[] | null = null;
+            try {
+                discovered = await fetchDarioModels(baseUrl, family, apiKey ? { apiKey } : {});
+                rememberDarioModels(family, discovered);
+            } catch (e) {
+                ctx.addSystemMessage(
+                    `Could not reach dario at ${baseUrl}: ${e instanceof Error ? e.message : String(e)}. Showing the built-in list.`,
+                );
+            }
+            options = buildDarioOptions(ctx.providerId, discovered);
         } else {
             options = buildStaticOptions(ctx.providerId);
         }

@@ -22,6 +22,7 @@ import { getProvider, isMissingKeyError, type Provider } from "../providers/inde
 import { destroyBackgroundManager } from "../tools/bash/background.ts";
 import { destroyBackgroundSubagentManager } from "../subagents/background.ts";
 import { destroyMonitorManager } from "../monitors/index.ts";
+import { shutdownBrowser } from "../browser/index.ts";
 import {
     anyBackgroundRunning,
     waitForAnyBackgroundCompletion,
@@ -29,11 +30,12 @@ import {
     type BackgroundKind,
 } from "./backgroundWakeup.ts";
 import type { StopReason } from "./events.ts";
+import { cancelScheduledWakeup } from "./scheduledWakeup.ts";
 import { queryLoop } from "./index.ts";
 import type { SessionState } from "./state.ts";
 
-// Backstop so a subagent that keeps spawning background work can't pin a
-// headless run open forever.
+// Backstop so a subagent that keeps spawning background work, or a model that
+// keeps rescheduling ScheduleWakeup, can't pin a headless run open forever.
 const MAX_HEADLESS_WAKEUPS = 50;
 
 export const runHeadless = async (
@@ -209,6 +211,8 @@ export const runHeadless = async (
                         hadError = true;
                     }
                     break;
+                // Tool permission prompts never reach here: executeToolCalls denies a
+                // would-prompt call itself in headless. Only a mode flip could.
                 case "permission.prompt":
                     evt.respond("deny");
                     break;
@@ -246,11 +250,13 @@ export const runHeadless = async (
         stopReason = "error";
         hadError = true;
     } finally {
-        // Kills any still-running background shell command, subagent or
-        // monitor, so nothing outlives the process.
+        // Kills any still-running background shell command, subagent,
+        // monitor or search browser, so nothing outlives the process.
         destroyBackgroundManager(state.sessionId);
         destroyBackgroundSubagentManager(state.sessionId);
         destroyMonitorManager(state.sessionId);
+        shutdownBrowser();
+        cancelScheduledWakeup(state.sessionId);
         await session.close();
     }
 

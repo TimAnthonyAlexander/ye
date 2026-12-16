@@ -1,3 +1,4 @@
+import { rejectsSampling } from "../anthropic/models.ts";
 import type { ProviderInput, ToolDefinition } from "../types.ts";
 import { applyCacheControl, type WireMessage } from "./cacheControl.ts";
 import { applyInputPolicy, getReasoningPolicy } from "./reasoningPolicy.ts";
@@ -74,6 +75,18 @@ const buildReasoningParam = (
     return { effort: defaultEffort };
 };
 
+// OpenRouter forwards temperature to Anthropic verbatim, and every Claude since
+// Opus 4.7 answers it with a 400. Its slugs use dots where Anthropic uses
+// dashes (`anthropic/claude-haiku-5.5` → `claude-haiku-5-5`).
+const rejectsClaudeSampling = (model: string): boolean => {
+    const m = /^~?anthropic\/(claude-.+)$/.exec(model);
+    if (m?.[1] === undefined) return false;
+    // A moving alias (`~anthropic/claude-opus-latest`) has no version to
+    // parse, and it always points at a current model, which rejects it.
+    if (m[1].endsWith("-latest")) return true;
+    return rejectsSampling(m[1].replace(/\./g, "-"));
+};
+
 export const buildRequestBody = (input: ProviderInput): OpenRouterRequestBody => {
     const body: OpenRouterRequestBody = {
         model: input.model,
@@ -100,7 +113,9 @@ export const buildRequestBody = (input: ProviderInput): OpenRouterRequestBody =>
         body.parallel_tool_calls = false;
     }
 
-    if (input.temperature !== undefined) body.temperature = input.temperature;
+    if (input.temperature !== undefined && !rejectsClaudeSampling(input.model)) {
+        body.temperature = input.temperature;
+    }
     if (input.maxTokens !== undefined) body.max_tokens = input.maxTokens;
 
     const opts = input.providerOptions ?? {};

@@ -1,3 +1,4 @@
+import { webSearchToolType } from "../../providers/anthropic/models.ts";
 import type { Message, Provider } from "../../providers/index.ts";
 import { appendUsageRecord } from "../../storage/index.ts";
 
@@ -13,7 +14,7 @@ export interface AnthropicSearchArgs {
 }
 
 const buildBuiltinTool = (a: AnthropicSearchArgs): Record<string, unknown> => {
-    const tool: Record<string, unknown> = { type: "web_search_20250305", name: "web_search" };
+    const tool: Record<string, unknown> = { type: webSearchToolType(a.model), name: "web_search" };
     if (a.allowedDomains && a.allowedDomains.length > 0) {
         tool["allowed_domains"] = a.allowedDomains;
     }
@@ -39,7 +40,9 @@ export const runAnthropicSearch = async (a: AnthropicSearchArgs): Promise<string
         messages,
         signal: a.signal,
         maxTokens: 2048,
-        providerOptions: { builtinTools: [buildBuiltinTool(a)] },
+        // A link list needs no deliberation; reasoning off keeps the search
+        // call at the model's cheapest thinking setting.
+        providerOptions: { builtinTools: [buildBuiltinTool(a)], reasoning: false },
     })) {
         if (evt.type === "text.delta") text += evt.text;
         else if (evt.type === "usage") {

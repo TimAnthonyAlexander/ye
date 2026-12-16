@@ -47,12 +47,17 @@ describe("sanitizeTitle", () => {
 });
 
 describe("titleModelFor", () => {
-    test("returns gemini flash for openrouter", () => {
-        expect(titleModelFor("openrouter")).toBe("~google/gemini-flash-latest");
+    test("returns gemini 2.5 flash lite for openrouter", () => {
+        expect(titleModelFor("openrouter")).toBe("google/gemini-2.5-flash-lite");
     });
 
-    test("returns haiku 4.5 for anthropic", () => {
-        expect(titleModelFor("anthropic")).toBe("claude-haiku-4-5");
+    test("returns haiku 5.5 for anthropic and dario", () => {
+        expect(titleModelFor("anthropic")).toBe("claude-haiku-5-5");
+        expect(titleModelFor("dario")).toBe("claude-haiku-5-5");
+    });
+
+    test("returns gpt-6 luna for openai", () => {
+        expect(titleModelFor("openai")).toBe("gpt-6-luna");
     });
 
     test("returns null for unknown providers", () => {

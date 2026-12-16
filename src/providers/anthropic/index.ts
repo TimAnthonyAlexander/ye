@@ -3,7 +3,7 @@ import type { Config } from "../../config/index.ts";
 import { resolveApiKey } from "../apiKey.ts";
 import { classifyHttpError, networkError, streamError } from "../errors.ts";
 import type { Provider, ProviderCapabilities, ProviderEvent, ProviderInput } from "../types.ts";
-import { buildRequestBody } from "./adapt.ts";
+import { buildRequestBody, SERVER_FALLBACK_BETA } from "./adapt.ts";
 import { ANTHROPIC_CONTEXT_SIZES } from "./models.ts";
 import { parseBatch, parseStream } from "./stream.ts";
 
@@ -28,6 +28,11 @@ export interface AnthropicDeps {
     // Extra request headers, merged last. dario uses it to blank the
     // user-agent Bun would otherwise send — see dario/passthrough.ts.
     readonly headers?: Readonly<Record<string, string>>;
+    // Opt into server-side refusal fallbacks (adapt.ts BuildOptions).
+    readonly serverFallbacks?: boolean;
+    // Events read off a successful response's headers, yielded before its body.
+    // dario reports a substituted model there (dario/poolFallback.ts).
+    readonly responseEvents?: (res: Response, input: ProviderInput) => readonly ProviderEvent[];
 }
 
 export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
@@ -46,12 +51,17 @@ export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
         capabilities: deps.capabilities ?? ANTHROPIC_CAPABILITIES,
 
         async *stream(input: ProviderInput): AsyncIterable<ProviderEvent> {
-            const body = buildRequestBody(input);
+            const body = buildRequestBody(input, {
+                serverFallbacks: deps.serverFallbacks === true,
+            });
             let res: Response;
             try {
                 res = await fetch(`${baseUrl}/v1/messages`, {
                     method: "POST",
-                    headers,
+                    headers:
+                        body.fallbacks !== undefined
+                            ? { ...headers, "anthropic-beta": SERVER_FALLBACK_BETA }
+                            : headers,
                     body: JSON.stringify(body),
                     signal: input.signal,
                 });
@@ -85,6 +95,8 @@ export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
                 };
                 return;
             }
+
+            if (deps.responseEvents) yield* deps.responseEvents(res, input);
 
             try {
                 if (input.stream === false) {
@@ -124,5 +136,5 @@ export const buildAnthropicFromConfig = (config: Config): Provider => {
     if (!apiKey) {
         throw new MissingAnthropicKeyError(provCfg.apiKeyEnv);
     }
-    return createAnthropicProvider({ apiKey, baseUrl: provCfg.baseUrl });
+    return createAnthropicProvider({ apiKey, baseUrl: provCfg.baseUrl, serverFallbacks: true });
 };

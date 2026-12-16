@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { RunRequest, RunResult, Runner } from "../lsp/install/installer.ts";
 import {
+    addChatGptAccount,
     DARIO_PACKAGE,
     installCommand,
     installDario,
@@ -140,6 +141,18 @@ describe("probeDario", () => {
         expect(result.detail).toContain("no accounts yet");
     });
 
+    test("the running proxy's own version is read off /health", async () => {
+        const result = await probeDario("http://x", {
+            fetch: responder(
+                () =>
+                    new Response(JSON.stringify({ status: "ok", version: "6.12.3" }), {
+                        status: 200,
+                    }),
+            ),
+        });
+        expect(result).toEqual({ status: "running", version: "6.12.3" });
+    });
+
     test("503 with an unreadable body is still degraded", async () => {
         const result = await probeDario("http://x", {
             fetch: responder(() => new Response("degraded", { status: 503 })),
@@ -166,6 +179,16 @@ describe("startDarioProxy", () => {
         });
         expect(result.ok).toBe(true);
         expect(spawned).toEqual([["/g/bin/dario", "proxy"]]);
+    });
+
+    test("a ChatGPT-only proxy is started without Claude auth", () => {
+        const spawned: string[][] = [];
+        startDarioProxy({
+            which: whichOf({ dario: "/g/bin/dario" }),
+            spawn: (argv) => void spawned.push([...argv]),
+            claudeAuth: false,
+        });
+        expect(spawned).toEqual([["/g/bin/dario", "proxy", "--no-claude-auth"]]);
     });
 
     test("fails when dario is gone", () => {
@@ -195,5 +218,20 @@ describe("loginDario", () => {
         });
         expect(result.ok).toBe(false);
         expect(result.error).toContain("exited 1");
+    });
+});
+
+describe("addChatGptAccount", () => {
+    test("runs `dario add altman` in the foreground", () => {
+        const ran: string[][] = [];
+        const result = addChatGptAccount({
+            which: whichOf({ dario: "/g/bin/dario" }),
+            foreground: (argv) => {
+                ran.push([...argv]);
+                return 0;
+            },
+        });
+        expect(result.ok).toBe(true);
+        expect(ran).toEqual([["/g/bin/dario", "add", "altman"]]);
     });
 });

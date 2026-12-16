@@ -297,13 +297,152 @@ describe("buildRequestBody — temperature stripping", () => {
         expect(body.temperature).toBeUndefined();
     });
 
-    test("includes temperature for Sonnet 4.6", () => {
+    test("includes temperature for Sonnet 4.6 when thinking is off", () => {
+        const body = buildRequestBody(
+            baseInput([{ role: "user", content: "hi" }], {
+                model: "claude-sonnet-4-6",
+                temperature: 0.7,
+                providerOptions: { reasoning: false },
+            }),
+        );
+        expect(body.temperature).toBe(0.7);
+    });
+
+    test("drops temperature for Sonnet 4.6 when thinking is on", () => {
         const body = buildRequestBody(
             baseInput([{ role: "user", content: "hi" }], {
                 model: "claude-sonnet-4-6",
                 temperature: 0.7,
             }),
         );
-        expect(body.temperature).toBe(0.7);
+        expect(body.temperature).toBeUndefined();
+    });
+});
+
+describe("buildRequestBody — thinking and effort per model", () => {
+    const body = (model: string, providerOptions?: Readonly<Record<string, unknown>>) =>
+        buildRequestBody(
+            baseInput([{ role: "user", content: "hi" }], {
+                model,
+                maxTokens: 16_384,
+                ...(providerOptions ? { providerOptions } : {}),
+            }),
+        );
+
+    test("Opus 4.8 gets adaptive thinking, a summarized display, and effort high", () => {
+        const b = body("claude-opus-4-8");
+        expect(b.thinking).toEqual({ type: "adaptive", display: "summarized" });
+        expect(b.output_config).toEqual({ effort: "high" });
+    });
+
+    test("Opus 5.5 and Haiku 5.5 get effort high explicitly (their server default is medium)", () => {
+        expect(body("claude-opus-5-5").output_config).toEqual({ effort: "high" });
+        expect(body("claude-haiku-5-5").output_config).toEqual({ effort: "high" });
+    });
+
+    test("the 4.6 line gets adaptive thinking without display", () => {
+        expect(body("claude-sonnet-4-6").thinking).toEqual({ type: "adaptive" });
+        expect(body("claude-opus-4-6").thinking).toEqual({ type: "adaptive" });
+    });
+
+    test("configured effort is sent and clamped to what the model accepts", () => {
+        expect(body("claude-opus-4-8", { effort: "xhigh" }).output_config).toEqual({
+            effort: "xhigh",
+        });
+        expect(body("claude-sonnet-4-6", { effort: "xhigh" }).output_config).toEqual({
+            effort: "high",
+        });
+    });
+
+    test("Haiku 4.5 gets neither thinking nor effort", () => {
+        const b = body("claude-haiku-4-5", { effort: "max" });
+        expect(b.thinking).toBeUndefined();
+        expect(b.output_config).toBeUndefined();
+    });
+
+    test("dario's [1m] ids and dated ids resolve to their base model", () => {
+        expect(body("claude-opus-5-5[1m]").thinking?.type).toBe("adaptive");
+        expect(body("claude-haiku-4-5-20251001").thinking).toBeUndefined();
+    });
+
+    test("an unlisted 5.x model gets adaptive thinking and is never sent disabled", () => {
+        expect(body("claude-opus-5-7").thinking?.type).toBe("adaptive");
+        expect(body("claude-opus-5-7", { reasoning: false }).thinking).toBeUndefined();
+    });
+});
+
+describe("buildRequestBody — reasoning off maps to the cheapest valid setting", () => {
+    const off = (model: string) =>
+        buildRequestBody(
+            baseInput([{ role: "user", content: "title this" }], {
+                model,
+                maxTokens: 32,
+                temperature: 0,
+                providerOptions: { reasoning: false },
+            }),
+        );
+
+    test("disabled where the model accepts it, always at effort low", () => {
+        for (const model of [
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "claude-haiku-5-5",
+            "claude-sonnet-4-6",
+        ]) {
+            const b = off(model);
+            expect(b.thinking).toEqual({ type: "disabled" });
+            expect(b.output_config).toEqual({ effort: "low" });
+            expect(b.max_tokens).toBe(32);
+        }
+    });
+
+    test("Sonnet 5.5 uses between_tools with no other field", () => {
+        const b = off("claude-sonnet-5-5");
+        expect(b.thinking).toEqual({ type: "between_tools" });
+        expect(b.output_config).toEqual({ effort: "low" });
+    });
+
+    test("Opus 5.5 and Fable omit thinking, run at effort low, and keep room to answer", () => {
+        for (const model of ["claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1"]) {
+            const b = off(model);
+            expect(b.thinking).toBeUndefined();
+            expect(b.output_config).toEqual({ effort: "low" });
+            expect(b.max_tokens).toBe(1024);
+            expect(b.temperature).toBeUndefined();
+        }
+    });
+
+    test("Haiku 4.5 keeps the plain request it always had", () => {
+        const b = off("claude-haiku-4-5");
+        expect(b.thinking).toBeUndefined();
+        expect(b.output_config).toBeUndefined();
+        expect(b.temperature).toBe(0);
+    });
+});
+
+describe("buildRequestBody — server-side fallbacks", () => {
+    const withFallbacks = (model: string, serverFallbacks: boolean) =>
+        buildRequestBody(baseInput([{ role: "user", content: "hi" }], { model }), {
+            serverFallbacks,
+        });
+
+    test("sent for the models that support it when the provider opts in", () => {
+        for (const model of [
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+            "claude-fable-5-1",
+        ]) {
+            expect(withFallbacks(model, true).fallbacks).toBe("default");
+        }
+    });
+
+    test("never sent for other models or without the opt-in (dario)", () => {
+        expect(withFallbacks("claude-opus-4-8", true).fallbacks).toBeUndefined();
+        expect(withFallbacks("claude-haiku-5-5", true).fallbacks).toBeUndefined();
+        expect(withFallbacks("claude-opus-5-5", false).fallbacks).toBeUndefined();
     });
 });

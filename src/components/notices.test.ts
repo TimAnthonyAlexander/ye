@@ -93,6 +93,34 @@ describe("formatRetryNotice", () => {
         );
     });
 
+    test("a refusal fallback says the request was declined and who answered", () => {
+        expect(
+            formatRetryNotice(
+                retry({
+                    kind: "refusal",
+                    action: "fallback_model",
+                    provider: "anthropic",
+                    model: "claude-opus-4-8",
+                }),
+                limits,
+            ),
+        ).toBe("↻ declined · anthropic/claude-opus-4-8 answered instead");
+    });
+
+    test("a dario pool fallback names the model that answered", () => {
+        expect(
+            formatRetryNotice(
+                retry({
+                    kind: "pool_fallback",
+                    action: "fallback_model",
+                    provider: "dario",
+                    model: "gpt-5.6-sol",
+                }),
+                limits,
+            ),
+        ).toBe("↻ dario pool drained · dario/gpt-5.6-sol answered instead");
+    });
+
     test("an unknown kind degrades to its own name", () => {
         expect(formatRetryNotice(retry({ kind: "weird_thing" }), limits)).toBe(
             "↻ weird thing · retry 1/3",

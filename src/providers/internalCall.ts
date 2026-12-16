@@ -22,10 +22,11 @@ export interface ResolveInternalCallInput {
     readonly activeProviderOptions?: Readonly<Record<string, unknown>>;
 }
 
-// Thinking tokens are pure waste on these calls. Providers that cannot turn
-// reasoning off ignore the flag — OpenRouter's adapter checks the per-model
-// `canDisable` policy before honouring `false`, OpenAI keys off
-// `reasoningEffort` instead, and Ollama leaves thinking off unless asked.
+// Thinking tokens are pure waste on these calls. Each adapter maps the flag to
+// the cheapest setting its model accepts — OpenRouter checks the per-model
+// `canDisable` policy, Anthropic picks disabled / between_tools / effort low
+// per model, OpenAI drops to effort low, and Ollama leaves thinking off unless
+// asked.
 const CHEAP_PROVIDER_OPTIONS: Readonly<Record<string, unknown>> = { reasoning: false };
 
 // Build the cheap model's provider, reusing the active one when the ids match.

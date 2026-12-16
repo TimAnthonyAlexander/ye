@@ -1,5 +1,6 @@
 import type { Config } from "../config/index.ts";
 import { buildAnthropicFromConfig, MissingAnthropicKeyError } from "./anthropic/index.ts";
+import { buildDarioOpenAIFromConfig } from "./dario/chatgpt.ts";
 import { buildDarioFromConfig } from "./dario/index.ts";
 import { buildDeepSeekFromConfig, MissingDeepSeekKeyError } from "./deepseek/index.ts";
 import { buildOllamaFromConfig } from "./ollama/index.ts";
@@ -58,6 +59,7 @@ const builders: Record<string, (config: Config) => Provider> = {
     deepseek: buildDeepSeekFromConfig,
     ollama: buildOllamaFromConfig,
     dario: buildDarioFromConfig,
+    "dario-openai": buildDarioOpenAIFromConfig,
 };
 
 export const PROVIDER_IDS: readonly string[] = [
@@ -67,6 +69,7 @@ export const PROVIDER_IDS: readonly string[] = [
     "deepseek",
     "ollama",
     "dario",
+    "dario-openai",
 ];
 
 // Surfaced for command-layer error handling: the missing-key error types

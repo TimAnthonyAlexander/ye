@@ -22,6 +22,12 @@ export const LSP_NODE_DIR = join(LSP_DIR, "node");
 export const LSP_NODE_BIN_DIR = join(LSP_NODE_DIR, "node_modules", ".bin");
 export const LSP_STATE_FILE = join(LSP_DIR, "state.json");
 
+// The headless search browser gets profiles of its own, one per Ye process: two
+// processes sharing a user-data-dir would hand the second launch to the first
+// browser through Chrome's singleton lock. The user's real profile is never used.
+export const BROWSER_DIR = join(YE_DIR, "browser");
+export const BROWSER_PROFILES_DIR = join(BROWSER_DIR, "profiles");
+
 // Directories to probe before $PATH when resolving a server binary, so a
 // Ye-installed server wins over a stale system one.
 export const lspSearchDirs = (): readonly string[] => [LSP_BIN_DIR, LSP_NODE_BIN_DIR];

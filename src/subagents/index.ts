@@ -67,6 +67,8 @@ export const spawn = async (spec: SubagentSpec, ctx: SpawnContext): Promise<Suba
         provider: ctx.provider,
         signal: ctx.signal,
         ...(resolved.model !== undefined ? { model: resolved.model } : {}),
+        ...(resolved.effort !== undefined ? { effort: resolved.effort } : {}),
+        includeNotes: resolved.includeNotes,
         ...(ctx.onChildEvent ? { onChildEvent: ctx.onChildEvent } : {}),
     });
 };

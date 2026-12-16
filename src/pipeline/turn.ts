@@ -7,6 +7,7 @@ import { assembleToolPool, getTool, type ToolResult, type TurnState } from "../t
 import { applyArgAliases } from "../tools/argAliases.ts";
 import { narrowAllowedTools } from "../tools/pool.ts";
 import { normalizePathArg } from "../tools/paths.ts";
+import { resolveToolAlias } from "../tools/toolAliases.ts";
 import { clearSkillScope, getSkillScope } from "../skills/scope.ts";
 import { getBackgroundManager, formatBackgroundNotice } from "../tools/bash/background.ts";
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
@@ -29,6 +30,7 @@ import {
 } from "./stop.ts";
 import { loadSessionUsage } from "../storage/usage.ts";
 import { detectGhostWait } from "./ghostWait.ts";
+import { drainDueWakeup, scheduledWakeupNotice } from "./scheduledWakeup.ts";
 import {
     clearVerifyChain,
     effectiveVerify,
@@ -187,7 +189,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                 : `${stillRunning} background subagent${stillRunning === 1 ? "" : "s"} still running.`;
         let body: string;
         if (task.status === "completed") {
-            body = `Background subagent ${task.id} (${task.kind}) completed after ${durationMs}ms and is no longer running.\n${task.summary}`;
+            body =
+                `Background subagent ${task.id} (${task.kind}) completed after ${durationMs}ms and is no longer running. ` +
+                `For a follow-up that builds on its work, SendMessage to ${task.id} resumes it.\n${task.summary}`;
         } else {
             const reason = task.error || "no details";
             body =
@@ -208,6 +212,16 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         state.history.push({
             role: "user",
             content: `<system-reminder>\n${monitorCompletionNotice(task)}\n</system-reminder>`,
+        });
+    }
+
+    // A ScheduleWakeup timer that came due. Removed only once due, so a turn the
+    // user started earlier leaves a pending one for the background race.
+    const wakeup = drainDueWakeup(state.sessionId);
+    if (wakeup !== undefined) {
+        state.history.push({
+            role: "user",
+            content: `<system-reminder>\n${scheduledWakeupNotice(wakeup)}\n</system-reminder>`,
         });
     }
 
@@ -330,12 +344,22 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // runs in the sequential loop below. AskUserQuestion is read-only-annotated
     // but its result triggers an interactive userQuestion.prompt, so it stays
     // sequential.
-    // Fold Claude Code's parameter names onto ours, then resolve relative path
-    // args, before anything reads them — so the gate, the tool and the transcript
-    // all name the same file. History keeps the model's verbatim arguments.
-    const gatedToolCalls = toolCalls.map((call) =>
-        normalizePathArg(applyArgAliases(call), state.projectRoot),
-    );
+    // Fold Claude Code's tool and parameter names onto ours, then resolve
+    // relative path args, before anything reads them — so the gate, hooks, the
+    // tool and the transcript all name the same tool and file. History keeps
+    // the model's verbatim call.
+    // A rename must not reach a tool this turn's pool withheld (a skill's
+    // disallowedTools, headless, PLAN): such a call keeps the model's own name
+    // and fails as an unknown tool, exactly as it would have without aliasing.
+    const offered = new Set(tools.map((t) => t.name));
+    const gatedToolCalls = toolCalls.map((call) => {
+        const renamed = resolveToolAlias(call, state.sessionId);
+        const target =
+            renamed.name !== call.name && renamed.name !== "TaskStop" && !offered.has(renamed.name)
+                ? call
+                : renamed;
+        return normalizePathArg(applyArgAliases(target), state.projectRoot);
+    });
 
     const parallelIds = new Set<string>();
     for (const call of gatedToolCalls) {

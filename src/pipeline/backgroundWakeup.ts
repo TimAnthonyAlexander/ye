@@ -1,10 +1,14 @@
 import { getBackgroundManager } from "../tools/bash/background.ts";
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
 import { getMonitorManager } from "../monitors/index.ts";
+import { hasPendingWakeup, wakeupDue } from "./scheduledWakeup.ts";
 
 const POLL_INTERVAL_MS = 500;
 
-export type BackgroundKind = "bash" | "subagent" | "monitor";
+// "wakeup" is the model's own ScheduleWakeup timer. It rides the same race as
+// the other three rather than a timer of its own, so a due wakeup and a finished
+// subagent are delivered in fair turn instead of whichever timer fired first.
+export type BackgroundKind = "bash" | "subagent" | "monitor" | "wakeup";
 
 // The wakeup prompts double as instructions: the completed result is injected
 // into history right after this message, so the model must be told it already
@@ -16,14 +20,16 @@ export const WAKEUP_REMINDERS: Readonly<Record<BackgroundKind, string>> = {
         "<system-reminder>A background subagent finished. Its summary is included below — you already have it, so do not call TaskOutput to fetch it.</system-reminder>",
     monitor:
         "<system-reminder>A monitor stopped. Its outcome and captured output are included below — you already have them, so do not call Monitor to fetch them. Read the OUTCOME word before concluding anything: it describes what the monitor observed, not the state of the thing being watched.</system-reminder>",
+    wakeup: "<system-reminder>The wakeup you scheduled is due. Its reason is included below.</system-reminder>",
 };
 
-const KINDS: readonly BackgroundKind[] = ["bash", "subagent", "monitor"];
+const KINDS: readonly BackgroundKind[] = ["bash", "subagent", "monitor", "wakeup"];
 
 const UNDELIVERED: Readonly<Record<BackgroundKind, (sessionId: string) => boolean>> = {
     bash: (sessionId) => getBackgroundManager(sessionId).hasUndelivered(),
     subagent: (sessionId) => getBackgroundSubagentManager(sessionId).hasUndelivered(),
     monitor: (sessionId) => getMonitorManager(sessionId).hasUndelivered(),
+    wakeup: (sessionId) => wakeupDue(sessionId),
 };
 
 // Round-robin start offset, advanced past whichever kind last won. A fixed scan
@@ -34,7 +40,8 @@ let scanCursor = 0;
 export const anyBackgroundRunning = (sessionId: string): boolean =>
     getBackgroundManager(sessionId).hasRunning() ||
     getBackgroundSubagentManager(sessionId).hasRunning() ||
-    getMonitorManager(sessionId).runningCount() > 0;
+    getMonitorManager(sessionId).runningCount() > 0 ||
+    hasPendingWakeup(sessionId);
 
 // Resolves as soon as ANY background kind has a result waiting. Awaiting the
 // managers in sequence instead would pin a finished subagent behind an

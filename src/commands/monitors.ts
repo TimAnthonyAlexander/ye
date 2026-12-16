@@ -1,4 +1,5 @@
 import { getMonitorManager, type MonitorTask } from "../monitors/index.ts";
+import { scheduledWakeupSummary } from "../pipeline/scheduledWakeup.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
 
 const USAGE = "/monitors · /monitors kill <id>";
@@ -147,7 +148,17 @@ export const MonitorsCommand: SlashCommand = {
 
         const manager = getMonitorManager(ctx.sessionId);
         if (action.kind === "list") {
-            ctx.addSystemMessage(monitorLines(manager.list(), Date.now()).join("\n"));
+            const wakeup = scheduledWakeupSummary(ctx.sessionId);
+            const lines = [
+                ...monitorLines(manager.list(), Date.now()),
+                ...(wakeup === "none"
+                    ? []
+                    : [
+                          `Scheduled wakeup  ${wakeup}`,
+                          "  Ctrl+C or any prompt you send cancels it.",
+                      ]),
+            ];
+            ctx.addSystemMessage(lines.join("\n"));
             return { kind: "ok" };
         }
 
