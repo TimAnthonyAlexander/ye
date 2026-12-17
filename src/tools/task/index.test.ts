@@ -58,6 +58,11 @@ const makeCtx = (withSubagentContext = true): ToolContext => ({
                   provider: stubProvider,
                   config: stubConfig,
                   parentHistory: [{ role: "user", content: "parent turn" }],
+                  parentRequest: {
+                      systemPrompt: "parent system prompt",
+                      tools: ["Read", "Task"],
+                      model: "stub-model",
+                  },
               },
           }
         : {}),

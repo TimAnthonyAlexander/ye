@@ -30,6 +30,7 @@ const BASE: StatusInput = {
     queuedCount: 0,
     bgTaskCount: 0,
     monitorCount: 0,
+    goalAge: null,
     update: null,
 };
 
@@ -50,6 +51,11 @@ describe("layoutStatus", () => {
         [5, ["A · O5.5", "●"]],
     ])("at %i columns", (width, expected) => {
         expect(lay(width)).toEqual(expected);
+    });
+
+    test("an active goal shows its age, then just the glyph", () => {
+        expect(lay(200, { goalAge: "4m" })[0]).toContain("ctx 12% · ◎ goal 4m · ≈$0.09 API");
+        expect(lay(30, { goalAge: "4m" })[0]).toContain("◎");
     });
 
     test("model and mode never drop, even past the width", () => {

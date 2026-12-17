@@ -15,6 +15,8 @@ import { editInEditor } from "../ui/editor.ts";
 import { stripControls } from "../ui/keyChunks.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 import { theme } from "../ui/theme.ts";
+import { ultrathinkSpans } from "../pipeline/ultrathink.ts";
+import { letterStyle, rowSegments } from "./ultrathinkText.tsx";
 import { ttyStdin } from "../ui/tty.ts";
 import { onMainScreen } from "../ui/screen.ts";
 import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
@@ -922,6 +924,7 @@ const renderWithCursor = (
 
     const rows = buildVisualRows(value, width);
     const focusRow = findCursorRow(rows, cursor);
+    const spans = ultrathinkSpans(value);
 
     let start = 0;
     let end = rows.length;
@@ -945,7 +948,7 @@ const renderWithCursor = (
             {visible.map((row, idx) => {
                 const absoluteIdx = start + idx;
                 const cursorOffset = absoluteIdx === focusRow ? cursor - row.startInValue : null;
-                return renderRow(row, cursorOffset, absoluteIdx, color);
+                return renderRow(row, cursorOffset, absoluteIdx, color, spans);
             })}
             {below > 0 && (
                 <Text dimColor>
@@ -956,7 +959,27 @@ const renderWithCursor = (
     );
 };
 
-const renderRow = (row: VisualRow, cursorOffset: number | null, key: number, color?: string) => {
+const renderRow = (
+    row: VisualRow,
+    cursorOffset: number | null,
+    key: number,
+    color: string | undefined,
+    spans: readonly (readonly [number, number])[],
+) => {
+    const touched = spans.some(
+        ([s, e]) => s < row.startInValue + row.text.length && e > row.startInValue,
+    );
+    if (touched) {
+        return (
+            <Text key={key} wrap="truncate" color={color}>
+                {rowSegments(row.text, row.startInValue, cursorOffset, spans).map((seg, i) => (
+                    <Text key={i} inverse={seg.cursor} {...letterStyle(seg.letter)}>
+                        {seg.text}
+                    </Text>
+                ))}
+            </Text>
+        );
+    }
     if (cursorOffset === null) {
         // Render an empty row as a single space so it claims one row of
         // vertical space — an empty <Text> can collapse and skew the layout.

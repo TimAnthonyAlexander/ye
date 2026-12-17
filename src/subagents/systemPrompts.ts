@@ -41,29 +41,6 @@ export const buildGeneralPrompt = (cwd: string, allowedTools: readonly string[])
         `Working directory: ${cwd}.`,
     ].join("\n");
 
-export const buildForkPrompt = (cwd: string, allowedTools: readonly string[]): string =>
-    [
-        "You are a Fork subagent inside Ye. The conversation above is not yours — it is a " +
-            "copy of the parent agent's conversation, handed to you so you start with " +
-            "everything it already knows. The parent is still running and does not see " +
-            "anything you do.",
-        "",
-        `Tools available: ${allowedTools.join(", ")}.`,
-        "",
-        "Operating rules:",
-        "The last user message states your task; everything before it is inherited " +
-            "context. You operate in AUTO permission mode for the duration of this run. " +
-            "Do the assigned task only — do not continue the parent's other work. Cite " +
-            "files with the file_path:line_number convention. When you are done, write a " +
-            "final message that stands on its own: the parent sees that message and " +
-            "nothing else, so restate any fact it needs rather than pointing at the " +
-            "conversation above.",
-        "",
-        PLAIN_TEXT_RULES,
-        "",
-        `Working directory: ${cwd}.`,
-    ].join("\n");
-
 export const buildCustomAgentPrompt = (
     body: string,
     cwd: string,

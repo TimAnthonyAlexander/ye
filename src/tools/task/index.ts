@@ -59,7 +59,11 @@ const buildDescription = (): string => {
     const lines = listAgents().map(
         (a) =>
             `- ${a.name} [${a.source}]: ${a.description} (tools: ${
-                a.tools.length > 0 ? a.tools.join(", ") : "none"
+                a.inheritsTools === true
+                    ? "the same as yours"
+                    : a.tools.length > 0
+                      ? a.tools.join(", ")
+                      : "none"
             }${a.maxTurns !== undefined ? `; turns: ${a.maxTurns}` : ""})`,
     );
     return `${STATIC_DESCRIPTION}\n\n<available_agents>\n${lines.join("\n")}\n</available_agents>`;
@@ -131,9 +135,11 @@ const execute = async (
     }
 
     let seedHistory: SubagentSpec["seedHistory"];
+    let forkBase: SubagentSpec["forkBase"];
     if (kind === "fork") {
         seedHistory = subagentCtx.parentHistory;
-        if (seedHistory.length === 0) {
+        forkBase = subagentCtx.parentRequest;
+        if (seedHistory.length === 0 || forkBase === undefined) {
             return {
                 ok: false,
                 error: 'fork has no conversation to inherit yet. Use kind="general" instead.',
@@ -147,6 +153,7 @@ const execute = async (
         ...(thoroughness ? { options: { thoroughness } } : {}),
         ...(maxTurns !== undefined ? { maxTurns } : {}),
         ...(seedHistory ? { seedHistory } : {}),
+        ...(forkBase ? { forkBase } : {}),
     };
 
     // Background is the default. The model opts into a blocking foreground run

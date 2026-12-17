@@ -231,8 +231,6 @@ export interface Config {
     readonly permissions?: PermissionsConfig;
     readonly webTools?: WebToolsConfig;
     readonly recovery?: RecoveryConfig;
-    // Cheaper model for auxiliary calls. Same shape as recovery.fallbackModel.
-    readonly cheapModel?: RecoveryFallbackModel;
     readonly gitStatus?: GitStatusConfig;
     readonly hooks?: HooksConfig;
     readonly format?: FormatConfig;
@@ -248,4 +246,7 @@ export interface Config {
     // when the servers start, so one bad entry skips that server instead of
     // failing the whole config; carried here only so saveConfig keeps it.
     readonly mcpServers?: Readonly<Record<string, unknown>>;
+    // Name of the output style for the main chat (src/outputStyles/). Unset is
+    // the default style.
+    readonly outputStyle?: string;
 }

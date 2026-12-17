@@ -7,6 +7,7 @@ import type { Event, StopReason } from "./events.ts";
 import { dropGhostWaitNudge } from "./ghostWait.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
+import { ULTRATHINK_NOTE } from "./ultrathink.ts";
 
 const FINAL_TURN_NOTE =
     "<system-note>This is your last turn: your turn budget is used up after this reply. Do not call any more tools. Write your final report now from what you have found so far, and say plainly what you did not get to. This reply is the only thing the parent agent receives.</system-note>";
@@ -56,6 +57,9 @@ export const createSessionState = async (
         turnState: newTurnState(),
         ghostWaitFiredThisPrompt: false,
         ghostWaitSuppressNext: false,
+        ...(input.config.outputStyle !== undefined
+            ? { outputStyle: input.config.outputStyle }
+            : {}),
     };
     return { state, session };
 };
@@ -75,6 +79,10 @@ export interface QueryLoopInput {
     // chain. Drained at a turn boundary only — never mid-turn, which would
     // splice a user message between an assistant tool call and its result.
     readonly mailbox?: MailboxDrain;
+    // The user's own text asked for `ultrathink` (see ultrathink.ts). Decided by
+    // the caller on the text as typed, before @-mentions and hook context are
+    // appended, so a mentioned file that names the keyword does not count.
+    readonly ultrathink?: boolean;
 }
 
 // The main chain runs until the work is done, as Claude Code's does: a default
@@ -92,8 +100,17 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
     const images = input.images && input.images.length > 0 ? { images: input.images } : {};
     const userMessage: Message = { role: "user", content: input.userPrompt, ...images };
     input.state.history.push(userMessage);
+    input.state.promptEffort = input.ultrathink === true ? "xhigh" : undefined;
+    if (input.ultrathink === true) {
+        input.state.history.push({ role: "user", content: ULTRATHINK_NOTE });
+    }
     input.state.ghostWaitFiredThisPrompt = false;
     input.state.ghostWaitSuppressNext = false;
+    // A goal the idle guard paused is checked again from the next prompt on.
+    if (input.state.goal !== undefined) {
+        input.state.goal.paused = false;
+        input.state.goal.idleChecks = 0;
+    }
     // The first runTurn inside this prompt will bump globalTurnIndex by 1.
     // Recording it now lets /rewind map "user message N" → "first turn that
     // ran for it = checkpoint to revert against".

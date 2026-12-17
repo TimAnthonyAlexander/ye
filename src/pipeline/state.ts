@@ -2,6 +2,8 @@ import type { PermissionMode, PermissionRule, ReasoningEffort } from "../config/
 import type { Message } from "../providers/index.ts";
 import type { TurnState } from "../tools/index.ts";
 import type { GitInfo } from "./gitStatus.ts";
+import type { ForkBase } from "../subagents/types.ts";
+import type { FinishedGoal, GoalState } from "./goal.ts";
 
 export interface DenialTrail {
     readonly tool: string;
@@ -79,6 +81,22 @@ export interface SessionState {
     // A custom agent's frontmatter `effort`, beating defaultModel.effort for that
     // agent's calls only.
     effortOverride?: ReasoningEffort;
+    // `/effort max`, which applies to this session only and beats the saved
+    // defaultModel.effort.
+    sessionEffort?: ReasoningEffort;
+    // Raised by `ultrathink` in the prompt that started the running chain.
+    // Raises the level for that chain and never lowers it.
+    promptEffort?: ReasoningEffort;
+    // What the last model request sent (system prompt, tool names, model,
+    // effort), main chain only: a fork repeats it to read this prompt cache.
+    lastRequest?: ForkBase;
+    // The active /goal, checked each time the main chain would stop, and the
+    // last one that ended (met or impossible), for `/goal` status.
+    goal?: GoalState;
+    lastGoal?: FinishedGoal;
+    // The output style's name (config.outputStyle, changed by /output-style).
+    // Main chat only: subagents run on systemPromptOverride.
+    outputStyle?: string;
     // Append the notes hierarchy to systemPromptOverride. Custom agents only;
     // their `omitClaudeMd` clears it.
     includeNotes?: boolean;

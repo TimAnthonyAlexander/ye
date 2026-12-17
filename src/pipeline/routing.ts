@@ -13,6 +13,25 @@ export type ResolvedProviderOptions = Readonly<{
 }> &
     Readonly<Record<string, unknown>>;
 
+const EFFORT_ORDER: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+// The higher of two levels. An unset base is the provider's own default, which
+// a raise always replaces.
+export const raiseEffort = (
+    base: ReasoningEffort | undefined,
+    raise: ReasoningEffort | undefined,
+): ReasoningEffort | undefined => {
+    if (raise === undefined) return base;
+    if (base === undefined) return raise;
+    return EFFORT_ORDER.indexOf(raise) > EFFORT_ORDER.indexOf(base) ? raise : base;
+};
+
+// A custom agent's own level → the session's level (`/effort max`) or the saved
+// default, raised by `ultrathink` for the chain it started.
+export const resolveEffort = (config: Config, state: SessionState): ReasoningEffort | undefined =>
+    state.effortOverride ??
+    raiseEffort(state.sessionEffort ?? config.defaultModel.effort, state.promptEffort);
+
 const ROUTING_TO_SORT: Record<Exclude<RoutingStrategy, "sticky">, ProviderSort> = {
     cheapest: "price",
     fastest: "throughput",
@@ -39,7 +58,7 @@ export const resolveProviderOptions = (
 ): ResolvedProviderOptions => {
     const dm = config.defaultModel;
     const allow = dm.allowFallbacks;
-    const effort = state.effortOverride ?? dm.effort;
+    const effort = resolveEffort(config, state);
     const withAllow = (out: ResolvedProviderOptions): ResolvedProviderOptions => ({
         ...out,
         ...(allow !== undefined ? { allowFallbacks: allow } : {}),

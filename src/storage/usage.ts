@@ -10,7 +10,8 @@ export type UsageCallKind =
     | "memory"
     | "webSearch"
     | "webFetch"
-    | "suggestion";
+    | "suggestion"
+    | "goal";
 
 export interface UsageRecord {
     readonly ts: string;

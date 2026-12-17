@@ -52,6 +52,8 @@ export interface ReplayedSession {
     // minus any that a /rewind discarded. Restored into state.sessionRules on
     // resume unless permissions.persistSessionRules is false.
     readonly sessionRules: readonly PermissionRule[];
+    // The /goal still active when the file ends, if any.
+    readonly goal: string | null;
 }
 
 interface RawEvent {
@@ -96,6 +98,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
     const history: Message[] = [];
     let mode: PermissionMode | null = null;
     let title: string | null = null;
+    let goal: string | null = null;
     let turnsCompleted = 0;
     let maxGlobalTurnIndex = 0;
     const prompts: PromptStartEntry[] = [];
@@ -260,6 +263,18 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 }
                 break;
             }
+            case "goal.set": {
+                if (typeof evt.condition === "string") goal = evt.condition;
+                break;
+            }
+            case "goal.cleared": {
+                goal = null;
+                break;
+            }
+            case "goal.update": {
+                if (evt.status === "met" || evt.status === "impossible") goal = null;
+                break;
+            }
             case "prompt.start": {
                 if (typeof evt.firstTurnGlobalIdx === "number") {
                     prompts.push({
@@ -338,6 +353,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         toolCalls,
         title,
         sessionRules: sessionRules.map((entry) => entry.rule),
+        goal,
     };
 };
 

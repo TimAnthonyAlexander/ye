@@ -1,6 +1,4 @@
-import type { Config } from "../config/index.ts";
-import { discoveredDarioModels } from "../providers/dario/discovery.ts";
-import { tryResolveCheapModel } from "../providers/internalCall.ts";
+import { isLocalProvider, smallModelFor } from "../providers/smallModel.ts";
 import type { Provider } from "../providers/types.ts";
 import type { SessionHandle } from "./session.ts";
 import { resolveTitle } from "./titleText.ts";
@@ -25,57 +23,19 @@ export const titleRequestMessage = (userPrompt: string): string => {
     return `${TITLE_INSTRUCTION}\n<request>\n${request}\n</request>`;
 };
 
-// A ChatGPT plan lists models per account, so the pick has to come from what
-// dario discovered: a model the seat does not list is refused outright. Luna is
-// the smallest tier; nothing discovered yet, or no Luna, generates no title
-// rather than spending a flagship's plan quota on one.
-const CHATGPT_TITLE_PREFERENCE: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
-
-export const chatGptTitleModel = (discovered: readonly string[]): string | null =>
-    CHATGPT_TITLE_PREFERENCE.find((id) => discovered.includes(id)) ??
-    discovered.find((id) => id.endsWith("-luna")) ??
-    null;
-
-// Map active provider → small, fast model used only for title generation.
-// Each pick is the cheapest model on that provider that can still follow a
-// one-line instruction. On OpenRouter that is Gemini 2.5 Flash Lite
-// ($0.10/$0.40): Haiku 5.5 costs about the same but thinks by default, and
-// OpenRouter's adapter sends no explicit disable, so a 32-token title cap
-// would end inside its reasoning. GPT-6 Luna is priced the same on OpenAI. Null — DeepSeek and Ollama — means the provider has no model cheap
-// enough to be worth a call nobody asked for, so the caller skips generation
-// and the session falls back to its first-message preview.
-export const titleModelFor = (providerId: string): string | null => {
-    switch (providerId) {
-        case "openrouter":
-            return "google/gemini-2.5-flash-lite";
-        case "anthropic":
-        case "dario":
-            return "claude-haiku-5-5";
-        case "openai":
-            return "gpt-6-luna";
-        case "dario-openai":
-            return chatGptTitleModel(discoveredDarioModels("chatgpt"));
-        default:
-            return null;
-    }
-};
-
 export interface TitleCallTarget {
     readonly provider: Provider;
     readonly model: string;
 }
 
-// config.cheapModel first; otherwise the hardcoded per-provider pick. Null
-// means no title-capable model — the caller skips generation and the session
-// falls back to its first-message preview.
-export const resolveTitleCall = (
-    config: Config,
-    activeProvider: Provider,
-): TitleCallTarget | null => {
-    const cheap = tryResolveCheapModel(config, activeProvider);
-    if (cheap) return { provider: cheap.provider, model: cheap.model };
-    const model = titleModelFor(activeProvider.id);
-    return model === null ? null : { provider: activeProvider, model };
+// The provider's small model. Null — a local provider, whose single slot a
+// title call would take from the real request, or a ChatGPT seat with no Luna
+// discovered — skips generation, and the session falls back to its
+// first-message preview.
+export const resolveTitleCall = (activeProvider: Provider): TitleCallTarget | null => {
+    if (isLocalProvider(activeProvider.id)) return null;
+    const model = smallModelFor(activeProvider.id, "");
+    return model ? { provider: activeProvider, model } : null;
 };
 
 export interface GenerateTitleInput {

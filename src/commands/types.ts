@@ -1,4 +1,4 @@
-import type { Config, PermissionMode, PermissionRule } from "../config/index.ts";
+import type { Config, PermissionMode, PermissionRule, ReasoningEffort } from "../config/index.ts";
 import type { ConfigEdit } from "../config/edit.ts";
 import type { ConfigRow } from "../config/registry.ts";
 import type { ManualCompactResult } from "../pipeline/shapers/manualCompact.ts";
@@ -94,6 +94,17 @@ export interface SlashCommandContext {
     // the chat, then discards both sides. Nothing reaches history or the
     // session file.
     askAside(question: string): Promise<void>;
+    // `/effort max`, held for this session only; undefined clears it.
+    getSessionEffort(): ReasoningEffort | undefined;
+    setSessionEffort(effort: ReasoningEffort | undefined): void;
+    // The output style the next turn's system prompt uses; undefined is the default.
+    getOutputStyle(): string | undefined;
+    setOutputStyle(name: string | undefined): void;
+    // /goal: set replaces any active goal; clear returns the condition it
+    // removed, or null when none was set.
+    setGoal(condition: string): void;
+    clearGoal(): string | null;
+    goalStatus(): string;
 }
 
 export interface SlashCommand {

@@ -43,8 +43,8 @@ export {
     type InternalCallTarget,
     resolveInternalCall,
     type ResolveInternalCallInput,
-    tryResolveCheapModel,
 } from "./internalCall.ts";
+export { chatGptSmallModel, isLocalProvider, smallModelFor } from "./smallModel.ts";
 export {
     type KeyPromptPayload,
     resolveApiKey,

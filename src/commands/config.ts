@@ -54,13 +54,6 @@ export const infoRows = (config: Config): readonly InfoRow[] => [
     {
         kind: "info",
         section: "model",
-        label: "cheapModel",
-        value: modelPair(config.cheapModel),
-        note: IN_FILE,
-    },
-    {
-        kind: "info",
-        section: "model",
         label: "providers",
         value: count(Object.keys(config.providers).length, "provider"),
         note: IN_FILE,

@@ -58,6 +58,7 @@ const STREAMED: ReadonlySet<Event["type"]> = new Set<Event["type"]>([
     "tool.end",
     "shaper.applied",
     "recovery.retry",
+    "goal.update",
 ]);
 
 // stdout is a machine contract here: a tool result that can't be stringified

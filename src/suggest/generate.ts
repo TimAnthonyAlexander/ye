@@ -1,6 +1,6 @@
+import { smallModelFor } from "../providers/smallModel.ts";
 import type { Provider } from "../providers/types.ts";
 import { appendUsageRecord } from "../storage/usage.ts";
-import { suggestionModelFor } from "./model.ts";
 import {
     MAX_SUGGESTION_TOKENS,
     buildSuggestionMessages,
@@ -23,7 +23,7 @@ export const generateSuggestion = async (
     input: GenerateSuggestionInput,
 ): Promise<string | null> => {
     const provider = input.activeProvider;
-    const model = suggestionModelFor(provider.id, input.activeModel);
+    const model = smallModelFor(provider.id, input.activeModel);
     if (model === null) return null;
     let collected = "";
     let errored = false;

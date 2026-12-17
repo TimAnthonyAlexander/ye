@@ -1,21 +1,20 @@
-import { buildForkPrompt } from "../systemPrompts.ts";
-import { GENERAL_TOOLS } from "./general.ts";
-
-// Same surface as `general` — a fork is a general-purpose agent that happens to
-// start with the parent's context. Task stays out of it, so a fork cannot fork.
-export const FORK_TOOLS: readonly string[] = GENERAL_TOOLS;
-
-export const forkSystemPrompt = (cwd: string): string => buildForkPrompt(cwd, FORK_TOOLS);
-
+// A fork runs on the parent's own system prompt, tools and model, so the only
+// thing that tells it it is a fork is this message, after the inherited
+// conversation.
 export const forkTaskMessage = (prompt: string): string =>
     [
-        "You are a fork of the conversation above. Everything before this message is " +
-            "inherited context from the parent agent, not work you did.",
+        "<system-note>You are now a fork of the conversation above: a background copy of " +
+            "the agent that wrote it. Everything before this message is inherited context " +
+            "from the parent agent, not work you did. The parent keeps running and does not " +
+            "see anything you do.",
+        "",
+        "Rules for this fork: do only the task below, not the parent's other work. You run " +
+            "in AUTO permission mode. You cannot start subagents, message them, schedule " +
+            "wakeups or ask the user questions — those tools refuse inside a fork. When you " +
+            "are done, write one final message that stands on its own: the parent receives " +
+            "that message and nothing else, so restate any fact it needs instead of pointing " +
+            "at the conversation above.</system-note>",
         "",
         "Your task:",
         prompt,
-        "",
-        "Do only this task, then write one self-contained summary. The parent receives " +
-            "that summary and nothing else — it cannot see your tool calls or this " +
-            "conversation.",
     ].join("\n");

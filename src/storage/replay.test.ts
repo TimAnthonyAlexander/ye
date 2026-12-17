@@ -22,6 +22,21 @@ const writeJsonl = async (events: ReadonlyArray<Record<string, unknown>>): Promi
 };
 
 describe("replaySessionFile", () => {
+    test("a goal still set at the end comes back; a met or cleared one does not", async () => {
+        const active = await writeJsonl([
+            { type: "goal.set", condition: "first" },
+            { type: "goal.update", status: "met", condition: "first", reason: "done" },
+            { type: "goal.set", condition: "second" },
+            { type: "goal.update", status: "not_met", condition: "second", reason: "no" },
+        ]);
+        expect((await replaySessionFile(active)).goal).toBe("second");
+        const cleared = await writeJsonl([
+            { type: "goal.set", condition: "x" },
+            { type: "goal.cleared" },
+        ]);
+        expect((await replaySessionFile(cleared)).goal).toBeNull();
+    });
+
     test("marks a tool call the user was asked about", async () => {
         const path = await writeJsonl([
             { type: "user.message", content: "go" },

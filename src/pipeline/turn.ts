@@ -32,6 +32,14 @@ import {
 } from "./stop.ts";
 import { loadSessionUsage } from "../storage/usage.ts";
 import { detectGhostWait } from "./ghostWait.ts";
+import { anyBackgroundRunning } from "./backgroundWakeup.ts";
+import {
+    applyGoalCheck,
+    type GoalOutcome,
+    judgeGoal,
+    recordIdleCheck,
+    STALLED_REASON,
+} from "./goal.ts";
 import { drainDueWakeup, scheduledWakeupNotice } from "./scheduledWakeup.ts";
 import {
     clearVerifyChain,
@@ -291,6 +299,16 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         ...(allowedTools ? { allowedTools } : {}),
         ...(skillScope?.disallowedTools ? { disallowedTools: skillScope.disallowedTools } : {}),
     });
+    const providerOptions = resolveProviderOptions(config, state, activeModel);
+    const system = messages[0];
+    if (state.parentSessionId === undefined && typeof system?.content === "string") {
+        state.lastRequest = {
+            systemPrompt: system.content,
+            tools: tools.map((t) => t.name),
+            model: activeModel,
+            ...(providerOptions.effort !== undefined ? { effort: providerOptions.effort } : {}),
+        };
+    }
     const recoveryGen = runModelCallWithRecovery({
         state,
         config,
@@ -300,7 +318,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         initialMessages: messages,
         tools,
         signal,
-        providerOptions: resolveProviderOptions(config, state, activeModel),
+        providerOptions,
     });
 
     let modelText = "";
@@ -415,6 +433,8 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         yield next.value;
     }
 
+    if (state.goal !== undefined && toolCalls.length > 0) state.goal.workSinceCheck += 1;
+
     // Step 9: stop condition check. null from evaluateStop means "continue".
     let stopReason: StopReason =
         evaluateStop({
@@ -490,6 +510,46 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                 content: formatVerifyReminder(outcome.failure, !retry),
             });
             if (retry) stopReason = "continue";
+        }
+    }
+
+    // A /goal keeps the main chain going until a separate model judges it met.
+    // Background work defers the check: its result wakes the chain, and the
+    // check runs when that chain stops.
+    const goal = state.goal;
+    if (
+        stopReason === "end_turn" &&
+        state.parentSessionId === undefined &&
+        goal !== undefined &&
+        !goal.paused &&
+        !anyBackgroundRunning(state.sessionId)
+    ) {
+        let outcome: GoalOutcome | null;
+        if (!recordIdleCheck(goal)) {
+            outcome = { status: "stalled", reason: STALLED_REASON, continueChain: false };
+        } else {
+            const check = await judgeGoal({
+                provider,
+                config,
+                activeModel: state.activeModel ?? activeModel,
+                condition: goal.condition,
+                history: state.history,
+                sessionId: state.sessionId,
+                projectId: state.projectId,
+                signal,
+            });
+            outcome = signal.aborted ? null : applyGoalCheck(state, check);
+        }
+        if (outcome !== null) {
+            const update: Event = {
+                type: "goal.update",
+                status: outcome.status,
+                condition: goal.condition,
+                reason: outcome.reason,
+            };
+            yield update;
+            await session.appendEvent(transcriptable(update));
+            if (outcome.continueChain) stopReason = "continue";
         }
     }
 

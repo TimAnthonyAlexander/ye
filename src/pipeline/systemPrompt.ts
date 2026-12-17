@@ -1,4 +1,5 @@
 import type { PermissionMode } from "../config/index.ts";
+import { type OutputStyle, outputStyleBlock } from "../outputStyles/index.ts";
 import { isSmallModel } from "../providers/modelTier.ts";
 
 export interface SystemPromptEnv {
@@ -26,6 +27,8 @@ export interface SystemPromptEnv {
     // When non-empty, PLAN swaps its fixed template for a skeleton that keeps
     // only the hard guarantees and wraps this text as the planning style.
     readonly planOverride?: string;
+    // The output style the user picked; absent is the default style.
+    readonly outputStyle?: OutputStyle;
 }
 
 const HEADER = `You are Ye, a local CLI coding assistant. You run in the user's terminal as an interactive agent that helps with software engineering tasks. Use the instructions below and the tools available to you to assist the user.
@@ -1062,12 +1065,15 @@ Never add:
 const SMALL_ANSWER_BLOCK = `# How to write the answer
 Unless the user says otherwise: answer exactly what was asked, then stop. Plan the wording first. Simple words, short sentences, few parentheses. Never add alternatives the user didn't ask for, a closing question or offer, filler, or a wrap-up line that restates the point.`;
 
+const keepsCodingBlock = (env: SystemPromptEnv): boolean =>
+    env.outputStyle === undefined || env.outputStyle.keepCodingInstructions;
+
 export const buildSmallSystemPrompt = (env: SystemPromptEnv): string => {
     const persistenceApplies = isOpenAIFamily(env.providerId) && env.mode !== "PLAN";
     const blocks = [
         SMALL_HEADER,
         SMALL_OUTPUT_BLOCK,
-        SMALL_TASKS_BLOCK,
+        ...(keepsCodingBlock(env) ? [SMALL_TASKS_BLOCK] : []),
         SMALL_TOOL_DISCIPLINE_BLOCK,
         SMALL_PERMISSION_BLOCK(env.mode),
         SMALL_TOOLS_BLOCK,
@@ -1076,6 +1082,7 @@ export const buildSmallSystemPrompt = (env: SystemPromptEnv): string => {
     ];
     if (persistenceApplies) blocks.push(SMALL_PERSISTENCE_BLOCK_OPENAI);
     blocks.push(SMALL_ANSWER_BLOCK);
+    if (env.outputStyle) blocks.push(outputStyleBlock(env.outputStyle));
     return blocks.join("\n\n");
 };
 
@@ -1111,7 +1118,7 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     const blocks = [
         HEADER,
         SYSTEM_BLOCK,
-        TASKS_BLOCK,
+        ...(keepsCodingBlock(env) ? [TASKS_BLOCK] : []),
         ACTING_CAREFULLY_BLOCK,
         TONE_BLOCK,
         TOOL_DISCIPLINE_BLOCK,
@@ -1129,5 +1136,7 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
         blocks.push(PERSISTENCE_BLOCK_OPENAI);
     }
     blocks.push(ANSWER_BLOCK);
+    // Last, so it is read after everything it overrides.
+    if (env.outputStyle) blocks.push(outputStyleBlock(env.outputStyle));
     return blocks.join("\n\n");
 };

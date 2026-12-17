@@ -1,6 +1,7 @@
 import type { PermissionPromptPayload, PromptResponse } from "../permissions/index.ts";
 import type { ProviderError, ProviderUsage, ReasoningDetail } from "../providers/index.ts";
 import type { ToolResult, UserQuestionOption } from "../tools/index.ts";
+import type { GoalUpdateStatus } from "./goal.ts";
 
 export interface UserQuestionPayload {
     readonly question: string;
@@ -94,6 +95,14 @@ export type Event =
           // Switching model silently is the one recovery step a user must see.
           readonly provider?: string;
           readonly model?: string;
+      }
+    | {
+          // A /goal check at the end of a chain, or the chain stopping without
+          // one (stalled).
+          readonly type: "goal.update";
+          readonly status: GoalUpdateStatus;
+          readonly condition: string;
+          readonly reason: string;
       }
     | {
           readonly type: "userQuestion.prompt";

@@ -156,22 +156,18 @@ describe("validateConfig budget", () => {
     });
 });
 
-describe("validateConfig cheapModel", () => {
-    test("accepts a provider/model pair at the root", () => {
-        const cheapModel = { provider: "openrouter", model: "~google/gemini-flash-latest" };
-        expect(validateConfig(withKeys({ cheapModel })).cheapModel).toEqual(cheapModel);
+describe("validateConfig outputStyle", () => {
+    test("accepts a style name", () => {
+        expect(validateConfig(withKeys({ outputStyle: "Concise" })).outputStyle).toBe("Concise");
     });
 
-    test("rejects a missing model", () => {
-        expect(() => validateConfig(withKeys({ cheapModel: { provider: "openrouter" } }))).toThrow(
-            ConfigValidationError,
-        );
+    test("rejects a non-string", () => {
+        expect(() => validateConfig(withKeys({ outputStyle: 3 }))).toThrow(ConfigValidationError);
     });
 
-    test("rejects a non-object", () => {
-        expect(() => validateConfig(withKeys({ cheapModel: "haiku" }))).toThrow(
-            ConfigValidationError,
-        );
+    test("drops a leftover cheapModel key", () => {
+        const out = validateConfig(withKeys({ cheapModel: { provider: "x", model: "y" } }));
+        expect("cheapModel" in out).toBe(false);
     });
 });
 
@@ -294,7 +290,7 @@ describe("validateConfig without the new keys", () => {
         expect(out.format).toBeUndefined();
         expect(out.verify).toBeUndefined();
         expect(out.budget).toBeUndefined();
-        expect(out.cheapModel).toBeUndefined();
+        expect(out.outputStyle).toBeUndefined();
         expect(out.suggestions).toBeUndefined();
         expect(out.lsp).toBeUndefined();
     });

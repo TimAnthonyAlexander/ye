@@ -2,6 +2,7 @@ import type { Event } from "../pipeline/events.ts";
 import { type ChatItem, newChatItemId } from "./chatItems.ts";
 import {
     flushNotices,
+    formatGoalNotice,
     formatShaperNotice,
     NO_NOTICES,
     type NoticeState,
@@ -122,6 +123,10 @@ export class TranscriptBuilder {
                 return;
             case "shaper.applied":
                 this.addSystem(formatShaperNotice(evt));
+                return;
+            case "goal.update":
+                this.finish();
+                this.addSystem(formatGoalNotice(evt));
                 return;
             case "recovery.retry": {
                 const step = reduceRetryNotice(this.notices, evt, this.limits);

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { PermissionMode } from "../config/index.ts";
 import type { PlanUsage, SeatProvider } from "../dario/usage.ts";
 import type { UpdateStatus } from "../update/check.ts";
+import { formatGoalAge } from "../pipeline/goal.ts";
 import { onCopy } from "../ui/screen.ts";
 import { theme } from "../ui/theme.ts";
 import { planUsageBlock } from "./planUsageLayout.ts";
@@ -39,6 +40,7 @@ interface StatusBarProps {
     readonly updateStatus?: UpdateStatus | null;
     readonly bgTaskCount?: number;
     readonly monitorCount?: number;
+    readonly goalSince?: number | null;
     readonly plan?: PlanReading | null;
     readonly now?: number;
     // The home screen shows mode, model and folder itself; only the plan
@@ -96,6 +98,7 @@ export const StatusBar = ({
     updateStatus,
     bgTaskCount = 0,
     monitorCount = 0,
+    goalSince = null,
     plan = null,
     now = Date.now(),
     planOnly = false,
@@ -114,6 +117,7 @@ export const StatusBar = ({
         queuedCount,
         bgTaskCount,
         monitorCount,
+        goalAge: goalSince === null ? null : formatGoalAge(now - goalSince),
         update:
             updateStatus?.hasUpdate === true
                 ? { current: updateStatus.current, latest: updateStatus.latest }

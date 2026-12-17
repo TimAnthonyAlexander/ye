@@ -105,6 +105,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                       provider,
                       config,
                       parentHistory: state.history,
+                      ...(state.lastRequest ? { parentRequest: state.lastRequest } : {}),
                   }
                 : undefined;
 
@@ -427,6 +428,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                       provider,
                       config,
                       parentHistory: state.history,
+                      ...(state.lastRequest ? { parentRequest: state.lastRequest } : {}),
                   }
                 : undefined;
 
@@ -499,7 +501,14 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
         // questions is put to the user one at a time — the prompt UI holds one
         // question, and each answer is labelled so the model can tell them apart.
         let finalResult: ToolResult = result;
-        if (result.ok && isUserQuestion(result.value)) {
+        if (result.ok && isUserQuestion(result.value) && state.parentSessionId !== undefined) {
+            // A fork carries the parent's tools, AskUserQuestion included, and
+            // nothing answers a subagent's prompt: it would wait forever.
+            finalResult = {
+                ok: false,
+                error: "No one can answer a question inside a subagent. Decide for yourself, and say in your final message what you assumed.",
+            };
+        } else if (result.ok && isUserQuestion(result.value)) {
             const questions = result.value.questions;
             const answers: string[] = [];
             for (const q of questions) {

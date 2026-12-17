@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { titleModelFor, titleRequestMessage } from "./title.ts";
+import type { Provider } from "../providers/types.ts";
+import { resolveTitleCall, titleRequestMessage } from "./title.ts";
 import { fallbackTitle, looksLikeReply, resolveTitle, sanitizeTitle } from "./titleText.ts";
 
 describe("sanitizeTitle", () => {
@@ -143,22 +144,27 @@ describe("titleRequestMessage", () => {
     });
 });
 
-describe("titleModelFor", () => {
-    test("returns gemini 2.5 flash lite for openrouter", () => {
-        expect(titleModelFor("openrouter")).toBe("google/gemini-2.5-flash-lite");
+describe("resolveTitleCall", () => {
+    const provider = (id: string): Provider =>
+        ({
+            id,
+            capabilities: {},
+            stream: () => [],
+            getContextSize: async () => 0,
+        }) as unknown as Provider;
+
+    test.each([
+        ["openrouter", "deepseek/deepseek-v4-flash"],
+        ["deepseek", "deepseek-v4-flash"],
+        ["anthropic", "claude-haiku-5-5"],
+        ["dario", "claude-haiku-5-5"],
+        ["openai", "gpt-6-luna"],
+    ])("%s titles on %s", (id, model) => {
+        expect(resolveTitleCall(provider(id))?.model).toBe(model);
     });
 
-    test("returns haiku 5.5 for anthropic and dario", () => {
-        expect(titleModelFor("anthropic")).toBe("claude-haiku-5-5");
-        expect(titleModelFor("dario")).toBe("claude-haiku-5-5");
-    });
-
-    test("returns gpt-6 luna for openai", () => {
-        expect(titleModelFor("openai")).toBe("gpt-6-luna");
-    });
-
-    test("returns null for unknown providers", () => {
-        expect(titleModelFor("local")).toBeNull();
-        expect(titleModelFor("")).toBeNull();
+    test("local providers generate no title", () => {
+        expect(resolveTitleCall(provider("ollama"))).toBeNull();
+        expect(resolveTitleCall(provider("llama"))).toBeNull();
     });
 });

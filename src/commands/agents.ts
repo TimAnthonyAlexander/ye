@@ -14,7 +14,12 @@ export const AgentsCommand: SlashCommand = {
         const budget = subagentBudgetFor(ctx.config);
         const lines = listAgents(ctx.projectRoot).flatMap((agent) => {
             const turns = String(agent.maxTurns ?? budget);
-            const tools = agent.tools.length > 0 ? agent.tools.join(", ") : "(none)";
+            const tools =
+                agent.inheritsTools === true
+                    ? "the same as the conversation it forks"
+                    : agent.tools.length > 0
+                      ? agent.tools.join(", ")
+                      : "(none)";
             return [
                 `  ${agent.name} [${SOURCE_LABEL[agent.source] ?? agent.source}] — ${agent.description}`,
                 `    tools: ${tools}`,

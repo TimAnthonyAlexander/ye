@@ -125,6 +125,16 @@ export const paletteFor = (depth: ColorDepth): Palette => {
 
 export const colorDepth: ColorDepth = detectColorDepth(process.env);
 
+// Letter colours for the `ultrathink` keyword in the input, in order. Empty
+// under NO_COLOR, where the word is drawn bold instead.
+const RAINBOW: Readonly<Record<ColorDepth, readonly string[]>> = {
+    truecolor: ["#ff6b6b", "#ffa94d", "#ffd43b", "#69db7c", "#4dabf7", "#9775fa", "#f783ac"],
+    ansi16: ["red", "yellow", "green", "cyan", "blue", "magenta"],
+    none: [],
+};
+
+export const rainbow: readonly string[] = RAINBOW[colorDepth];
+
 const active: Record<Role, string | undefined> = { ...paletteFor(colorDepth) };
 export const theme: Palette = active;
 

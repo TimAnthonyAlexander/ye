@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chatGptTitleModel } from "../../storage/title.ts";
+import { chatGptSmallModel } from "../smallModel.ts";
 import { discoveredDarioModels, fetchDarioModels, refreshDarioModels } from "./discovery.ts";
 
 // What dario's GET /v1/models returns: Claude's catalogue with `[1m]` twins,
@@ -59,11 +59,11 @@ describe("fetchDarioModels", () => {
     });
 });
 
-describe("chatGptTitleModel", () => {
-    test("prefers the smallest tier the seat lists, else no title", () => {
-        expect(chatGptTitleModel(["gpt-5.6-sol", "gpt-6-luna", "gpt-5.6-luna"])).toBe("gpt-6-luna");
-        expect(chatGptTitleModel(["gpt-5.6-sol", "gpt-5.6-luna"])).toBe("gpt-5.6-luna");
-        expect(chatGptTitleModel(["gpt-5.5"])).toBeNull();
-        expect(chatGptTitleModel([])).toBeNull();
+describe("chatGptSmallModel", () => {
+    test("prefers the smallest tier the seat lists, else none", () => {
+        expect(chatGptSmallModel(["gpt-5.6-sol", "gpt-6-luna", "gpt-5.6-luna"])).toBe("gpt-6-luna");
+        expect(chatGptSmallModel(["gpt-5.6-sol", "gpt-5.6-luna"])).toBe("gpt-5.6-luna");
+        expect(chatGptSmallModel(["gpt-5.5"])).toBeNull();
+        expect(chatGptSmallModel([])).toBeNull();
     });
 });

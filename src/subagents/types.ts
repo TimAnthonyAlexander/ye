@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../config/index.ts";
 import type { Message } from "../providers/index.ts";
 
 export const BUILTIN_KINDS = ["explore", "general", "verification", "fork"] as const;
@@ -25,6 +26,17 @@ export interface SubagentSpec {
     // fork only: the parent conversation the fork starts from. Deep-copied
     // during resolution so the fork's shapers can never write back into it.
     readonly seedHistory?: readonly Message[];
+    // fork only: what the parent's last request sent. The fork repeats it
+    // byte for byte, so its first request reads the parent's prompt cache.
+    readonly forkBase?: ForkBase;
+}
+
+export interface ForkBase {
+    readonly systemPrompt: string;
+    // In the order they were sent.
+    readonly tools: readonly string[];
+    readonly model: string;
+    readonly effort?: ReasoningEffort;
 }
 
 export interface SubagentResult {

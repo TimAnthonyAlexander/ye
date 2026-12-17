@@ -46,6 +46,8 @@ import { type InstallOffer, pendingOffers, recordDecline } from "../lsp/install/
 import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
 import { cancelScheduledWakeup } from "../pipeline/scheduledWakeup.ts";
+import { hasUltrathink } from "../pipeline/ultrathink.ts";
+import { GOAL_CLEARED_EVENT, GOAL_SET_EVENT, goalStatusText, newGoal } from "../pipeline/goal.ts";
 import {
     buildSkillToolDescription,
     loadSkillRegistry,
@@ -484,6 +486,8 @@ export const App = ({
     const [contextWindow, setContextWindow] = useState(0);
     const [bgTaskCount, setBgTaskCount] = useState(0);
     const [monitorCount, setMonitorCount] = useState(0);
+    // When the active /goal was set, for the status bar; null when none is.
+    const [goalSince, setGoalSince] = useState<number | null>(null);
     const [plan, setPlan] = useState<PlanReading | null>(null);
     // Set by the plan-usage effect for the provider in use; turn.end calls it
     // with force so the numbers land with the reply that produced them.
@@ -979,6 +983,10 @@ export const App = ({
         state.denialTrail = null;
         state.compactedThisTurn = false;
         state.ghostWaitFiredThisPrompt = false;
+        state.sessionEffort = undefined;
+        state.goal = undefined;
+        state.lastGoal = undefined;
+        setGoalSince(null);
         resetShapingFlags(state);
         setItems([]);
         setError(null);
@@ -1004,7 +1012,7 @@ export const App = ({
         const session = sessionRef.current;
         const state = stateRef.current;
         if (!provider || !session || !state) return;
-        const target = resolveTitleCall(cfgRef.current, provider);
+        const target = resolveTitleCall(provider);
         if (!target) return;
         titleGeneratedRef.current = true;
         void (async () => {
@@ -1031,7 +1039,7 @@ export const App = ({
     };
 
     // Fire-and-forget prediction of the user's next prompt, shown as ghost text
-    // in the empty input, on a fixed cheap model per provider (suggest/model.ts).
+    // in the empty input, on the provider's small model (providers/smallModel.ts).
     // Every failure is silent — a suggestion that doesn't arrive is simply a
     // suggestion the user never sees.
     const triggerSuggestion = (chainFailed: boolean): void => {
@@ -1085,6 +1093,10 @@ export const App = ({
 
         state.history = [...(replayed.history as Message[])];
         state.sessionRules = restoredSessionRules(cfgRef.current, replayed.sessionRules);
+        // The goal comes back with its timer and check count reset.
+        state.goal = replayed.goal === null ? undefined : newGoal(replayed.goal);
+        state.lastGoal = undefined;
+        setGoalSince(state.goal?.setAt ?? null);
         state.denialTrail = null;
         state.compactedThisTurn = false;
         state.ghostWaitFiredThisPrompt = false;
@@ -1549,6 +1561,34 @@ export const App = ({
             saveConfigEdits,
             askSecret,
             reloadProvider,
+            setGoal: (condition) => {
+                const s = stateRef.current;
+                if (!s) return;
+                s.goal = newGoal(condition);
+                setGoalSince(s.goal.setAt);
+                sessionRef.current
+                    ?.appendEvent({ type: GOAL_SET_EVENT, condition })
+                    .catch(() => {});
+            },
+            clearGoal: () => {
+                const s = stateRef.current;
+                const condition = s?.goal?.condition ?? null;
+                if (!s || condition === null) return null;
+                s.goal = undefined;
+                setGoalSince(null);
+                sessionRef.current?.appendEvent({ type: GOAL_CLEARED_EVENT }).catch(() => {});
+                return condition;
+            },
+            goalStatus: () =>
+                stateRef.current ? goalStatusText(stateRef.current) : "No goal set.",
+            getOutputStyle: () => stateRef.current?.outputStyle,
+            setOutputStyle: (name) => {
+                if (stateRef.current) stateRef.current.outputStyle = name;
+            },
+            getSessionEffort: () => stateRef.current?.sessionEffort,
+            setSessionEffort: (effort) => {
+                if (stateRef.current) stateRef.current.sessionEffort = effort;
+            },
             getHistory: () => stateRef.current?.history ?? [],
             getSessionRules: () => stateRef.current?.sessionRules ?? [],
             getBackgroundTaskCount: () => {
@@ -1614,7 +1654,11 @@ export const App = ({
             if (q.kind === "hidden") parts.push(q.prompt);
             else if (q === typed[0] && merged) parts.push(merged.expanded);
         }
-        await sendNow(parts.join("\n\n"), merged?.images ?? []);
+        await sendNow(
+            parts.join("\n\n"),
+            merged?.images ?? [],
+            merged !== null && hasUltrathink(merged.text),
+        );
         return true;
     };
 
@@ -1890,8 +1934,12 @@ export const App = ({
         }
     });
 
-    const sendNow = (text: string, images: readonly ImageRef[] = []): Promise<void> => {
-        const chain = runChain(text, images);
+    const sendNow = (
+        text: string,
+        images: readonly ImageRef[] = [],
+        ultrathink = false,
+    ): Promise<void> => {
+        const chain = runChain(text, images, ultrathink);
         chainsRef.current.add(chain);
         const forget = (): void => {
             chainsRef.current.delete(chain);
@@ -1900,7 +1948,11 @@ export const App = ({
         return chain;
     };
 
-    const runChain = async (text: string, images: readonly ImageRef[]): Promise<void> => {
+    const runChain = async (
+        text: string,
+        images: readonly ImageRef[],
+        ultrathink: boolean,
+    ): Promise<void> => {
         idleCompactRef.current?.abort();
         dispatchSuggestion({ type: "send" });
         if (chainStartRef.current === null) {
@@ -1930,6 +1982,7 @@ export const App = ({
                 images,
                 signal: abortRef.current.signal,
                 mailbox: mainMailbox,
+                ultrathink,
             });
 
             for await (const evt of stream) {
@@ -1994,6 +2047,10 @@ export const App = ({
                     }
                     case "mode.changed": {
                         setMode(evt.mode as PermissionMode);
+                        break;
+                    }
+                    case "goal.update": {
+                        if (stateRef.current?.goal === undefined) setGoalSince(null);
                         break;
                     }
                     case "turn.end": {
@@ -2254,7 +2311,7 @@ export const App = ({
         }
 
         appendUserToChat(text, attachments);
-        await sendNow(expanded, pasted.images);
+        await sendNow(expanded, pasted.images, hasUltrathink(text));
     };
 
     const openAgent = (tab: string): void => {
@@ -2579,6 +2636,7 @@ export const App = ({
                         updateStatus={updateStatus}
                         bgTaskCount={bgTaskCount}
                         monitorCount={monitorCount}
+                        goalSince={goalSince}
                         plan={plan}
                         planOnly={showHome}
                     />

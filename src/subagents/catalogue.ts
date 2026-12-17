@@ -3,7 +3,7 @@ import type { Message } from "../providers/index.ts";
 import { loadCustomAgents } from "./custom/load.ts";
 import { copyForkHistory } from "./forkSeed.ts";
 import { EXPLORE_TOOLS, exploreSystemPrompt, thoroughnessHint } from "./kinds/explore.ts";
-import { FORK_TOOLS, forkSystemPrompt, forkTaskMessage } from "./kinds/fork.ts";
+import { forkTaskMessage } from "./kinds/fork.ts";
 import { GENERAL_TOOLS, generalSystemPrompt } from "./kinds/general.ts";
 import { VERIFICATION_TOOLS, verificationSystemPrompt } from "./kinds/verification.ts";
 import { buildCustomAgentPrompt } from "./systemPrompts.ts";
@@ -14,6 +14,8 @@ export interface AgentEntry {
     readonly description: string;
     readonly source: AgentSource;
     readonly tools: readonly string[];
+    // fork: the tools are whatever the parent's request had, not a fixed list.
+    readonly inheritsTools?: boolean;
     // Only a markdown agent can carry its own budget; everything else gets
     // maxTurns.subagent unless the Task call names one.
     readonly maxTurns?: number;
@@ -66,9 +68,11 @@ const builtinEntries = (): readonly AgentEntry[] => [
     },
     {
         name: "fork",
-        description: "Same toolset as general, but starts from a copy of this conversation.",
+        description:
+            "Starts from a copy of this conversation, with the same system prompt, tools and model, so it reuses the prompt cache.",
         source: "builtin",
-        tools: FORK_TOOLS,
+        tools: [],
+        inheritsTools: true,
         path: null,
     },
 ];
@@ -205,13 +209,21 @@ export const resolveAgent = (
         }
         case "verification":
             return { ...base, systemPrompt: verificationSystemPrompt(cwd) };
-        case "fork":
+        case "fork": {
+            const fork = spec.forkBase;
+            if (fork === undefined) {
+                throw new SubagentError("fork has no parent request to start from");
+            }
             return {
                 ...base,
-                systemPrompt: forkSystemPrompt(cwd),
+                systemPrompt: fork.systemPrompt,
+                allowedTools: fork.tools,
+                model: fork.model,
+                ...(fork.effort !== undefined ? { effort: fork.effort } : {}),
                 userPrompt: forkTaskMessage(spec.prompt),
                 seedHistory: copyForkHistory(spec.seedHistory ?? []),
             };
+        }
         default:
             return { ...base, systemPrompt: generalSystemPrompt(cwd) };
     }

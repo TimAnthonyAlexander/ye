@@ -1,6 +1,7 @@
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { mcpInstructions } from "../mcp/manager.ts";
+import { isDefaultStyle, loadOutputStyles, resolveOutputStyle } from "../outputStyles/index.ts";
 import { readNotesHierarchy } from "../memory/index.ts";
 import type { Message } from "../providers/index.ts";
 import { USER_PLAN_FILE } from "../storage/paths.ts";
@@ -93,6 +94,9 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
 
     const username = safeUsername();
     const planOverride = state.mode === "PLAN" ? await readPlanOverride(state.projectRoot) : null;
+    const outputStyle = isDefaultStyle(state.outputStyle)
+        ? null
+        : resolveOutputStyle(state.outputStyle, loadOutputStyles(state.projectRoot));
     const systemBody = buildSystemPrompt({
         cwd: state.projectRoot,
         mode: state.mode,
@@ -104,6 +108,7 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
         ...(username ? { username } : {}),
         ...(process.platform !== "win32" ? { shell: userShell()?.kind ?? "sh" } : {}),
         ...(planOverride ? { planOverride } : {}),
+        ...(outputStyle ? { outputStyle } : {}),
     });
     const notes = await buildNotesBlock(state.projectRoot, small);
     const memory = buildMemoryBlock(state.selectedMemory);

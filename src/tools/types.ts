@@ -1,5 +1,6 @@
 import type { Config } from "../config/index.ts";
 import type { Message, Provider, ToolDefinition } from "../providers/index.ts";
+import type { ForkBase } from "../subagents/types.ts";
 
 export type ToolResult<T = unknown> =
     | { readonly ok: true; readonly value: T }
@@ -37,6 +38,9 @@ export interface SubagentToolContext {
     // transcript from disk instead would miss the current turn and any shaping
     // already applied this session.
     readonly parentHistory: readonly Message[];
+    // What the parent's last model request sent, which a fork repeats so it
+    // reads the parent's prompt cache. Absent before the first request.
+    readonly parentRequest?: ForkBase;
 }
 
 export interface ToolContext {

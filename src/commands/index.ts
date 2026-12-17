@@ -8,8 +8,10 @@ import { CopyCommand } from "./copy.ts";
 import { CostCommand } from "./cost.ts";
 import { DiffCommand } from "./diff.ts";
 import { DoctorCommand } from "./doctor.ts";
+import { EffortCommand } from "./effort.ts";
 import { ExitCommand } from "./exit.ts";
 import { ExportCommand } from "./export.ts";
+import { GoalCommand } from "./goal.ts";
 import { buildHelpCommand } from "./help.ts";
 import { InitCommand } from "./init.ts";
 import { LspCommand } from "./lsp.ts";
@@ -18,6 +20,7 @@ import { MemoryCommand } from "./memory.ts";
 import { ModeCommand } from "./mode.ts";
 import { ModelCommand } from "./model.ts";
 import { MonitorsCommand } from "./monitors.ts";
+import { OutputStyleCommand } from "./outputStyle.ts";
 import { PermissionsCommand } from "./permissions.ts";
 import { ProviderCommand } from "./provider.ts";
 import { ResumeCommand } from "./resume.ts";
@@ -76,6 +79,7 @@ const buildBuiltins = (): readonly SlashCommand[] => {
         ClearCommand,
         ContextCommand,
         CompactCommand,
+        GoalCommand,
         CopyCommand,
         CostCommand,
         UsageCommand,
@@ -94,6 +98,8 @@ const buildBuiltins = (): readonly SlashCommand[] => {
         ModeCommand,
         ProviderCommand,
         ModelCommand,
+        EffortCommand,
+        OutputStyleCommand,
         RoutingCommand,
         ResumeCommand,
         RewindCommand,

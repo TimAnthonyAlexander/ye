@@ -1,3 +1,4 @@
+import { resolveInternalCall } from "../../providers/internalCall.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import { checkDomain } from "../webShared/domainGate.ts";
@@ -79,12 +80,15 @@ const runLocalFetch = async (
         cacheSet(url, content, ttl);
     }
 
-    const summarizerModel = cfg.summarizeModel ?? ctx.activeModel;
-    ctx.emitProgress?.([`summarising via ${summarizerModel}`]);
-    const summary = await summarizePage({
-        provider: ctx.provider,
-        model: summarizerModel,
+    const target = resolveInternalCall({
         config: ctx.config,
+        kind: "webFetch",
+        activeProvider: ctx.provider,
+        activeModel: ctx.activeModel,
+    });
+    ctx.emitProgress?.([`summarising via ${target.model}`]);
+    const summary = await summarizePage({
+        ...target,
         url,
         question: prompt,
         content,

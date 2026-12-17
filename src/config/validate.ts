@@ -45,6 +45,11 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
+const validateString = (path: string, value: unknown): string => {
+    if (!isString(value)) throw new ConfigValidationError(`${path} must be a string`);
+    return value;
+};
+
 const validatePositiveInt = (path: string, value: unknown): number => {
     if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
         throw new ConfigValidationError(`${path} must be a positive integer`);
@@ -805,9 +810,6 @@ export const validateConfig = (raw: unknown): Config => {
             : {}),
         ...(raw.webTools !== undefined ? { webTools: validateWebToolsConfig(raw.webTools) } : {}),
         ...(raw.recovery !== undefined ? { recovery: validateRecoveryConfig(raw.recovery) } : {}),
-        ...(raw.cheapModel !== undefined
-            ? { cheapModel: validateModelRef("cheapModel", raw.cheapModel) }
-            : {}),
         ...(raw.hooks !== undefined ? { hooks: validateHooksConfig(raw.hooks) } : {}),
         ...(raw.gitStatus !== undefined
             ? { gitStatus: validateGitStatusConfig(raw.gitStatus) }
@@ -824,6 +826,9 @@ export const validateConfig = (raw: unknown): Config => {
             ? { autoDetect: validateBoolean("autoDetect", raw.autoDetect) }
             : {}),
         ...(isObject(raw.mcpServers) ? { mcpServers: raw.mcpServers } : {}),
+        ...(raw.outputStyle !== undefined
+            ? { outputStyle: validateString("outputStyle", raw.outputStyle) }
+            : {}),
     };
 };
 

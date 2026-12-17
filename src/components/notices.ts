@@ -37,6 +37,19 @@ export const formatShaperNotice = (event: ShaperEvent): string => {
 export const formatIdleCompactNotice = (tokensFreed: number, idleMinutes: number): string =>
     `${SHAPER_GLYPH} idle compact after ${idleMinutes}m · freed ~${formatTokens(Math.max(0, tokensFreed))} tokens`;
 
+export type GoalEvent = Extract<Event, { type: "goal.update" }>;
+
+const GOAL_LABELS: Readonly<Record<GoalEvent["status"], string>> = {
+    not_met: "goal not met yet",
+    met: "goal met",
+    impossible: "goal judged impossible · cleared",
+    stalled: "goal paused",
+    check_failed: "goal check failed",
+};
+
+export const formatGoalNotice = (event: GoalEvent): string =>
+    `◎ ${GOAL_LABELS[event.status]} · ${event.reason}`;
+
 const KIND_LABELS: Readonly<Record<string, string>> = {
     rate_limit: "rate limited",
     overloaded: "overloaded",

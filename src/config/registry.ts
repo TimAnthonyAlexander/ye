@@ -407,7 +407,7 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         path: "webTools.summarizeModel",
         section: "webTools",
         label: "summarizeModel",
-        description: "Model that summarises fetched pages. Unset uses cheapModel.",
+        description: "Model that summarises fetched pages. Unset uses the provider's small model.",
         spec: str(),
     },
 

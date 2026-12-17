@@ -33,6 +33,8 @@ import {
 import type { StopReason } from "./events.ts";
 import { cancelScheduledWakeup } from "./scheduledWakeup.ts";
 import { queryLoop } from "./index.ts";
+import { hasUltrathink } from "./ultrathink.ts";
+import { GOAL_SET_EVENT, goalDirective, newGoal, parseGoalArgs } from "./goal.ts";
 import type { SessionState } from "./state.ts";
 
 // Backstop so a subagent that keeps spawning background work, or a model that
@@ -148,13 +150,27 @@ export const runHeadless = async (
         turnState: { readFiles: new Map(), todos: [] },
         ghostWaitFiredThisPrompt: false,
         ghostWaitSuppressNext: false,
+        ...(cfg.outputStyle !== undefined ? { outputStyle: cfg.outputStyle } : {}),
     };
 
     const signal = new AbortController().signal;
 
     void runEventHooks(cfg.hooks, "SessionStart", { project_dir: proj.root }, signal);
 
-    let expanded = prompt;
+    if (replayed?.goal) state.goal = newGoal(replayed.goal);
+    // `ye -p "/goal <condition>"` runs the goal's whole loop in one invocation.
+    // Other slash commands are interactive and are sent as text, as before.
+    const goalArgs = /^\/goal\s/.exec(prompt.trimStart())
+        ? parseGoalArgs(prompt.trim().slice(5))
+        : null;
+    if (goalArgs?.kind === "error") await fail(goalArgs.message);
+    const goalCondition = goalArgs?.kind === "set" ? goalArgs.condition : null;
+    if (goalCondition !== null) {
+        state.goal = newGoal(goalCondition);
+        await session.appendEvent({ type: GOAL_SET_EVENT, condition: goalCondition });
+    }
+
+    let expanded = goalCondition !== null ? goalDirective(goalCondition) : prompt;
     const promptHook = await runEventHooks(
         cfg.hooks,
         "UserPromptSubmit",
@@ -169,7 +185,7 @@ export const runHeadless = async (
         expanded = `${promptHook.context}\n\n${expanded}`;
     }
 
-    const drain = async (prompt: string): Promise<void> => {
+    const drain = async (prompt: string, ultrathink = false): Promise<void> => {
         const stream = queryLoop({
             provider,
             config: cfg,
@@ -177,6 +193,7 @@ export const runHeadless = async (
             session,
             userPrompt: prompt,
             signal,
+            ultrathink,
         });
         for await (const evt of stream) {
             if (format === "stream-json") writeStreamEvent(evt);
@@ -196,6 +213,9 @@ export const runHeadless = async (
                     break;
                 case "shaper.applied":
                     process.stderr.write(`[${evt.name}: freed ~${evt.tokensFreed} tokens]\n`);
+                    break;
+                case "goal.update":
+                    process.stderr.write(`[goal ${evt.status}: ${evt.reason}]\n`);
                     break;
                 case "turn.end":
                     if (turnText.trim().length > 0) result = turnText;
@@ -225,7 +245,7 @@ export const runHeadless = async (
     };
 
     try {
-        await drain(expanded);
+        await drain(expanded, hasUltrathink(prompt));
 
         // Background work is async by default (Task) or opt-in (Bash), and the
         // model is told to end its turn and wait for the wakeup. Headless has no

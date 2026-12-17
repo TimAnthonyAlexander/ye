@@ -6,6 +6,7 @@ import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
 import { columnsOf } from "../ui/tty.ts";
 import { Panel } from "./panel.tsx";
+import { UltrathinkText } from "./ultrathinkText.tsx";
 
 interface MessageViewProps {
     readonly message: Message;
@@ -15,7 +16,7 @@ interface MessageViewProps {
 // was typed.
 const UserBubble = ({ content }: { content: string }) => (
     <Panel bar={theme.accent} marginBottom={1}>
-        <Text>{content.length > 0 ? content : " "}</Text>
+        <Text>{content.length > 0 ? <UltrathinkText text={content} /> : " "}</Text>
     </Panel>
 );
 
@@ -24,7 +25,9 @@ const UserBubble = ({ content }: { content: string }) => (
 // not sent yet.
 export const QueuedMessage = ({ text, hint }: { text: string; hint: string }) => (
     <Panel bar={theme.muted} marginBottom={1}>
-        <Text dimColor>{text}</Text>
+        <Text dimColor>
+            <UltrathinkText text={text} />
+        </Text>
         <Box marginTop={1}>
             <Text dimColor italic>
                 {hint}

@@ -238,6 +238,8 @@ export interface StatusInput {
     readonly queuedCount: number;
     readonly bgTaskCount: number;
     readonly monitorCount: number;
+    // How long the active /goal has run, already formatted; null without one.
+    readonly goalAge: string | null;
     readonly update: { readonly current: string; readonly latest: string } | null;
 }
 
@@ -275,6 +277,15 @@ export const buildStatusParts = (s: StatusInput): readonly StatusPart[] => {
                 { text: pct, role },
             ],
             short: [{ text: pct, role }],
+        });
+    }
+    if (s.goalAge !== null) {
+        parts.push({
+            id: "goal",
+            priority: 75,
+            row: 0,
+            full: [{ text: `◎ goal ${s.goalAge}`, role: "accent" }],
+            short: [{ text: "◎", role: "accent" }],
         });
     }
     if (s.queuedCount > 0) {
