@@ -16,6 +16,8 @@ import { resolveProjectRoot } from "./storage/project.ts";
 import { startMcp } from "./mcp/index.ts";
 import { AnimationClockProvider } from "./ui/clock.ts";
 import { enterFullscreen, inkStdout, leaveFullscreen, restoreOnCrash } from "./ui/screen.ts";
+import { queryTerminalBackground } from "./ui/terminalBackground.ts";
+import { applyTerminalBackground } from "./ui/theme.ts";
 import { refreshUpdateStatus } from "./update/check.ts";
 import { cleanupWindowsOldBinary, runSelfUpdate, UpdateError } from "./update/install.ts";
 import { CURRENT_VERSION } from "./update/version.ts";
@@ -124,6 +126,8 @@ const main = async (): Promise<void> => {
         }
         // Background update check — fire-and-forget; status surfaces in StatusBar.
         void refreshUpdateStatus().catch(() => undefined);
+        const background = await queryTerminalBackground();
+        if (background !== null) applyTerminalBackground(background);
         enterFullscreen();
         restoreOnCrash();
         // App owns Ctrl+C handling: clear input → abort stream → no-op.

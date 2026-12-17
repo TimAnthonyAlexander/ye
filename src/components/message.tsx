@@ -5,61 +5,19 @@ import { InlineMarkdown, MarkdownTable } from "./markdown.tsx";
 import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
 import { columnsOf } from "../ui/tty.ts";
+import { Panel } from "./panel.tsx";
 
 interface MessageViewProps {
     readonly message: Message;
 }
 
-interface BubbleLine {
-    readonly isFirst: boolean;
-    readonly text: string;
-}
-
-// Word-wrap content for the user bubble. The first line is shortened by 2
-// columns to leave room for the "> " prefix; subsequent lines fill `inner`.
-const wrapForBubble = (content: string, inner: number): readonly BubbleLine[] => {
-    const firstCap = Math.max(1, inner - 2);
-    const out: BubbleLine[] = [];
-    let isFirst = true;
-    for (const para of content.split("\n")) {
-        let s = para;
-        while (true) {
-            const cap = isFirst ? firstCap : inner;
-            if (s.length <= cap) {
-                out.push({ isFirst, text: s });
-                isFirst = false;
-                break;
-            }
-            let bp = s.lastIndexOf(" ", cap);
-            if (bp <= 0) bp = cap;
-            out.push({ isFirst, text: s.slice(0, bp) });
-            s = s.slice(bp).replace(/^ /, "");
-            isFirst = false;
-        }
-    }
-    if (out.length === 0) out.push({ isFirst: true, text: "" });
-    return out;
-};
-
-const UserBubble = ({ content }: { content: string }) => {
-    const { stdout } = useStdout();
-    const cols = columnsOf(stdout);
-    // No outer padding — content spans full terminal width.
-    const inner = Math.max(1, cols);
-    const firstCap = Math.max(1, inner - 2);
-    const lines = wrapForBubble(content, inner);
-
-    return (
-        <Box marginBottom={1} flexDirection="column" width="100%">
-            {lines.map((line, i) => (
-                <Text key={i} backgroundColor={theme.userBg}>
-                    {line.isFirst ? <Text color={theme.muted}>{"> "}</Text> : null}
-                    {line.text.padEnd(line.isFirst ? firstCap : inner, " ")}
-                </Text>
-            ))}
-        </Box>
-    );
-};
+// Drawn the way the input draws the draft, so a sent message looks like what
+// was typed.
+const UserBubble = ({ content }: { content: string }) => (
+    <Panel bar={theme.accent} marginBottom={1}>
+        <Text>{content.length > 0 ? content : " "}</Text>
+    </Panel>
+);
 
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.

@@ -1,3 +1,5 @@
+import { type Rgb, surfacesFor } from "./terminalBackground.ts";
+
 export type ColorDepth = "truecolor" | "ansi16" | "none";
 
 export type Role =
@@ -12,7 +14,8 @@ export type Role =
     | "muted"
     | "text"
     | "thinking"
-    | "userBg"
+    | "surface"
+    | "surfaceRaised"
     | "codeBg"
     | "diffAddBg"
     | "diffDelBg"
@@ -43,7 +46,10 @@ const TRUECOLOR: Palette = {
     muted: "#888888",
     text: undefined,
     thinking: "magenta",
-    userBg: "#3a3a3a",
+    // Derived from the terminal's own background once it answers; until then,
+    // and when it never does, panels are an accent bar with no fill.
+    surface: undefined,
+    surfaceRaised: undefined,
     codeBg: "#1a1a1a",
     diffAddBg: "#1f3326",
     diffDelBg: "#3a1f22",
@@ -70,7 +76,8 @@ const ANSI16: Palette = {
     muted: "gray",
     text: undefined,
     thinking: "magenta",
-    userBg: "black",
+    surface: undefined,
+    surfaceRaised: undefined,
     codeBg: "black",
     diffAddBg: undefined,
     diffDelBg: undefined,
@@ -110,4 +117,15 @@ export const paletteFor = (depth: ColorDepth): Palette => {
 };
 
 export const colorDepth: ColorDepth = detectColorDepth(process.env);
-export const theme: Palette = paletteFor(colorDepth);
+
+const active: Record<Role, string | undefined> = { ...paletteFor(colorDepth) };
+export const theme: Palette = active;
+
+// Called once before the first frame. A tint sent to a 256-colour terminal is
+// approximated, usually to the background itself, so only truecolor gets one.
+export const applyTerminalBackground = (bg: Rgb): void => {
+    if (colorDepth !== "truecolor") return;
+    const { surface, surfaceRaised } = surfacesFor(bg);
+    active.surface = surface;
+    active.surfaceRaised = surfaceRaised;
+};

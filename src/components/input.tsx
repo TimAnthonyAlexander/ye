@@ -1,4 +1,4 @@
-import { Box, Text, useInput, useStdin, useWindowSize, type Key } from "ink";
+import { Text, useInput, useStdin, useWindowSize, type Key } from "ink";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { findActiveMention } from "../mentions/index.ts";
 import { findActiveEmoji } from "../emoji/index.ts";
@@ -10,6 +10,7 @@ import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/h
 import { theme } from "../ui/theme.ts";
 import { ttyStdin } from "../ui/tty.ts";
 import { onMainScreen } from "../ui/screen.ts";
+import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -750,36 +751,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     if (search) {
         const matches = searchHistory(history ?? [], search.query);
         return (
-            <Box
-                borderStyle="single"
-                borderColor={theme.highlight}
-                borderLeft={false}
-                borderRight={false}
-                width="100%"
-            >
-                <Box>
-                    <Text color={theme.highlight}>{"> "}</Text>
-                </Box>
-                <Box flexGrow={1} flexDirection="column">
-                    {renderSearch(
-                        search.query,
-                        matches[search.index],
-                        search.index,
-                        matches.length,
-                    )}
-                </Box>
-            </Box>
+            <Panel bar={theme.highlight} marginBottom={1}>
+                {renderSearch(search.query, matches[search.index], search.index, matches.length)}
+            </Panel>
         );
     }
 
-    // The column held back is for the block cursor, which renders one char PAST
-    // the row text when it sits at end-of-row. Without that slack a full row
-    // emits cols+1 chars, the terminal soft-wraps it, and Ink's erase (which
-    // counts unwrapped rows) comes up short — leaving a stale copy of the top
-    // border on every redraw.
     const inner = innerWidth(columns);
-    // `!<command>` runs in the shell — accent the whole input (border, marker,
-    // text) the moment the buffer starts with "!" so command mode is obvious.
+    // `!<command>` runs in the shell — accent the whole input (bar and text)
+    // the moment the buffer starts with "!" so command mode is obvious.
     const bang = !disabled && value.trimStart().startsWith("!");
     const accent = disabled ? theme.muted : bang ? theme.warning : theme.accent;
     const ghostText = visibleSuggestion({
@@ -791,28 +771,17 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     });
 
     return (
-        <Box
-            borderStyle="single"
-            borderColor={accent}
-            borderLeft={false}
-            borderRight={false}
-            width="100%"
-        >
-            <Box>
-                <Text color={accent}>{"> "}</Text>
-            </Box>
-            <Box flexGrow={1} flexDirection="column">
-                {ghostText !== null
-                    ? renderGhost(ghostText)
-                    : renderWithCursor(
-                          value,
-                          cursor,
-                          disabled,
-                          inner,
-                          bang ? theme.warning : undefined,
-                      )}
-            </Box>
-        </Box>
+        <Panel bar={accent} marginBottom={1}>
+            {ghostText !== null
+                ? renderGhost(ghostText)
+                : renderWithCursor(
+                      value,
+                      cursor,
+                      disabled,
+                      inner,
+                      bang ? theme.warning : undefined,
+                  )}
+        </Panel>
     );
 });
 
@@ -917,9 +886,11 @@ export const moveVertical = (
     return target.startInValue + Math.max(0, Math.min(column, last));
 };
 
-// Columns the draft gets: terminal width minus the "> " prefix and one column
-// held back for the cursor block. Floored so the math stays sane.
-export const innerWidth = (columns: number): number => Math.max(8, columns - 3);
+// Columns the draft gets: terminal width minus the panel's bar and padding, and
+// one column held back for the block cursor, which sits one cell past the text
+// at the end of a row. A full row would otherwise soft-wrap in the terminal and
+// leave Ink's erase a row short.
+export const innerWidth = (columns: number): number => Math.max(8, columns - PANEL_CHROME_COLS - 1);
 
 const renderWithCursor = (
     value: string,

@@ -18,6 +18,7 @@ import {
 } from "./ui/bracketedPaste.ts";
 import { pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
 import { consumeMouse, restoreOnSignals, restoreTerminal } from "./ui/screen.ts";
+import { awaitingReply, deliverReply, scanReplies } from "./ui/terminalBackground.ts";
 
 // Intercept process.stdin.read() to split chunks into single keys and rewrite
 // Kitty/modifyOtherKeys sequences. Ink calls read() until it returns null and
@@ -41,6 +42,11 @@ process.stdin.read = function (size?: number) {
     }
 
     if (buf.length === 0) return next();
+
+    const replies = scanReplies(buf, awaitingReply());
+    buf = replies.rest;
+    for (const reply of replies.replies) deliverReply(reply);
+    if (replies.waiting || buf.length === 0) return next();
 
     // A paste is held until its end marker arrives, so Ink gets it in one piece
     // with the markers gone.

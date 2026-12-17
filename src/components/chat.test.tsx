@@ -121,8 +121,8 @@ describe("Chat runs", () => {
     ];
 
     test("a finished run is one line with its thinking summed", () => {
-        const lines = chat(run).filter((l) => l.length > 0);
-        expect(lines.slice(1)).toEqual([
+        const lines = chat(run).filter((l) => l.length > 0 && !l.startsWith("▎"));
+        expect(lines).toEqual([
             "✓ Read 2 files · searched 1 pattern · 7s thought · ctrl+o",
             "✗ Edit · /x/a.ts",
         ]);
