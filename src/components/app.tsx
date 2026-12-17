@@ -1031,16 +1031,16 @@ export const App = ({
     };
 
     // Fire-and-forget prediction of the user's next prompt, shown as ghost text
-    // in the empty input. Routed through resolveInternalCall so it runs on
-    // config.cheapModel when one is set. Every failure is silent — a suggestion
-    // that doesn't arrive is simply a suggestion the user never sees.
+    // in the empty input, on a fixed cheap model per provider (suggest/model.ts).
+    // Every failure is silent — a suggestion that doesn't arrive is simply a
+    // suggestion the user never sees.
     const triggerSuggestion = (chainFailed: boolean): void => {
         const state = stateRef.current;
         const provider = providerRef.current;
         if (!state || !provider) return;
         const lastUserPrompt = lastRoleText(state.history, "user");
         const gate = shouldGenerateSuggestion({
-            enabled: cfgRef.current.suggestions?.enabled === true,
+            enabled: cfgRef.current.suggestions?.enabled !== false,
             chainFailed,
             streaming: streamingRef.current,
             showing: suggestionRef.current.text !== null,
@@ -1048,7 +1048,6 @@ export const App = ({
         });
         if (!gate) return;
         void generateSuggestion({
-            config: cfgRef.current,
             activeProvider: provider,
             activeModel: state.activeModel ?? cfgRef.current.defaultModel.model,
             lastUserPrompt,

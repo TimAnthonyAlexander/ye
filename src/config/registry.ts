@@ -425,7 +425,7 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         label: "enabled",
         description: "Predict the next prompt as ghost text in an empty input.",
         spec: bool(),
-        defaultValue: false,
+        defaultValue: true,
     },
 
     {

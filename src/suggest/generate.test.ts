@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import type { Config } from "../config/index.ts";
 import type { Provider, ProviderEvent, ProviderInput } from "../providers/types.ts";
 import * as usage from "../storage/usage.ts";
 import { generateSuggestion } from "./generate.ts";
@@ -13,11 +12,11 @@ interface StubProvider extends Provider {
 
 const makeProvider = (
     events: readonly ProviderEvent[],
-    opts: { readonly throws?: boolean } = {},
+    opts: { readonly throws?: boolean; readonly id?: string } = {},
 ): StubProvider => {
     const calls: ProviderInput[] = [];
     const provider: Provider = {
-        id: "openrouter",
+        id: (opts.id ?? "openrouter") as Provider["id"],
         capabilities: {
             promptCache: false,
             toolUse: true,
@@ -42,19 +41,8 @@ const textEvents = (text: string): readonly ProviderEvent[] => [
     { type: "stop", reason: "end_turn" },
 ];
 
-const makeConfig = (extra: Record<string, unknown> = {}): Config =>
-    ({
-        defaultProvider: "openrouter",
-        providers: {
-            openrouter: { baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "YE_TEST_OR_KEY" },
-        },
-        defaultModel: { provider: "openrouter", model: "expensive/model", providerSort: "price" },
-        ...extra,
-    }) as unknown as Config;
-
-const run = (provider: Provider, config: Config) =>
+const run = (provider: Provider) =>
     generateSuggestion({
-        config,
         activeProvider: provider,
         activeModel: "expensive/model",
         lastUserPrompt: "fix the login bug",
@@ -79,30 +67,25 @@ afterEach(() => {
 });
 
 describe("generateSuggestion routing", () => {
-    test("routes to cheapModel with reasoning off and records the suggestion call kind", async () => {
+    test("uses the provider's fixed cheap model with reasoning off and records the call kind", async () => {
         const provider = makeProvider(textEvents("run the tests"));
-        const out = await run(
-            provider,
-            makeConfig({ cheapModel: { provider: "openrouter", model: "cheap/model" } }),
-        );
+        const out = await run(provider);
         expect(out).toBe("run the tests");
-        expect(provider.calls[0]?.model).toBe("cheap/model");
+        expect(provider.calls[0]?.model).toBe("deepseek/deepseek-v4-flash");
         expect(provider.calls[0]?.providerOptions).toEqual({ reasoning: false });
-        expect(usageCalls[0]?.model).toBe("cheap/model");
+        expect(usageCalls[0]?.model).toBe("deepseek/deepseek-v4-flash");
         expect(usageCalls[0]?.callKind).toBe("suggestion");
     });
 
-    test("falls back to the active model, still with reasoning off", async () => {
-        const provider = makeProvider(textEvents("run the tests"));
-        await run(provider, makeConfig());
-        expect(provider.calls[0]?.model).toBe("expensive/model");
-        expect(provider.calls[0]?.providerOptions).toMatchObject({ reasoning: false });
-        expect(usageCalls[0]?.model).toBe("expensive/model");
+    test("makes no call when the provider has no suggestion model", async () => {
+        const provider = makeProvider(textEvents("run the tests"), { id: "dario-openai" });
+        expect(await run(provider)).toBeNull();
+        expect(provider.calls).toHaveLength(0);
     });
 
     test("caps output tokens and sends only two messages", async () => {
         const provider = makeProvider(textEvents("run the tests"));
-        await run(provider, makeConfig());
+        await run(provider);
         const call = provider.calls[0];
         expect(call?.maxTokens).toBe(MAX_SUGGESTION_TOKENS);
         expect(call?.messages).toHaveLength(2);
@@ -114,14 +97,14 @@ describe("generateSuggestion routing", () => {
         const provider = makeProvider(
             textEvents('Sure! Here you go:\n"run the tests"\nOr commit instead.'),
         );
-        expect(await run(provider, makeConfig())).toBe("Sure! Here you go:");
+        expect(await run(provider)).toBe("Sure! Here you go:");
     });
 });
 
 describe("generateSuggestion silent failure", () => {
     test("returns null when the provider throws", async () => {
         const provider = makeProvider([], { throws: true });
-        expect(await run(provider, makeConfig())).toBeNull();
+        expect(await run(provider)).toBeNull();
     });
 
     test("returns null when the stream stops with an error", async () => {
@@ -133,12 +116,12 @@ describe("generateSuggestion silent failure", () => {
                 error: { kind: "rate_limit", message: "429", retryable: true },
             },
         ]);
-        expect(await run(provider, makeConfig())).toBeNull();
+        expect(await run(provider)).toBeNull();
     });
 
     test("returns null when the model produced nothing usable", async () => {
-        expect(await run(makeProvider(textEvents("   ")), makeConfig())).toBeNull();
-        expect(await run(makeProvider(textEvents("")), makeConfig())).toBeNull();
+        expect(await run(makeProvider(textEvents("   ")))).toBeNull();
+        expect(await run(makeProvider(textEvents("")))).toBeNull();
     });
 
     test("returns the suggestion even when usage recording fails", async () => {
@@ -148,6 +131,6 @@ describe("generateSuggestion silent failure", () => {
         });
         restoreUsage = () => spy.mockRestore();
         const provider = makeProvider(textEvents("run the tests"));
-        expect(await run(provider, makeConfig())).toBe("run the tests");
+        expect(await run(provider)).toBe("run the tests");
     });
 });

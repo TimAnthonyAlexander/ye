@@ -1,7 +1,6 @@
-import type { Config } from "../config/index.ts";
-import { resolveInternalCall } from "../providers/internalCall.ts";
 import type { Provider } from "../providers/types.ts";
 import { appendUsageRecord } from "../storage/usage.ts";
+import { suggestionModelFor } from "./model.ts";
 import {
     MAX_SUGGESTION_TOKENS,
     buildSuggestionMessages,
@@ -9,7 +8,6 @@ import {
 } from "./suggestion.ts";
 
 export interface GenerateSuggestionInput {
-    readonly config: Config;
     readonly activeProvider: Provider;
     readonly activeModel: string;
     readonly lastUserPrompt: string;
@@ -24,25 +22,20 @@ export interface GenerateSuggestionInput {
 export const generateSuggestion = async (
     input: GenerateSuggestionInput,
 ): Promise<string | null> => {
-    const target = resolveInternalCall({
-        config: input.config,
-        kind: "suggestion",
-        activeProvider: input.activeProvider,
-        activeModel: input.activeModel,
-    });
+    const provider = input.activeProvider;
+    const model = suggestionModelFor(provider.id, input.activeModel);
+    if (model === null) return null;
     let collected = "";
     let errored = false;
     try {
-        const stream = target.provider.stream({
-            model: target.model,
+        const stream = provider.stream({
+            model,
             messages: buildSuggestionMessages(input.lastUserPrompt, input.lastAssistantText),
             temperature: 0,
             maxTokens: MAX_SUGGESTION_TOKENS,
             signal: input.signal,
             stream: false,
-            // Falling back to the active model carries its routing options,
-            // which may have reasoning on. A one-line guess never needs it.
-            providerOptions: { ...target.providerOptions, reasoning: false },
+            providerOptions: { reasoning: false },
         });
         for await (const evt of stream) {
             if (evt.type === "text.delta") collected += evt.text;
@@ -51,8 +44,8 @@ export const generateSuggestion = async (
                     await appendUsageRecord({
                         sessionId: input.sessionId,
                         projectId: input.projectId,
-                        provider: target.provider.id,
-                        model: target.model,
+                        provider: provider.id,
+                        model,
                         inputTokens: evt.usage.inputTokens,
                         outputTokens: evt.usage.outputTokens,
                         ...(evt.usage.cacheReadTokens !== undefined
