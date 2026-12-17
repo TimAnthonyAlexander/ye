@@ -41,6 +41,7 @@ const looksLikePromptTooLong = (text: string): boolean => {
         t.includes("context window") ||
         t.includes("maximum context length") ||
         t.includes("exceeds the maximum") ||
+        t.includes("exceeds the available context size") ||
         t.includes("too many tokens") ||
         t.includes("token limit")
     );

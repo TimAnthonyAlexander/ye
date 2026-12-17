@@ -44,6 +44,13 @@ describe("buildSystemPrompt — small-prompt routing", () => {
         expect(out.length).toBeGreaterThan(small.length * 3);
     });
 
+    test("R6 a context window under 64k routes to small prompt, whatever the model", () => {
+        const e = env({ providerId: "llama", model: "Qwen3.6-35B", contextWindow: 16_384 });
+        expect(buildSystemPrompt(e)).toBe(buildSmallSystemPrompt(e));
+        const wide = env({ providerId: "llama", model: "Qwen3.6-35B", contextWindow: 131_072 });
+        expect(buildSystemPrompt(wide)).not.toBe(buildSmallSystemPrompt(wide));
+    });
+
     test("R5 non-mini OpenAI model gets the full prompt with persistence block", () => {
         const out = buildSystemPrompt(env({ model: "gpt-5-codex" }));
         expect(out).toContain("# Persistence (OpenAI agentic loop)");

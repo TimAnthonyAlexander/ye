@@ -76,6 +76,7 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
         platform: process.platform,
         date: new Date().toISOString().slice(0, 10),
         providerId,
+        contextWindow: state.contextWindow,
         ...(username ? { username } : {}),
     });
     const systemTokens = tokensOf(systemBody);

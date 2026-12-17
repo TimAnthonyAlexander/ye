@@ -33,6 +33,8 @@ import { planTargetFor, readPlanUsage } from "../dario/usage.ts";
 import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
 import { refreshDarioModels } from "../providers/dario/discovery.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
+import { firstLlamaModel, LLAMA_PROVIDER_ID } from "../providers/llama/index.ts";
+import { LLAMA_PLACEHOLDER_MODEL, llamaModelLabel } from "../providers/llama/models.ts";
 import { onEmptyPaste } from "../ui/bracketedPaste.ts";
 import { bunImage } from "../images/bunImage.ts";
 import { addDraftImage, type ImageDraft, newImageDraft, takeDraftImages } from "../images/draft.ts";
@@ -95,6 +97,7 @@ import { estimateTokens } from "../pipeline/shapers/tokens.ts";
 import {
     defaultModelFor,
     findModel,
+    getProvider,
     type KeyPromptPayload,
     type Provider,
     tryBuildProvider,
@@ -373,7 +376,10 @@ export const App = ({
     );
     const [providerId, setProviderId] = useState<string>(initialCfg.defaultProvider);
     const [model, setModelState] = useState<string>(initialCfg.defaultModel.model);
-    const modelLabel = findModel(model)?.label ?? findFreeModelLabel(model) ?? model;
+    const modelLabel =
+        findModel(model)?.label ??
+        findFreeModelLabel(model) ??
+        (providerId === LLAMA_PROVIDER_ID ? llamaModelLabel(model) : model);
     // Items and the streaming text are one state so a paragraph moving from one
     // to the other is one render (see TranscriptChange).
     const [live, setLive] = useState<LiveTranscript>(NO_TRANSCRIPT);
@@ -1238,8 +1244,10 @@ export const App = ({
             throw new Error(`API key required for ${nextId}; switch cancelled`);
         }
         cfgRef.current = built.cfg;
-        const nextModelInfo = defaultModelFor(nextId);
-        const nextModel = nextModelInfo?.id ?? built.cfg.defaultModel.model;
+        const nextModel =
+            nextId === LLAMA_PROVIDER_ID
+                ? ((await firstLlamaModel(built.cfg)) ?? LLAMA_PLACEHOLDER_MODEL)
+                : (defaultModelFor(nextId)?.id ?? built.cfg.defaultModel.model);
         let nextWindow = state.contextWindow;
         try {
             nextWindow = await built.provider.getContextSize(nextModel);
@@ -1342,6 +1350,20 @@ export const App = ({
         await applyConfigEdits(edits);
         const { config: fresh } = await loadConfig();
         cfgRef.current = fresh;
+    };
+
+    const askSecret = (title: string, description: string): Promise<string | null> =>
+        askForKey({ title, description });
+
+    const reloadProvider = async (): Promise<number> => {
+        const state = stateRef.current;
+        if (!state) throw new Error("session not ready");
+        const provider = getProvider(cfgRef.current, providerId);
+        providerRef.current = provider;
+        const nextWindow = await provider.getContextSize(state.activeModel ?? model);
+        state.contextWindow = nextWindow;
+        setContextWindow(nextWindow);
+        return nextWindow;
     };
 
     // The banner is an offer, not a gate — this only runs when the user asks
@@ -1525,6 +1547,8 @@ export const App = ({
             pick,
             editConfig,
             saveConfigEdits,
+            askSecret,
+            reloadProvider,
             getHistory: () => stateRef.current?.history ?? [],
             getSessionRules: () => stateRef.current?.sessionRules ?? [],
             getBackgroundTaskCount: () => {

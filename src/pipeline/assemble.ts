@@ -79,6 +79,7 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
         platform: process.platform,
         date: new Date().toISOString().slice(0, 10),
         providerId,
+        contextWindow: state.contextWindow,
         ...(username ? { username } : {}),
         ...(process.platform !== "win32" ? { shell: userShell()?.kind ?? "sh" } : {}),
         ...(planOverride ? { planOverride } : {}),

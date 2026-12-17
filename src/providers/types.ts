@@ -199,4 +199,8 @@ export interface Provider {
     stream(input: ProviderInput): AsyncIterable<ProviderEvent>;
     countTokens?(messages: readonly Message[]): Promise<number>;
     getContextSize(model: string): Promise<number>;
+    // Extra time the first event may take on top of the stall timeout, for a
+    // server that sends nothing until it has read the whole prompt
+    // (llama-server reads ~70 tokens/s on a small GPU).
+    readonly slowStartMs?: number;
 }

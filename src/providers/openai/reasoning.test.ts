@@ -145,4 +145,70 @@ describe("classifyHttpError — refused reasoning items", () => {
         });
         expect(err.kind).toBe("thinking_invalid");
     });
+
+    test("llama-server's context overflow is prompt_too_long", () => {
+        const err = classifyHttpError({
+            status: 400,
+            body: '{"error":{"code":400,"message":"request (20010 tokens) exceeds the available context size (16384 tokens), try increasing it","type":"exceed_context_size_error"}}',
+            fallbackMessage: "x",
+        });
+        expect(err.kind).toBe("prompt_too_long");
+    });
+});
+
+describe("OpenAI stream — function calls", () => {
+    const item = {
+        id: "fc_1",
+        type: "function_call",
+        call_id: "call_1",
+        name: "Read",
+        arguments: '{"path":"a.ts"}',
+    };
+
+    test("a call closed by both arguments.done and output_item.done is emitted once", async () => {
+        const events = await collect(
+            parseStream(
+                sseResponse([
+                    { type: "response.output_item.added", item: { ...item, arguments: "" } },
+                    {
+                        type: "response.function_call_arguments.delta",
+                        item_id: "fc_1",
+                        delta: item.arguments,
+                    },
+                    { type: "response.function_call_arguments.done", item_id: "fc_1" },
+                    { type: "response.output_item.done", output_index: 0, item },
+                    { type: "response.completed", response: { status: "completed" } },
+                ]),
+            ),
+        );
+        expect(events.filter((e) => e.type === "tool_call")).toEqual([
+            { type: "tool_call", id: "call_1", name: "Read", args: { path: "a.ts" } },
+        ]);
+    });
+
+    test("a call closed by output_item.done alone is emitted", async () => {
+        const events = await collect(
+            parseStream(
+                sseResponse([
+                    { type: "response.output_item.done", output_index: 0, item },
+                    { type: "response.completed", response: { status: "completed" } },
+                ]),
+            ),
+        );
+        expect(events.filter((e) => e.type === "tool_call")).toEqual([
+            { type: "tool_call", id: "call_1", name: "Read", args: { path: "a.ts" } },
+        ]);
+    });
+
+    test("reasoning_text deltas stream as thinking", async () => {
+        const events = await collect(
+            parseStream(
+                sseResponse([
+                    { type: "response.reasoning_text.delta", delta: "hmm" },
+                    { type: "response.completed", response: { status: "completed" } },
+                ]),
+            ),
+        );
+        expect(events).toContainEqual({ type: "reasoning.delta", text: "hmm" });
+    });
 });

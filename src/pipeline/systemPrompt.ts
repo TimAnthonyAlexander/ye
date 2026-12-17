@@ -13,11 +13,14 @@ export interface SystemPromptEnv {
     // Selects the small prompt variant when the provider or the model itself
     // benefits from a tighter prompt. Currently triggered for:
     //   - "ollama" provider (any model);
+    //   - a context window under SMALL_CONTEXT_WINDOW, which the full prompt
+    //     plus the tools would nearly fill;
     //   - any model whose name contains a "mini" or "nano" segment
     //     (e.g. gpt-5.1-codex-mini, gpt-5.4-nano) — see providers/modelTier.ts.
     // OpenAI-specific persistence wording is appended to either variant when
     // the provider is OpenAI or a ChatGPT plan (openai, dario-openai).
     readonly providerId: string;
+    readonly contextWindow?: number;
     // User-supplied PLAN-mode planning style (from .ye/plan.md or ~/.ye/plan.md).
     // When non-empty, PLAN swaps its fixed template for a skeleton that keeps
     // only the hard guarantees and wraps this text as the planning style.
@@ -1087,6 +1090,8 @@ Persist until the task is fully handled end-to-end within the current turn whene
 
 "Resolved" is measured against what the user actually asked for. When the request was a question — "how can we…", "what would it take…", "could we…" — the turn is resolved when the question is answered well, and persistence means not stopping halfway through the analysis. It never means converting an answer into an unrequested implementation. This block tells you not to stop early; it does not authorize a single file change the user did not ask for.`;
 
+export const SMALL_CONTEXT_WINDOW = 64_000;
+
 export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     // Route to the small prompt for Ollama and for any "mini"/"nano" model
     // (e.g. gpt-5.1-codex-mini, gpt-5.4-nano). The full ~11k-token prompt
@@ -1094,7 +1099,11 @@ export const buildSystemPrompt = (env: SystemPromptEnv): string => {
     // OpenAI-only persistence directive in particular benefits from a less
     // crowded context. buildSmallSystemPrompt appends that directive itself
     // for openai and dario-openai.
-    if (env.providerId === "ollama" || isSmallModel(env.model)) {
+    if (
+        env.providerId === "ollama" ||
+        isSmallModel(env.model) ||
+        (env.contextWindow !== undefined && env.contextWindow < SMALL_CONTEXT_WINDOW)
+    ) {
         return buildSmallSystemPrompt(env);
     }
     const blocks = [

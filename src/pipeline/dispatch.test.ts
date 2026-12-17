@@ -43,6 +43,22 @@ describe("streamFromProvider stall handling", () => {
         expect(result.error?.retryable).toBe(true);
     });
 
+    test("slowStartMs stretches only the wait for the first event", async () => {
+        const slowFirst = {
+            id: "fake",
+            slowStartMs: 100,
+            async *stream(): AsyncGenerator<ProviderEvent> {
+                await Bun.sleep(60);
+                yield { type: "text.delta", text: "a" } as ProviderEvent;
+                await Bun.sleep(60);
+                yield { type: "text.delta", text: "b" } as ProviderEvent;
+            },
+        } as unknown as Provider;
+        const { result } = await drain(streamFromProvider(slowFirst, input(), undefined, 30));
+        expect(result.text).toBe("a");
+        expect(result.error?.kind).toBe("stream_error");
+    });
+
     test("a normal stream is unaffected by the stall guard", async () => {
         const provider = {
             id: "fake",

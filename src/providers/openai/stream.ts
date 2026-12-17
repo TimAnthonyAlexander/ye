@@ -24,6 +24,22 @@ const reasoningDetailsOf = (item: ReasoningItem, index: number): ReasoningDetail
     ];
 };
 
+interface DoneItem extends ReasoningItem {
+    readonly call_id?: string;
+    readonly name?: string;
+    readonly arguments?: string;
+}
+
+const toolCallEvent = (id: string, name: string, argsText: string): ProviderEvent => {
+    let args: unknown;
+    try {
+        args = JSON.parse(argsText || "{}");
+    } catch {
+        args = { _raw: argsText };
+    }
+    return { type: "tool_call", id, name, args };
+};
+
 interface ToolCallAccumulator {
     id: string;
     call_id: string;
@@ -143,6 +159,7 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
 
 export async function* parseStream(response: Response): AsyncGenerator<ProviderEvent> {
     const toolCalls = new Map<string, ToolCallAccumulator>();
+    const emitted = new Set<string>();
     let stopReason: StopReason = "end_turn";
     let errorPayload: ProviderError | undefined;
     let pendingUsage: OpenAIUsage | undefined;
@@ -163,7 +180,9 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 }
                 break;
 
+            // llama-server streams the model's raw thinking as reasoning_text.
             case "response.reasoning_summary_text.delta":
+            case "response.reasoning_text.delta":
                 if (event.delta) {
                     yield { type: "reasoning.delta", text: event.delta };
                 }
@@ -182,10 +201,22 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 }
                 break;
 
+            // llama-server ends a call with this alone, never with
+            // function_call_arguments.done, so a call is emitted from whichever
+            // of the two arrives first.
             case "response.output_item.done": {
-                const done = event as { item?: ReasoningItem; output_index?: number };
-                if (done.item) {
-                    reasoning.push(...reasoningDetailsOf(done.item, done.output_index ?? 0));
+                const done = event as { item?: DoneItem; output_index?: number };
+                const item = done.item;
+                if (item?.type === "function_call" && item.id && !emitted.has(item.id)) {
+                    emitted.add(item.id);
+                    const acc = toolCalls.get(item.id);
+                    yield toolCallEvent(
+                        item.call_id ?? acc?.call_id ?? item.id,
+                        item.name ?? acc?.name ?? "",
+                        item.arguments ?? acc?.args ?? "",
+                    );
+                } else if (item) {
+                    reasoning.push(...reasoningDetailsOf(item, done.output_index ?? 0));
                 }
                 break;
             }
@@ -199,19 +230,9 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
 
             case "response.function_call_arguments.done":
                 const finalAcc = toolCalls.get((event as any).item_id);
-                if (finalAcc) {
-                    let args: unknown;
-                    try {
-                        args = JSON.parse(finalAcc.args || "{}");
-                    } catch {
-                        args = { _raw: finalAcc.args };
-                    }
-                    yield {
-                        type: "tool_call",
-                        id: finalAcc.call_id,
-                        name: finalAcc.name,
-                        args,
-                    };
+                if (finalAcc && !emitted.has(finalAcc.id)) {
+                    emitted.add(finalAcc.id);
+                    yield toolCallEvent(finalAcc.call_id, finalAcc.name, finalAcc.args);
                 }
                 break;
 

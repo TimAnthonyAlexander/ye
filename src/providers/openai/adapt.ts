@@ -49,6 +49,8 @@ export interface OpenAIRequestBody {
     prompt_cache_key?: string;
     prompt_cache_retention?: string;
     prompt_cache_options?: { mode: "implicit" | "explicit"; ttl: "30m" | "12h" };
+    // llama-server only: passed to the model's chat template.
+    chat_template_kwargs?: Record<string, unknown>;
 }
 
 interface GptVersion {
@@ -128,8 +130,8 @@ const makeStrict = (schema: any): any => {
     return schema;
 };
 
-const toOpenAITool = (t: ToolDefinition): OpenAITool =>
-    t.strict === false
+const toOpenAITool = (t: ToolDefinition, strictTools: boolean): OpenAITool =>
+    t.strict === false || !strictTools
         ? {
               type: "function",
               name: t.name,
@@ -151,6 +153,10 @@ export interface BuildOptions {
     // always uses the top-level field, which is what the ChatGPT Codex backend
     // receives from the Codex CLI and from dario's own translators.
     readonly systemAs?: "auto" | "instructions";
+    // False sends every schema as written. Strict mode makes every property
+    // required, and a server that turns the schema into a grammar (llama.cpp)
+    // would then force the model to fill each optional argument.
+    readonly strictTools?: boolean;
 }
 
 export const buildRequestBody = (
@@ -229,7 +235,7 @@ export const buildRequestBody = (
     }
 
     if (input.tools && input.tools.length > 0) {
-        body.tools = input.tools.map(toOpenAITool);
+        body.tools = input.tools.map((t) => toOpenAITool(t, build.strictTools !== false));
         body.parallel_tool_calls = true;
     }
 

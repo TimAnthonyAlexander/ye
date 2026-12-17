@@ -21,7 +21,8 @@ export const OPENAI_CAPABILITIES: ProviderCapabilities = {
 // Anything that speaks the Responses API shares this adapter and stream parser;
 // the fields below are where one differs. Defaults reproduce api.openai.com.
 export interface OpenAIDeps {
-    readonly apiKey: string;
+    // Absent sends no Authorization header (a local llama-server without --api-key).
+    readonly apiKey?: string;
     readonly baseUrl?: string;
     readonly id?: string;
     // Prefix for HTTP error messages ("OpenAI 400: …").
@@ -31,7 +32,7 @@ export interface OpenAIDeps {
     readonly headers?: Readonly<Record<string, string>>;
     readonly build?: BuildOptions;
     // Last word on the body before it is sent — the ChatGPT backend's allowlist.
-    readonly shapeBody?: (body: OpenAIRequestBody) => OpenAIRequestBody;
+    readonly shapeBody?: (body: OpenAIRequestBody, input: ProviderInput) => OpenAIRequestBody;
     // Stream even when the caller asked for a batch response. For a backend
     // that 400s every non-streaming request, the recovery layer's
     // streaming→batch fallback has to become a plain streamed retry.
@@ -44,7 +45,7 @@ export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
     const label = deps.label ?? "OpenAI";
 
     const requestHeaders: Record<string, string> = {
-        Authorization: `Bearer ${deps.apiKey}`,
+        ...(deps.apiKey ? { Authorization: `Bearer ${deps.apiKey}` } : {}),
         "Content-Type": "application/json",
         ...deps.headers,
     };
@@ -57,7 +58,7 @@ export const createOpenAIProvider = (deps: OpenAIDeps): Provider => {
             const streaming = deps.alwaysStream === true || input.stream !== false;
             const built = buildRequestBody(input, deps.build);
             built.stream = streaming;
-            const body = deps.shapeBody ? deps.shapeBody(built) : built;
+            const body = deps.shapeBody ? deps.shapeBody(built, input) : built;
             let res: Response;
             try {
                 res = await fetch(`${baseUrl}/responses`, {

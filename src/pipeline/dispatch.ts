@@ -93,11 +93,14 @@ export async function* streamFromProvider(
     }
     const iter = provider.stream({ ...input, signal: controller.signal })[Symbol.asyncIterator]();
 
+    let first = true;
     try {
         while (true) {
             let step: IteratorResult<ProviderEvent>;
+            const timeoutMs = first ? stepTimeoutMs + (provider.slowStartMs ?? 0) : stepTimeoutMs;
+            first = false;
             try {
-                step = await raceStall(iter.next(), stepTimeoutMs, () => controller.abort());
+                step = await raceStall(iter.next(), timeoutMs, () => controller.abort());
             } catch (e) {
                 if (e instanceof StreamStallError && !parentSignal?.aborted) {
                     stopReason = "error";

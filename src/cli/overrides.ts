@@ -1,5 +1,6 @@
 import type { Config, LoadResult } from "../config/index.ts";
 import { defaultModelFor } from "../providers/index.ts";
+import { LLAMA_PLACEHOLDER_MODEL } from "../providers/llama/models.ts";
 
 // The model identity as it sits on disk, captured before an override rewrites
 // it. Threaded into App so anything that writes the config back can restore it.
@@ -45,7 +46,9 @@ export const applyModelOverrides = (
         model ??
         (providerId === null
             ? cfg.defaultModel.model
-            : (defaultModelFor(providerId)?.id ?? cfg.defaultModel.model));
+            : providerId === "llama"
+              ? LLAMA_PLACEHOLDER_MODEL
+              : (defaultModelFor(providerId)?.id ?? cfg.defaultModel.model));
     return {
         ...loaded,
         config: {

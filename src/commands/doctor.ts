@@ -10,6 +10,9 @@ import {
     matchesProject,
 } from "../lsp/install/index.ts";
 import { resolveApiKey } from "../providers/index.ts";
+import { LLAMA_PROVIDER_ID } from "../providers/llama/index.ts";
+import { probeLlama, sendsKeyInClear } from "../providers/llama/models.ts";
+import { describeProbe, llamaSettings } from "./llama.ts";
 import { YE_DIR } from "../storage/index.ts";
 import { lspSearchDirs } from "../storage/paths.ts";
 import { getCachedUpdateStatus } from "../update/check.ts";
@@ -75,6 +78,19 @@ const checkApiKey = (ctx: SlashCommandContext): Check => {
     if (ctx.providerId === "ollama") {
         return { name: "api key", verdict: "pass", detail: "ollama runs locally, no key needed" };
     }
+    if (ctx.providerId === LLAMA_PROVIDER_ID) {
+        const s = llamaSettings(ctx.config);
+        return {
+            name: "api key",
+            verdict: "pass",
+            detail:
+                s.keySource === "env"
+                    ? `llama key from $${s.apiKeyEnv}`
+                    : s.keySource === "config"
+                      ? "llama key saved in config"
+                      : "no llama key (fine for a server started without --api-key)",
+        };
+    }
     if (ctx.providerId === "dario" || ctx.providerId === "dario-openai") {
         return {
             name: "api key",
@@ -90,6 +106,17 @@ const checkApiKey = (ctx: SlashCommandContext): Check => {
               verdict: "fail",
               detail: `no key for ${ctx.providerId} (set $${provCfg.apiKeyEnv})`,
           };
+};
+
+const checkLlama = async (ctx: SlashCommandContext): Promise<Check> => {
+    const s = llamaSettings(ctx.config);
+    const probe = await probeLlama(s.baseUrl, s.apiKey);
+    const detail = `${s.baseUrl}: ${describeProbe(probe, s.keySource).replace(/\n/g, "; ")}`;
+    if (!probe.ok) return { name: "llama", verdict: "fail", detail };
+    if (s.apiKey !== undefined && sendsKeyInClear(s.baseUrl)) {
+        return { name: "llama", verdict: "warn", detail: `${detail}; key sent over plain http` };
+    }
+    return { name: "llama", verdict: "pass", detail };
 };
 
 const checkStorage = async (): Promise<Check> => {
@@ -223,6 +250,7 @@ export const DoctorCommand: SlashCommand = {
             checkBrowser(ctx),
             await checkConfig(),
             checkApiKey(ctx),
+            ...(ctx.providerId === LLAMA_PROVIDER_ID ? [await checkLlama(ctx)] : []),
             await checkStorage(),
             await checkVersion(),
         ];

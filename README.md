@@ -31,6 +31,7 @@ Works with:
 - OpenAI (direct)
 - DeepSeek (direct — full reasoning round-trip on V4 Pro / Flash)
 - Ollama (local — `http://localhost:11434`, no API key required for local models)
+- llama.cpp's `llama-server`, local or remote, with an optional API key
 - Claude Pro/Max and ChatGPT plans (through the local [dario](https://github.com/askalf/dario) proxy — "Anthropic (Subscription)" and "ChatGPT (Subscription)")
 
 ## Install
@@ -166,6 +167,7 @@ One canonical `Provider` interface; vendor differences live behind it. Tool-call
 - **OpenAI** — latest **Responses API v1** (GPT-4.1/5 family). Interleaved reasoning & strict schema. Uses `OPENAI_API_KEY`.
 - **DeepSeek direct** — native V4 Pro (`deepseek-v4-pro`) / Flash (`deepseek-flash`) at `api.deepseek.com`. Full 1M context, full `reasoning_content` round-trip on tool-call sub-loops (the canonical path for V4 Pro reasoning; OpenRouter strips reasoning fields on every V4 Pro upstream except DeepInfra at 66k ctx — see [`docs/REASONING_STORING.md`](docs/REASONING_STORING.md) for the empirical matrix). Uses `DEEPSEEK_API_KEY`.
 - **Ollama** — local models via `http://localhost:11434`. NDJSON streaming, native tool calling on supported models (qwen3, llama3.1+, mistral-nemo, etc.), context size discovered via `/api/show`. `/model` lists locally pulled models via `/api/tags`. No API key required for local; `OLLAMA_API_KEY` honored for cloud routes. Local models receive a compact system prompt (~5.8× smaller) tuned for their tighter instruction-following budget.
+- **llama-server** (`llama`) — llama.cpp's own server, on this machine or another one, through its OpenAI-compatible `/v1/responses` endpoint. Set it up from inside Ye: `/provider llama url http://host:8080` saves the address, `/provider llama key` asks for the server's `--api-key` without echoing it, `/provider llama status` shows what the server serves and its context size, and `/provider llama` switches to it. The context size comes from the server, and a window under 64k gets the compact system prompt. Ye switches the model's thinking off for its own internal calls.
 - **Anthropic (Subscription)** — Claude on a Pro/Max plan instead of a per-token API bill, through [dario](https://github.com/askalf/dario). No API key. See below.
 - **ChatGPT (Subscription)** (`dario-openai`) — the same dario proxy on a ChatGPT plan, speaking the OpenAI Responses API to the Codex backend. No API key.
 

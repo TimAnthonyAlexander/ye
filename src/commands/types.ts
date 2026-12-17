@@ -76,6 +76,12 @@ export interface SlashCommandContext {
     editConfig(rows: readonly ConfigRow[]): Promise<readonly ConfigEdit[] | null>;
     // Merge edits into the raw config file and adopt them for this session.
     saveConfigEdits(edits: readonly ConfigEdit[]): Promise<void>;
+    // Masked single-line input, for a secret that must not reach prompt
+    // history. Null when the user pressed Esc.
+    askSecret(title: string, description: string): Promise<string | null>;
+    // Rebuild the active provider from the current config, after its URL or
+    // key changed. Resolves with its context window.
+    reloadProvider(): Promise<number>;
     // Live conversation history and the permission rules granted during this
     // session (config rules live on `config`).
     getHistory(): readonly Message[];

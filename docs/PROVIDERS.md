@@ -1,12 +1,12 @@
 # Ye — Providers
 
-Ye talks to LLMs through a single `Provider` interface. **Shipped:** OpenRouter, Anthropic-direct (with prompt caching), OpenAI (via Responses API), DeepSeek (native, with reasoning round-trip), Ollama (local — `http://localhost:11434`, no API key required for local models), and Anthropic (Subscription) / ChatGPT (Subscription) through the local dario proxy — seven in all. Adding an eighth provider is a single new folder under `src/providers/` and a registry entry — no other code changes. **Web tools (WebFetch/WebSearch) shipped early** — originally Phase 6, pulled forward.
+Ye talks to LLMs through a single `Provider` interface. **Shipped:** OpenRouter, Anthropic-direct (with prompt caching), OpenAI (via Responses API), DeepSeek (native, with reasoning round-trip), Ollama (local — `http://localhost:11434`, no API key required for local models), llama.cpp's `llama-server` (local or remote, optional key), and Anthropic (Subscription) / ChatGPT (Subscription) through the local dario proxy — eight in all. Adding a ninth provider is a single new folder under `src/providers/` and a registry entry — no other code changes. **Web tools (WebFetch/WebSearch) shipped early** — originally Phase 6, pulled forward.
 
 ## The interface
 
 ```ts
 interface Provider {
-  id: string;                              // "openrouter" | "anthropic" | "openai" | "deepseek" | "ollama" | "dario" | "dario-openai"
+  id: string;                              // "openrouter" | "anthropic" | "openai" | "deepseek" | "ollama" | "llama" | "dario" | "dario-openai"
   stream(input: ProviderInput): AsyncIterable<ProviderEvent>;
   countTokens?(messages: Message[]): Promise<number>;
   getContextSize(model: string): Promise<number>;   // tokens; falls back to 128_000 on failure
@@ -176,6 +176,21 @@ New capabilities are added as boolean flags rather than `if (provider.id === ...
 - **Provider options:** `think` (boolean, default false), `numCtx` (override `options.num_ctx`), `keepAlive` (string or number — passed verbatim), `format` (string `"json"` or a JSON Schema object).
 - **Model picker is dynamic.** Unlike the other providers, the registered static list is just three popular tool-capable defaults (`qwen4:35b-a3b`, `qwen3.8:27b`, `gpt-oss:20b`). When `/model` opens with the active provider as `ollama`, it calls `GET /api/tags` and lists locally pulled models under "installed locally", with the static defaults under "popular (pull to use)". Transport failure (server not running) surfaces a friendly message and falls back to the defaults.
 
+## llama-server (shipped)
+
+Provider id `llama`, labelled "llama-server" in `/provider`. llama.cpp's own HTTP server, not Ollama: it has no `/api/*` routes, so the Ollama provider cannot talk to it.
+
+- POST `${baseUrl}/v1/responses` (default `baseUrl` = `http://localhost:8080`, llama-server's default port). `baseUrl` is the server root; a typed `/v1` is stripped (`normalizeLlamaUrl`).
+- A thin builder (`providers/llama/index.ts`) over `createOpenAIProvider`, like `dario-openai`. Differences, each a parameter: `toLlamaBody` keeps only `model input instructions stream max_output_tokens temperature tools tool_choice parallel_tool_calls`; tool schemas go non-strict (`strictTools: false`), because llama.cpp turns the schema into a grammar and strict mode marks every property required, forcing the model to fill optional arguments; system text in `instructions`.
+- **Thinking off for internal calls.** A call with `reasoning: false` (summaries, memory selection) gets `chat_template_kwargs: {enable_thinking: false}`. Thinking models (Qwen) otherwise spend most of a short call thinking.
+- **Auth optional.** `apiKey` on `OpenAIDeps` is now optional; without one no `Authorization` header is sent. `LLAMA_API_KEY` or `providers.llama.apiKey`, sent as `Bearer`.
+- **Context size from the server.** `GET /v1/models` lists each model's `meta.n_ctx` (the per-slot context, not `n_ctx_train`). Asked once per provider instance; a server with one model answers any id with it (`findLlamaModel`). Unreachable or a refused key → the 128k fallback.
+- **Slow start.** llama-server sends nothing until it has read the whole prompt (~70 tokens/s on ee12's GPU: an 11k-token prompt is 2.5 minutes of silence), so the provider declares `slowStartMs` (10 minutes), which `dispatch.ts` adds to the stall timeout for the first event only.
+- **Stream differences** handled in the shared `openai/stream.ts`: thinking arrives as `response.reasoning_text.delta` (now a `reasoning.delta` like the summary deltas), and a function call is closed by `response.output_item.done` alone, never by `function_call_arguments.done`; the parser now emits a call from whichever comes first, once. Reasoning items carry an empty `encrypted_content`, so nothing is kept for replay.
+- **Context overflow** is a 400 `exceeds the available context size`, classified `prompt_too_long`.
+- `/model` lists the server's `/v1/models`, labelled by file name without `.gguf`. Before the server has been asked (a `--provider llama` run) the model id is the placeholder `llama-server`. Absent from `pricing.ts`; no session titles (`titleModelFor` returns null).
+- Setup is commands, not config editing (`commands/llama.ts`): `/provider llama url <url>`, `/provider llama key` (masked prompt, so the key never reaches `history.jsonl`; a key typed after `key` is refused), `/provider llama key clear`, `/provider llama status`. `/provider llama` probes the server first and refuses the switch with the fixing command when it does not answer or refuses the key. Plain `http://` to another host with a key gets a warning in `status`, the switch message and `/doctor`.
+
 ## Anthropic (Subscription) via dario (shipped)
 
 Provider id `dario`, labelled "Anthropic (Subscription)" in `/provider`.
@@ -209,7 +224,7 @@ Provider id `dario-openai`, labelled "ChatGPT (Subscription)" in `/provider`.
 Local Ollama models (typically 7B–30B params) have weaker instruction-following and tighter context budgets than frontier hosted models. The full system prompt (~11k tokens — skills/hooks blocks, deep tool docs, tone philosophy) overwhelms them.
 
 `buildSystemPrompt(env)` in `src/pipeline/systemPrompt.ts` dispatches on `env.providerId` and `env.model`:
-- `"ollama"`, or any model whose id has a `mini` / `nano` segment (`isSmallModel()` in `providers/modelTier.ts`, e.g. `gpt-5.4-mini`) → `buildSmallSystemPrompt(env)` (~1.9k tokens, ~5.8× smaller). Drops the skills/hooks blocks and the verbose tool-docs prose; keeps the PLAN-mode template intact, output-format rules, permission semantics, and one-line tool schemas with key constraints.
+- `"ollama"`, a context window under 64k (`SMALL_CONTEXT_WINDOW`, from `state.contextWindow`), or any model whose id has a `mini` / `nano` segment (`isSmallModel()` in `providers/modelTier.ts`, e.g. `gpt-5.4-mini`) → `buildSmallSystemPrompt(env)` (~1.9k tokens, ~5.8× smaller). Drops the skills/hooks blocks and the verbose tool-docs prose; keeps the PLAN-mode template intact, output-format rules, permission semantics, and one-line tool schemas with key constraints.
 - anything else → the full prompt.
 
 `providerId` is threaded through `assemble({ state, model, providerId })` and forwarded by every caller (`turn.ts`, `recovery.ts`, `shapers/index.ts`). Adding another local provider with the same characteristics is a one-line change in the dispatcher.

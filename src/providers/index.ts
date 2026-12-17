@@ -3,6 +3,7 @@ import { buildAnthropicFromConfig, MissingAnthropicKeyError } from "./anthropic/
 import { buildDarioOpenAIFromConfig } from "./dario/chatgpt.ts";
 import { buildDarioFromConfig } from "./dario/index.ts";
 import { buildDeepSeekFromConfig, MissingDeepSeekKeyError } from "./deepseek/index.ts";
+import { buildLlamaFromConfig } from "./llama/index.ts";
 import { buildOllamaFromConfig } from "./ollama/index.ts";
 import { buildOpenAIFromConfig, MissingOpenAIKeyError } from "./openai/index.ts";
 import { buildOpenRouterFromConfig, MissingApiKeyError } from "./openrouter/index.ts";
@@ -59,6 +60,7 @@ const builders: Record<string, (config: Config) => Provider> = {
     openai: buildOpenAIFromConfig,
     deepseek: buildDeepSeekFromConfig,
     ollama: buildOllamaFromConfig,
+    llama: buildLlamaFromConfig,
     dario: buildDarioFromConfig,
     "dario-openai": buildDarioOpenAIFromConfig,
 };
@@ -69,6 +71,7 @@ export const PROVIDER_IDS: readonly string[] = [
     "openai",
     "deepseek",
     "ollama",
+    "llama",
     "dario",
     "dario-openai",
 ];

@@ -1,4 +1,6 @@
 import { PROVIDER_IDS } from "../providers/index.ts";
+import { LLAMA_PROVIDER_ID } from "../providers/llama/index.ts";
+import { LLAMA_USAGE, runLlamaSubcommand, switchToLlama } from "./llama.ts";
 import type {
     PickerOption,
     SlashCommand,
@@ -28,6 +30,11 @@ const PROVIDER_LABELS: Readonly<Record<string, { label: string; description?: st
         label: "Ollama",
         description:
             "Local models via http://localhost:11434. No key needed for local; OLLAMA_API_KEY for cloud.",
+    },
+    llama: {
+        label: "llama-server",
+        description:
+            "llama.cpp's server, local or remote. Set it up with /provider llama url <url> and /provider llama key.",
     },
     dario: {
         label: "Anthropic (Subscription)",
@@ -70,9 +77,14 @@ const applyChoice = async (next: string, ctx: SlashCommandContext): Promise<Slas
 export const ProviderCommand: SlashCommand = {
     name: "provider",
     description: "Show or switch the active LLM provider.",
-    usage: "/provider [openrouter|anthropic|openai|deepseek|ollama|dario|dario-openai]",
+    usage: `/provider [openrouter|anthropic|openai|deepseek|ollama|llama|dario|dario-openai]\n${LLAMA_USAGE}`,
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
-        const arg = args.trim().toLowerCase();
+        const trimmed = args.trim();
+        const [first = "", ...rest] = trimmed.split(/\s+/);
+        if (first.toLowerCase() === LLAMA_PROVIDER_ID) {
+            return runLlamaSubcommand(rest.join(" "), ctx);
+        }
+        const arg = trimmed.toLowerCase();
         if (arg.length === 0) {
             const choice = await ctx.pick({
                 title: "Switch provider",
@@ -80,6 +92,7 @@ export const ProviderCommand: SlashCommand = {
                 initialId: ctx.providerId,
             });
             if (!choice) return { kind: "ok" };
+            if (choice === LLAMA_PROVIDER_ID) return switchToLlama(ctx);
             return applyChoice(choice, ctx);
         }
         if (!PROVIDER_IDS.includes(arg)) {

@@ -5,7 +5,10 @@ import {
     fetchDarioModels,
     rememberDarioModels,
 } from "../providers/dario/discovery.ts";
+import { LLAMA_PROVIDER_ID } from "../providers/llama/index.ts";
+import { llamaModelLabel, probeLlama } from "../providers/llama/models.ts";
 import { fetchOllamaTags, type OllamaTag } from "../providers/ollama/models.ts";
+import { describeProbe, llamaSettings } from "./llama.ts";
 import {
     findFreeModelLabel,
     loadFreeModelsCache,
@@ -111,7 +114,10 @@ const buildDarioOptions = (
     return opts;
 };
 
-const labelFor = (id: string): string => findModel(id)?.label ?? findFreeModelLabel(id) ?? id;
+const labelFor = (id: string, providerId: string): string =>
+    findModel(id)?.label ??
+    findFreeModelLabel(id) ??
+    (providerId === LLAMA_PROVIDER_ID ? llamaModelLabel(id) : id);
 
 const handleRefresh = async (ctx: SlashCommandContext): Promise<SlashCommandResult> => {
     ctx.addSystemMessage("Refreshing free models — testing candidates (~30–60s)…");
@@ -141,7 +147,7 @@ const applyChoice = async (
     ctx: SlashCommandContext,
 ): Promise<SlashCommandResult> => {
     if (nextId === REFRESH_FREE_ID) return handleRefresh(ctx);
-    const label = labelFor(nextId);
+    const label = labelFor(nextId, ctx.providerId);
     if (nextId === ctx.model) {
         ctx.addSystemMessage(`Already using ${label}.`);
         return { kind: "ok" };
@@ -186,6 +192,19 @@ export const ModelCommand: SlashCommand = {
                 );
             }
             options = buildOllamaOptions(tags);
+        } else if (ctx.providerId === LLAMA_PROVIDER_ID) {
+            const s = llamaSettings(ctx.config);
+            const probe = await probeLlama(s.baseUrl, s.apiKey);
+            if (!probe.ok) {
+                return { kind: "error", message: `${describeProbe(probe, s.keySource)}.` };
+            }
+            options = probe.models.map((m) => ({
+                id: m.id,
+                label: m.label,
+                ...(m.contextSize !== undefined
+                    ? { description: `${Math.round(m.contextSize / 1024)}k context` }
+                    : {}),
+            }));
         } else if (DARIO_FAMILIES[ctx.providerId] !== undefined) {
             const family = DARIO_FAMILIES[ctx.providerId] as DarioFamily;
             const { config } = await loadConfig();
