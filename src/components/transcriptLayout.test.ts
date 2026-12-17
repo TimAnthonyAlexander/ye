@@ -1,14 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatItem } from "./chat.tsx";
 import type { ToolCallEntry, ToolCallStatus } from "./toolCall.tsx";
-import {
-    blankBefore,
-    computeDynamicStart,
-    extendCommitted,
-    groupItems,
-    NO_COMMITTED_UNITS,
-    type RenderUnit,
-} from "./transcriptLayout.ts";
+import { blankBefore, groupItems, type RenderUnit } from "./transcriptLayout.ts";
 
 const tool = (
     id: string,
@@ -174,51 +167,6 @@ describe("groupItems — run boundaries", () => {
     });
 });
 
-describe("computeDynamicStart", () => {
-    test.each([
-        ["a done call that cannot join a run commits", [text("u", "user"), tool("1", "Edit")], 2],
-        ["running tool stays live", [text("u", "user"), tool("1", "Edit", "running")], 1],
-        [
-            "an open run stays live as a whole",
-            [tool("0", "Edit"), tool("1", "Read"), tool("2", "Bash")],
-            1,
-        ],
-        ["a run ended by text commits", [tool("1", "Read"), tool("2", "Bash"), text("m")], 3],
-        [
-            "a run ended by a failure commits with it",
-            [tool("1", "Read"), tool("2", "Read", "error")],
-            2,
-        ],
-        [
-            "trailing think stays live until its follower is known",
-            [tool("0", "Edit"), think("k", 3000)],
-            1,
-        ],
-        [
-            "a think with a live follower stays with it",
-            [tool("0", "Edit"), think("k", 3000), tool("1", "Edit", "running")],
-            1,
-        ],
-        [
-            "a think with a committed follower commits with it",
-            [think("k", 3000), tool("1", "Edit"), tool("2", "Read")],
-            2,
-        ],
-    ] as const)("%s", (_, items, expected) => {
-        expect(computeDynamicStart(items, false)).toBe(expected);
-    });
-
-    test("verbose commits finished routine calls and thinks at once", () => {
-        const items = [tool("0", "Edit"), tool("1", "Read"), think("k", 3000), tool("2", "Bash")];
-        expect(computeDynamicStart(items, true)).toBe(4);
-    });
-
-    test("verbose still holds a running call", () => {
-        const items = [tool("1", "Read"), tool("2", "Bash", "running")];
-        expect(computeDynamicStart(items, true)).toBe(1);
-    });
-});
-
 describe("blankBefore", () => {
     const units = (items: readonly ChatItem[]) => groupItems(items, false);
     const blanks = (items: readonly ChatItem[]): string => {
@@ -248,53 +196,5 @@ describe("blankBefore", () => {
         ["text after a thinking line gets one", [think("k", 20_000), text("m")], "01"],
     ] as const)("%s", (_, items, expected) => {
         expect(blanks(items)).toBe(expected);
-    });
-});
-
-describe("extendCommitted", () => {
-    test("a newly committed Read never merges into a unit already printed", () => {
-        const items = [tool("1", "Read"), think("k", 2000), tool("2", "Read")];
-        const first = extendCommitted(NO_COMMITTED_UNITS, items, 1, false);
-        expect(shape(first.units)).toBe("T");
-        const second = extendCommitted(first, items, 3, false);
-        expect(shape(second.units)).toBe("T T+2s");
-        expect(second.units[0]).toBe(first.units[0]!);
-    });
-
-    // Items arrive one at a time and the boundary follows computeDynamicStart,
-    // as App drives it. A run reaches scrollback whole, once, after it ended.
-    test("a run is committed only once it has ended", () => {
-        const stream: ChatItem[][] = [
-            [text("u", "user")],
-            [text("u", "user"), tool("1", "Read", "running")],
-            [text("u", "user"), tool("1", "Read")],
-            [text("u", "user"), tool("1", "Read"), think("k", 2000)],
-            [text("u", "user"), tool("1", "Read"), think("k", 2000), tool("2", "Grep", "running")],
-            [text("u", "user"), tool("1", "Read"), think("k", 2000), tool("2", "Grep")],
-            [text("u", "user"), tool("1", "Read"), think("k", 2000), tool("2", "Grep"), text("m")],
-        ];
-        let committed = NO_COMMITTED_UNITS;
-        const printed: string[] = [];
-        for (const items of stream) {
-            const count = Math.max(committed.count, computeDynamicStart(items, false));
-            const next = extendCommitted(committed, items, count, false);
-            printed.push(...next.units.slice(committed.units.length).map((u) => shape([u])));
-            committed = next;
-        }
-        expect(printed).toEqual(["M", "R2+2s", "M"]);
-    });
-
-    test("an unchanged boundary keeps the same units", () => {
-        const items = [tool("1", "Bash")];
-        const first = extendCommitted(NO_COMMITTED_UNITS, items, 1, false);
-        expect(extendCommitted(first, [...items], 1, false)).toBe(first);
-    });
-
-    test("a shrinking boundary or a verbosity flip regroups from scratch", () => {
-        const items = [tool("1", "Read"), tool("2", "Read")];
-        const expanded = extendCommitted(NO_COMMITTED_UNITS, items, 2, true);
-        expect(shape(expanded.units)).toBe("T T");
-        expect(shape(extendCommitted(expanded, items, 0, true).units)).toBe("");
-        expect(shape(extendCommitted(expanded, items, 2, false).units)).toBe("R2");
     });
 });

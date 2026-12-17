@@ -2,7 +2,7 @@ const FENCE = /^ {0,3}(```|~~~)/;
 const LEADING_BLANK_LINES = /^(?:[ \t]*\n)+/;
 
 export interface FinishedSplit {
-    // Paragraphs that can no longer change, ready for scrollback. Empty when
+    // Paragraphs that can no longer change, ready to be an item. Empty when
     // nothing is finished yet.
     readonly done: string;
     // What is still being written. Leading blank lines are dropped: the piece

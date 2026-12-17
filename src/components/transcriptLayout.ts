@@ -31,47 +31,6 @@ export type RenderUnit =
 export const itemKey = (item: ChatItem): string =>
     item.kind === "toolCall" ? `t-${item.entry.id}` : `c-${item.id}`;
 
-// Boundary index: items[0..return) are stable enough to commit to <Static>
-// (scrollback) right now; items[return..] must remain in the live region.
-//
-// Anything in the live region re-renders on every animation frame
-// (Thinking spinner, RunningGlyph). When the live region's total height
-// exceeds the terminal viewport, Ink falls back to clearTerminal-based
-// redraws and the screen flickers. So we want the live region to be as
-// small as possible during a turn.
-//
-// An item must stay dynamic if either:
-//   (1) it's a tool call still running — its glyph/progress will change, or
-//   (2) it's a routine call at the trailing edge — the run it belongs to has
-//       not ended, and the next call could still join it. A committed run
-//       summary can never change, so a run is committed only once something
-//       that is not part of it has arrived, or the chain has ended, or
-//   (3) it's a thinking block at the trailing edge — whether it folds into a
-//       tool line depends on what arrives after it, and once committed to
-//       <Static> it could never fold.
-//
-// As soon as we walk back past one item that cannot join a run, everything
-// earlier is safe: runs are consecutive-only, so nothing can merge backward
-// across it.
-//
-// Verbose forms no runs and folds no thinks, so (2) and (3) do not apply: a
-// finished call is committed at once. Holding it would keep up to 100 result
-// lines per call in the live region for the whole chain, taller than the
-// terminal within a few calls.
-export const computeDynamicStart = (items: readonly ChatItem[], verbose: boolean): number => {
-    let i = items.length;
-    while (i > 0) {
-        const item = items[i - 1]!;
-        const mustStayDynamic =
-            (item.kind === "toolCall" &&
-                (item.entry.status === "running" || (!verbose && joinsRun(item.entry)))) ||
-            (item.kind === "thinking" && (!verbose || item.status !== "done"));
-        if (!mustStayDynamic) break;
-        i--;
-    }
-    return i;
-};
-
 const thinkingMs = (item: ChatItem): number =>
     item.kind === "thinking" && item.status === "done" ? (item.elapsedMs ?? 0) : 0;
 
@@ -150,9 +109,7 @@ const isProse = (unit: RenderUnit): boolean => endsWithBlank(unit);
 
 // Blank lines go around the model's text and before a thinking line: one
 // before prose or thinking that follows a tool line (prose already leaves one
-// after itself), none between tool lines. Decided by the unit being drawn and the one before it,
-// never the one after, because a unit committed to <Static> cannot be redrawn
-// when its successor arrives.
+// after itself), none between tool lines.
 export const blankBefore = (prev: RenderUnit | undefined, unit: RenderUnit): boolean =>
     prev !== undefined &&
     !endsWithBlank(prev) &&
@@ -171,35 +128,3 @@ const drawsDiff = (unit: RenderUnit): boolean =>
     unit.item.kind === "toolCall" &&
     unit.item.entry.name === "Edit" &&
     unit.item.entry.status !== "error";
-
-export interface CommittedUnits {
-    readonly count: number;
-    readonly verbose: boolean;
-    readonly units: readonly RenderUnit[];
-}
-
-export const NO_COMMITTED_UNITS: CommittedUnits = { count: 0, verbose: false, units: [] };
-
-// <Static> prints each unit once, by position, and never redraws one. Grouping
-// the whole committed prefix afresh each time let a newly committed item merge
-// into a unit already printed — a Read joining the run of the Read before it,
-// or a folded think joining the two — which left the unit count unchanged, so
-// Static printed nothing and the call never reached scrollback. Grouping only
-// the newly committed items and appending makes that impossible. A shrinking
-// boundary or a verbosity flip comes with a remount, which starts over.
-export const extendCommitted = (
-    prev: CommittedUnits,
-    items: readonly ChatItem[],
-    count: number,
-    verbose: boolean,
-): CommittedUnits => {
-    if (count === prev.count && verbose === prev.verbose) return prev;
-    if (count < prev.count || verbose !== prev.verbose) {
-        return { count, verbose, units: groupItems(items.slice(0, count), verbose) };
-    }
-    return {
-        count,
-        verbose,
-        units: [...prev.units, ...groupItems(items.slice(prev.count, count), verbose)],
-    };
-};

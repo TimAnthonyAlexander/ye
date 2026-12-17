@@ -10,13 +10,9 @@
 
 import { transform } from "./ui/csiRewrite.ts";
 import { splitKeys } from "./ui/keyChunks.ts";
-import {
-    disableBracketedPaste,
-    emitEmptyPaste,
-    enableBracketedPaste,
-    scanPastes,
-} from "./ui/bracketedPaste.ts";
-import { popKittyKeyboard, pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
+import { emitEmptyPaste, enableBracketedPaste, scanPastes } from "./ui/bracketedPaste.ts";
+import { pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
+import { consumeMouse, restoreOnSignals, restoreTerminal } from "./ui/screen.ts";
 
 // Intercept process.stdin.read() to split chunks into single keys and rewrite
 // Kitty/modifyOtherKeys sequences. Ink calls read() until it returns null and
@@ -53,7 +49,10 @@ process.stdin.read = function (size?: number) {
     }
 
     const { keys, rest } = splitKeys(buf);
-    for (const key of keys) ready.push(transform(key) ?? key);
+    for (const key of keys) {
+        if (consumeMouse(key)) continue;
+        ready.push(transform(key) ?? key);
+    }
     buf = rest;
     return next();
 } as typeof process.stdin.read;
@@ -65,6 +64,6 @@ process.stdin.read = function (size?: number) {
 // cli.tsx, so an unguarded write prefixes piped --help/--version/-p output
 // with the raw escape.
 pushKittyKeyboard();
-process.once("exit", popKittyKeyboard);
 enableBracketedPaste();
-process.once("exit", disableBracketedPaste);
+process.once("exit", restoreTerminal);
+restoreOnSignals();

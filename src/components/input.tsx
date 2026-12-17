@@ -5,11 +5,10 @@ import { findActiveEmoji } from "../emoji/index.ts";
 import { tagStartBefore } from "../images/paste.ts";
 import { visibleSuggestion } from "../suggest/index.ts";
 import { editInEditor } from "../ui/editor.ts";
-import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
-import { enableBracketedPaste } from "../ui/bracketedPaste.ts";
 import { stripControls } from "../ui/keyChunks.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 import { theme } from "../ui/theme.ts";
+import { onMainScreen } from "../ui/screen.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -364,15 +363,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         if (isRawModeSupported) setRawMode(false);
         if (tty) stdin.setRawMode(false);
         try {
-            const edited = editInEditor(valueRef.current);
+            const edited = onMainScreen(() => editInEditor(valueRef.current));
             if (edited === null) return;
             exitHistoryNav();
             apply(edited, edited.length);
         } finally {
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
-            pushKittyKeyboard();
-            enableBracketedPaste();
         }
     };
 
@@ -853,12 +850,9 @@ const renderSearch = (query: string, match: string | undefined, index: number, t
     );
 };
 
-// Cap on visible *visual* rows inside the input. Ink 5 falls back to
-// clearTerminal-based redraws when the live region exceeds the terminal
-// viewport, which manifests as the input box duplicating across the screen
-// on every keystroke (and leaving ghost frames in scrollback that Ink can
-// no longer reach). We chunk content into visual rows by terminal width so
-// a single very long pasted line is just as bounded as a multi-line paste.
+// Cap on visible *visual* rows inside the input, so a long draft leaves the
+// transcript room on screen. Content is chunked into visual rows by terminal
+// width so a single very long pasted line is as bounded as a multi-line paste.
 const MAX_VISIBLE_ROWS = 10;
 
 interface VisualRow {

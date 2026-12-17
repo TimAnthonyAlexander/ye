@@ -1,8 +1,17 @@
-import { Box, Text, useApp, useInput, useStdin, useStdout } from "ink";
+import {
+    Box,
+    type DOMElement,
+    measureElement,
+    Text,
+    useApp,
+    useInput,
+    useStdin,
+    useStdout,
+} from "ink";
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import {
     completeCommand,
@@ -24,8 +33,7 @@ import { planTargetFor, readPlanUsage } from "../dario/usage.ts";
 import { DARIO_OPENAI_PROVIDER_ID } from "../providers/dario/chatgpt.ts";
 import { refreshDarioModels } from "../providers/dario/discovery.ts";
 import { DARIO_PROVIDER_ID } from "../providers/dario/index.ts";
-import { pushKittyKeyboard } from "../ui/kittyKeyboard.ts";
-import { enableBracketedPaste, onEmptyPaste } from "../ui/bracketedPaste.ts";
+import { onEmptyPaste } from "../ui/bracketedPaste.ts";
 import { bunImage } from "../images/bunImage.ts";
 import { addDraftImage, type ImageDraft, newImageDraft, takeDraftImages } from "../images/draft.ts";
 import { isTempScreenshot, replaceImagePaths } from "../images/paste.ts";
@@ -130,7 +138,7 @@ import { toolStatusLine } from "./runSummary.ts";
 import { permissionStatusLine, replyStatusLine } from "./statusLines.ts";
 import { refreshUpdateStatus, type UpdateStatus } from "../update/check.ts";
 import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
-import { Chat, type ChatItem, computeDynamicStart, newChatItemId } from "./chat.tsx";
+import { Chat, type ChatItem, newChatItemId } from "./chat.tsx";
 import { formatIdleCompactNotice, retryLimits } from "./notices.ts";
 import {
     EMPTY_TRANSCRIPT,
@@ -162,7 +170,8 @@ import { PermissionPrompt } from "./permissionPrompt.tsx";
 import { Picker } from "./picker.tsx";
 import { ConfigEditor } from "./configEditor.tsx";
 import { SubagentTabBar } from "./subagentTabBar.tsx";
-import { LiveRegion } from "./liveRegion.tsx";
+import { Screen } from "./screen.tsx";
+import { onMainScreen, redrawScreen } from "../ui/screen.ts";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
 import { type PlanReading, StatusBar } from "./statusBar.tsx";
@@ -384,21 +393,10 @@ export const App = ({
     const [dismissedSlashQuery, setDismissedSlashQuery] = useState<string | null>(null);
     const [emojiActive, setEmojiActive] = useState(0);
     const [dismissedEmojiQuery, setDismissedEmojiQuery] = useState<string | null>(null);
-    // Index up to which `items` has been committed to Ink's <Static>
-    // (scrollback). Advanced eagerly via useLayoutEffect below — every
-    // stable, non-trailing-mergeable item is committed as soon as it
-    // settles. Anything still in the live region re-renders on every
-    // animation frame; keeping that region small is what prevents Ink from
-    // falling back to clearTerminal-based redraws on a tall conversation.
-    const [committedCount, setCommittedCount] = useState(0);
-    const [chainActive, setChainActive] = useState(false);
-    // Bumped whenever items are replaced wholesale (rotateSession, loadSession,
-    // runRewindFlow). Used as a key on <Chat> to force a remount — Ink's
-    // <Static> is append-only and won't re-emit items it has previously sent
-    // to scrollback, so after a terminal clear we need a fresh Static to
-    // reprint the new history.
-    const [chatKey, setChatKey] = useState(0);
-    const bumpChatKey = (): void => setChatKey((k) => k + 1);
+    // Bumped when the transcript should show its newest output again: a prompt
+    // sent, another conversation opened, history replaced.
+    const [jumpToken, setJumpToken] = useState(0);
+    const jumpToBottom = (): void => setJumpToken((t) => t + 1);
     // Toggled with Ctrl+O: expanded read-groups plus full tool results.
     const [verbose, setVerbose] = useState(false);
     const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
@@ -442,7 +440,7 @@ export const App = ({
     const chainErrorRef = useRef<string | null>(null);
     const [queuedCount, setQueuedCount] = useState(0);
     // Pending user messages waiting for the in-flight turn to finish. Kept out
-    // of `items` so streaming output doesn't push them up the scrollback —
+    // of `items` so streaming output doesn't push them up the transcript —
     // they're rendered in a pinned panel above the input until drained.
     const [queuedDisplay, setQueuedDisplay] = useState<readonly QueuedDisplayItem[]>([]);
     const [usedTokens, setUsedTokens] = useState(0);
@@ -487,33 +485,11 @@ export const App = ({
     const viewedTranscript = useTranscript(viewed?.transcript ?? null);
     const shownItems = viewed ? viewedTranscript.items : items;
     const shownStreaming = viewed ? viewedTranscript.streaming : streaming;
-    const shownActive = viewed ? viewed.status === "running" : chainActive;
     const [sessionCost, setSessionCost] = useState<SessionCost>(NO_COST);
     const [history, setHistory] = useState<readonly string[]>([]);
     // Mirror of `history` so send() can dedup against the most-recent entry
     // without re-rendering on every read.
     const historyRef = useRef<readonly string[]>([]);
-    // Recompute the commit boundary synchronously after each render that
-    // changes items or streaming, before Ink writes to the terminal. This is
-    // why we use useLayoutEffect rather than useEffect: a useEffect runs
-    // after Ink's stdout flush, which would briefly draw the just-completed
-    // tool call inside the live region before promoting it to <Static> on
-    // the next frame — exactly the kind of one-frame artifact we're trying
-    // to eliminate. Math.max enforces monotonicity since <Static> is
-    // append-only; the boundary is reset to 0 explicitly in rotateSession
-    // and on every switch between conversations.
-    //
-    // `streaming` drops between the turns of one chain, so on its own it would
-    // commit a run of routine calls at every model call and a run could never
-    // span two of them. `chainActive` holds the boundary until the chain ends;
-    // for a subagent, its running status does.
-    useLayoutEffect(() => {
-        const target =
-            shownStreaming || shownActive
-                ? computeDynamicStart(shownItems, verbose)
-                : shownItems.length;
-        setCommittedCount((prev) => (target > prev ? target : prev));
-    }, [shownItems, shownStreaming, shownActive, verbose]);
 
     // dario's per-seat plan usage for the block under the status bar, and its
     // model list for the title pick. Read at startup, forced at every turn.end,
@@ -577,16 +553,6 @@ export const App = ({
         };
     }, []);
 
-    // Terminal resize handling. <Static>-committed items live in scrollback
-    // at whatever width was current when they were emitted. After a resize,
-    // the terminal soft-wraps those rows at the new width, but Ink's internal
-    // row count for the live region still reflects the OLD layout — which
-    // leaves the input box (and any other live siblings) drawing on top of
-    // the wrong rows, producing the "broken" cascade. The fix mirrors what
-    // rotateSession does for a session reset: clear screen+scrollback, reset
-    // the commit boundary, and remount <Chat> via chatKey so every item
-    // re-emits to scrollback at the new width. Debounced so a slow drag of
-    // the terminal corner doesn't fire dozens of clears.
     const { stdout } = useStdout();
     const { stdin, setRawMode, isRawModeSupported } = useStdin();
 
@@ -597,17 +563,24 @@ export const App = ({
         if (isRawModeSupported) setRawMode(false);
         if (tty) stdin.setRawMode(false);
         try {
-            return fn();
+            return onMainScreen(fn);
         } finally {
             if (tty) stdin.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
-            pushKittyKeyboard();
-            enableBracketedPaste();
         }
     };
 
     const [termCols, setTermCols] = useState(stdout?.columns ?? 80);
     const [termRows, setTermRows] = useState(stdout?.rows ?? 24);
+    // Rows the transcript pane got, measured after each frame: the bottom
+    // grows with a multi-row draft, a prompt or the agent list.
+    const paneRef = useRef<DOMElement | null>(null);
+    const [paneRows, setPaneRows] = useState(termRows);
+    useEffect(() => {
+        if (paneRef.current === null) return;
+        const { height } = measureElement(paneRef.current);
+        if (height > 0 && height !== paneRows) setPaneRows(height);
+    });
     useEffect(() => {
         if (!stdout) return;
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -615,11 +588,9 @@ export const App = ({
             setTermCols(stdout.columns ?? 80);
             setTermRows(stdout.rows ?? 24);
             if (timer) clearTimeout(timer);
-            timer = setTimeout(() => {
-                process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-                setCommittedCount(0);
-                bumpChatKey();
-            }, 50);
+            // Rows the terminal rewrapped at the new width are not where Ink's
+            // last frame put them, so the next frame is drawn on a blank screen.
+            timer = setTimeout(redrawScreen, 50);
         };
         stdout.on("resize", onResize);
         return () => {
@@ -677,17 +648,10 @@ export const App = ({
         [],
     );
 
-    // The conversation on screen lives in the terminal's own scrollback, where
-    // <Static> wrote it, and nothing can unprint it. So a switch repaints the
-    // way a resize and Ctrl+O do: clear, drop the commit boundary, remount Chat
-    // so the other conversation is written out whole. In one batched update,
-    // so no frame ever mixes the two.
     const switchAgent = (next: string): void => {
         setPendingKill(null);
         if (next === selectedAgent) return;
-        process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-        setCommittedCount(0);
-        bumpChatKey();
+        jumpToBottom();
         setSelectedAgent(next);
     };
 
@@ -754,9 +718,8 @@ export const App = ({
     pasteClipboardImageRef.current = pasteClipboardImage;
     useEffect(() => onEmptyPaste(() => pasteClipboardImageRef.current()), []);
 
-    // Progress lines are batched into whole chat items rather than mutated in
-    // place: outside a stream every item is committed to Ink's <Static> as soon
-    // as it settles, and a committed item never re-renders.
+    // Progress lines are batched into whole chat items, so a command printing
+    // fast does not re-render the transcript once per line.
     const streamOutput = (): OutputSink => {
         let buffer: string[] = [];
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -899,7 +862,7 @@ export const App = ({
             },
         }));
         // First message of a fresh session: prepend a small Ye banner so the
-        // wordmark sits at the top of scrollback. It scrolls away naturally
+        // wordmark sits at the top of the transcript. It scrolls away naturally
         // once enough rows accumulate — relative, not pinned.
         setItems((prev) => {
             const lead: ChatItem[] =
@@ -940,7 +903,6 @@ export const App = ({
         state.ghostWaitFiredThisPrompt = false;
         resetShapingFlags(state);
         setItems([]);
-        setCommittedCount(0);
         setError(null);
         setUsedTokens(0);
         setSessionCost(NO_COST);
@@ -948,11 +910,7 @@ export const App = ({
         setMonitorCount(0);
         titleGeneratedRef.current = false;
         resetTerminalTitle();
-        bumpChatKey();
-        // Items already promoted to <Static> live in terminal scrollback,
-        // outside React's tree — clearing items state alone won't reclaim
-        // those rows. ESC[2J clears the visible screen, ESC[3J the scrollback.
-        process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
+        jumpToBottom();
         refreshHome(state.projectId);
     };
 
@@ -1062,16 +1020,8 @@ export const App = ({
         }
 
         const replayItems = buildItemsFromReplay(replayed);
-        // Clear BEFORE queueing the state updates. Ink's <Static> writes items
-        // to terminal scrollback as React commits them — if we clear afterwards,
-        // we wipe the scrollback Ink just emitted, but Ink's internal
-        // "already-rendered" state still claims those items were sent. Result:
-        // Static refuses to re-emit on subsequent renders and the user sees
-        // only the trailing system message ("Session resumed.").
-        process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-        bumpChatKey();
+        jumpToBottom();
         setItems(replayItems);
-        setCommittedCount(replayItems.length);
         setError(null);
         setUsedTokens(estimateTokens(state.history));
         setSessionCost(NO_COST);
@@ -1159,11 +1109,8 @@ export const App = ({
         // in-memory set is rebuilt from it rather than kept.
         state.sessionRules = restoredSessionRules(cfgRef.current, after.sessionRules);
         const newItems = buildItemsFromReplay(after);
-        // Clear before queueing state updates — see loadSession for why.
-        process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-        bumpChatKey();
+        jumpToBottom();
         setItems(newItems);
-        setCommittedCount(newItems.length);
         setError(null);
         setUsedTokens(estimateTokens(state.history));
         return true;
@@ -1771,15 +1718,9 @@ export const App = ({
         }
         if (key.ctrl && input === "o") {
             setVerbose((v) => !v);
-            // Items already in scrollback were emitted at the old verbosity and
-            // <Static> never re-renders them. Same repaint the resize handler
-            // uses: clear, drop the commit boundary, remount Chat so every item
-            // is re-emitted at the new setting.
-            if (shownItems.length > 0) {
-                process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-                setCommittedCount(0);
-                bumpChatKey();
-            }
+            // Every height changes, so a scroll offset no longer points at
+            // what was being read.
+            jumpToBottom();
             return;
         }
         // Typing or editing the draft puts the keys back in the input. The list
@@ -1829,7 +1770,6 @@ export const App = ({
         streamingRef.current = true;
         abortRef.current = new AbortController();
         setStreaming(true);
-        setChainActive(true);
         setStreamingText("");
         reportStatus({ state: "working" });
 
@@ -1966,7 +1906,6 @@ export const App = ({
             streamingRef.current = false;
             abortRef.current = null;
             setStreaming(false);
-            setChainActive(false);
             setStreamingText("");
             if (stateRef.current) {
                 setUsedTokens(estimateTokens(stateRef.current.history));
@@ -1976,7 +1915,7 @@ export const App = ({
 
         // Drain the next queued message, if any. User messages are flushed to
         // the chat history at this point — that's the moment they "actually
-        // send", and they should appear in scrollback in the right slot
+        // send", and they should appear in the transcript in the right slot
         // relative to the streaming output that follows.
         if (await drainQueue()) return;
 
@@ -2143,7 +2082,7 @@ export const App = ({
         if (streamingRef.current) {
             // Hold the message out of `items` until it's actually drained —
             // otherwise streaming output below it would push it up the
-            // scrollback. The pinned panel above the input shows it instead.
+            // transcript. The pinned panel above the input shows it instead.
             queueRef.current.push({
                 kind: "user",
                 id: newChatItemId(),
@@ -2173,6 +2112,7 @@ export const App = ({
     // the app's, so they switch back to the main chat first: their output lands
     // there, and /resume or /rewind replace what it shows.
     const submit = (text: string): void => {
+        jumpToBottom();
         if (viewed && (parseSlash(text) || text.trimStart().startsWith("!"))) openAgent("main");
         else if (viewed) {
             recordHistory(text);
@@ -2428,45 +2368,55 @@ export const App = ({
         !pendingKeyPrompt;
 
     return (
-        <LiveRegion maxRows={Math.max(1, termRows - 1)}>
-            {showHome && (
-                <Home
-                    version={pkg.version}
-                    username={homeUsername}
-                    cwd={prettyCwd()}
-                    providerId={providerId}
-                    model={modelLabel}
-                    recents={homeRecents}
-                    recentsLoaded={homeRecentsLoaded}
-                    tip={homeTip}
-                    inputEmpty={currentInput.length === 0}
-                    onResume={(id) => {
-                        void loadSession(id).catch((e) => {
-                            setError(
-                                `resume failed: ${e instanceof Error ? e.message : String(e)}`,
-                            );
-                        });
-                    }}
-                />
-            )}
-            <Chat
-                key={chatKey}
-                items={shownItems}
-                streamingText={viewed ? viewedTranscript.streamingText : streamingText}
-                streamingContinues={
-                    viewed ? viewedTranscript.streamingContinues : streamingContinues
-                }
-                streaming={
-                    shownStreaming &&
-                    !pendingPrompt &&
-                    !pendingUserQuestion &&
-                    !pendingPicker &&
-                    !pendingConfigEditor &&
-                    !pendingKeyPrompt
-                }
-                committedCount={committedCount}
-                verbose={verbose}
-            />
+        <Screen
+            rows={Math.max(1, termRows - 1)}
+            paneRef={paneRef}
+            pane={
+                showHome ? (
+                    <Home
+                        version={pkg.version}
+                        username={homeUsername}
+                        cwd={prettyCwd()}
+                        providerId={providerId}
+                        model={modelLabel}
+                        recents={homeRecents}
+                        recentsLoaded={homeRecentsLoaded}
+                        tip={homeTip}
+                        inputEmpty={currentInput.length === 0}
+                        onResume={(id) => {
+                            void loadSession(id).catch((e) => {
+                                setError(
+                                    `resume failed: ${e instanceof Error ? e.message : String(e)}`,
+                                );
+                            });
+                        }}
+                    />
+                ) : (
+                    <Chat
+                        // Lines cut to the width read it while rendering, so a
+                        // new width draws everything afresh.
+                        key={termCols}
+                        columns={termCols}
+                        paneRows={paneRows}
+                        items={shownItems}
+                        streamingText={viewed ? viewedTranscript.streamingText : streamingText}
+                        streamingContinues={
+                            viewed ? viewedTranscript.streamingContinues : streamingContinues
+                        }
+                        streaming={
+                            shownStreaming &&
+                            !pendingPrompt &&
+                            !pendingUserQuestion &&
+                            !pendingPicker &&
+                            !pendingConfigEditor &&
+                            !pendingKeyPrompt
+                        }
+                        verbose={verbose}
+                        jumpToken={jumpToken}
+                    />
+                )
+            }
+        >
             <>
                 {error !== null && (
                     <Box marginBottom={1}>
@@ -2619,6 +2569,6 @@ export const App = ({
                     onFocusBack={() => setListFocused(false)}
                 />
             )}
-        </LiveRegion>
+        </Screen>
     );
 };

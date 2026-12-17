@@ -1,6 +1,16 @@
-import { Box, Static, Text, useStdout } from "ink";
-import { memo, useMemo, useRef } from "react";
+import { Box, Text, useInput, useStdout } from "ink";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { onWheel } from "../ui/screen.ts";
 import { ChatBanner } from "./chatBanner.tsx";
+import { messageRows } from "./markdownBlocks.ts";
+import {
+    AT_BOTTOM,
+    maxOffset,
+    resolveOffset,
+    type Scroll,
+    transcriptWindow,
+    unitHeight,
+} from "./transcriptWindow.ts";
 import type { ChatItem } from "./chatItems.ts";
 import { ContextPanel } from "./contextPanel.tsx";
 import { AssistantLine, MessageView } from "./message.tsx";
@@ -10,34 +20,28 @@ import { currentEntry, liveRunLine, runSummary } from "./runSummary.ts";
 import { clipLine, RunningLead, ToolCallView, type ToolCallEntry } from "./toolCall.tsx";
 import { cutEnd } from "../ui/textWidth.ts";
 import { formatThought } from "./toolSummary.ts";
-import {
-    blankBefore,
-    endsWithBlank,
-    extendCommitted,
-    groupItems,
-    NO_COMMITTED_UNITS,
-    type CommittedUnits,
-    type RenderUnit,
-} from "./transcriptLayout.ts";
+import { blankBefore, endsWithBlank, groupItems, type RenderUnit } from "./transcriptLayout.ts";
 import { theme } from "../ui/theme.ts";
 
-export { computeDynamicStart, itemKey } from "./transcriptLayout.ts";
+export { itemKey } from "./transcriptLayout.ts";
 export { type ChatItem, newChatItemId } from "./chatItems.ts";
 
 interface ChatProps {
     readonly items: readonly ChatItem[];
     readonly streamingText: string;
-    // True once an earlier paragraph of the reply being streamed is in
-    // scrollback, so the rest continues it without a second bullet.
+    // True once an earlier paragraph of the reply being streamed is an item,
+    // so the rest continues it without a second bullet.
     readonly streamingContinues: boolean;
     readonly streaming: boolean;
-    // Index up to which `items` are eligible for Static (scrollback) commit.
-    // Advanced by App as runs end; never shrunk except on rotateSession.
-    // Holds back a run still in progress so later routine calls can join it.
-    readonly committedCount: number;
     // Toggled with Ctrl+O: expands runs into their calls and shows full tool results.
-    // App repaints scrollback when it flips, so committed items honour it too.
     readonly verbose: boolean;
+    // Changed by App when the view should return to the newest output: a
+    // prompt sent, another conversation opened, a session switched.
+    readonly jumpToken: number;
+    // The terminal's width and the rows the pane got, as props so a resize or
+    // a taller input re-renders this memoized view.
+    readonly columns: number;
+    readonly paneRows: number;
 }
 
 interface RenderItemProps {
@@ -104,8 +108,7 @@ interface RunViewProps {
 const RUN_HINT = " · ctrl+o";
 
 // A run in progress shows the call being made, live; once nothing in it is
-// running it is the summary. Only a run with nothing running can be committed
-// (computeDynamicStart), so the summary is all scrollback ever holds.
+// running it is the summary.
 const RunView = memo(({ entries, thoughtMs }: RunViewProps) => {
     const { stdout } = useStdout();
     const cols = stdout?.columns ?? 80;
@@ -174,99 +177,137 @@ const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
     </Box>
 );
 
+// The current step's state lives at the end of the transcript; scanning back to
+// the last message is enough, and keeps a call abandoned long ago from
+// silencing the spinner.
+const tailState = (items: readonly ChatItem[]) => {
+    let runningTool = false;
+    let liveThinking = false;
+    for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i]!;
+        if (item.kind === "message") break;
+        if (item.kind === "toolCall" && item.entry.status === "running") runningTool = true;
+        if (item.kind === "thinking" && item.status === "live") liveThinking = true;
+    }
+    return { runningTool, liveThinking };
+};
+
+const WHEEL_ROWS = 3;
+
 const ChatInner = ({
     items,
     streamingText,
     streamingContinues,
     streaming,
-    committedCount,
     verbose,
+    jumpToken,
+    columns: cols,
+    paneRows,
 }: ChatProps) => {
-    // Stable commit boundary: items[0..committedCount) are eligible for Ink's
-    // <Static> (scrollback). Static is append-only — re-rendering a previously
-    // rendered item is a no-op — so we hold the boundary back until the
-    // run it belongs to ends. That lets consecutive routine calls keep
-    // merging into one run as they arrive without breaking Static's invariant.
-    //
-    // A keystroke re-renders App (the input buffer is App state) but leaves
-    // items/committedCount referentially identical, so the grouping is memoized
-    // on exactly those inputs: recomputing groupItems over the whole committed
-    // transcript on every keypress was O(transcript) wasted work per character,
-    // and it handed <Static> and the memoized item views fresh identities each
-    // time, defeating their bail-out. Stable inputs → stable units → the slow
-    // per-frame redraw that made long transcripts flicker goes away.
-    const committedRef = useRef<CommittedUnits>(NO_COMMITTED_UNITS);
-    const committedUnits = useMemo(() => {
-        committedRef.current = extendCommitted(
-            committedRef.current,
-            items,
-            committedCount,
-            verbose,
-        );
-        return committedRef.current.units;
-    }, [items, committedCount, verbose]);
-    const dynamicUnits = useMemo(
-        () => groupItems(items.slice(committedCount), verbose),
-        [items, committedCount, verbose],
-    );
-    const dynamicItems = useMemo(() => items.slice(committedCount), [items, committedCount]);
+    // A keystroke re-renders App but leaves `items` referentially identical, so
+    // the grouping is memoized on it rather than redone per character.
+    const units = useMemo(() => groupItems(items, verbose), [items, verbose]);
+    const { runningTool, liveThinking } = useMemo(() => tailState(items), [items]);
 
-    // While a tool is mid-execution, its own running indicator (and progress
-    // panel for Task) signals liveness — the generic Thinking spinner becomes
-    // misleading and visually competes with the tool entry.
-    const hasRunningTool = dynamicItems.some(
-        (item) => item.kind === "toolCall" && item.entry.status === "running",
-    );
-    const hasLiveThinking = dynamicItems.some(
-        (item) => item.kind === "thinking" && item.status === "live",
-    );
-
-    const lastCommitted = committedUnits[committedUnits.length - 1];
-    const lastUnit = dynamicUnits[dynamicUnits.length - 1] ?? lastCommitted;
-    const showStreamingText = streaming && !hasRunningTool && streamingText.length > 0;
-    const showThinking = streaming && !hasRunningTool && !showStreamingText && !hasLiveThinking;
+    // While a tool is mid-execution, its own running indicator signals
+    // liveness — the generic Thinking spinner would compete with it.
+    const lastUnit = units[units.length - 1];
+    const showStreamingText = streaming && !runningTool && streamingText.length > 0;
+    const showThinking = streaming && !runningTool && !showStreamingText && !liveThinking;
     const afterTool = lastUnit !== undefined && !endsWithBlank(lastUnit);
+    const tailRows = showStreamingText
+        ? messageRows(streamingText, cols) + 1 + (afterTool ? 1 : 0)
+        : showThinking
+          ? 2
+          : afterTool
+            ? 1
+            : 0;
+
+    const unitRows = useMemo(
+        () => units.map((unit, i) => unitHeight(unit, units[i - 1], cols, verbose)),
+        [units, cols, verbose],
+    );
+    const heights = [...unitRows, tailRows];
+    const total = heights.reduce((sum, h) => sum + h, 0);
+
+    const [scroll, setScroll] = useState<Scroll>(AT_BOTTOM);
+    const offset = resolveOffset(scroll, total, paneRows);
+    const live = useRef({ offset, total, paneRows });
+    live.current = { offset, total, paneRows };
+
+    const scrollBy = (rows: number): void => {
+        const now = live.current;
+        const next = Math.min(maxOffset(now.total, now.paneRows), Math.max(0, now.offset + rows));
+        setScroll(next === 0 ? AT_BOTTOM : { offset: next, total: now.total });
+    };
+
+    // A transcript that shrank (a think folded, the spinner gone) clamps the
+    // offset; store the clamped one, or the old anchor would scroll the view
+    // up again on its own once the transcript grows back past it.
+    useEffect(() => {
+        if (scroll.offset === 0) return;
+        if (offset === 0) setScroll(AT_BOTTOM);
+        else if (offset !== scroll.offset + total - scroll.total) setScroll({ offset, total });
+    });
+    useEffect(() => setScroll(AT_BOTTOM), [jumpToken]);
+    useEffect(
+        () => onWheel((direction) => scrollBy(direction === "up" ? WHEEL_ROWS : -WHEEL_ROWS)),
+        [],
+    );
+    useInput((_input, key) => {
+        const page = Math.max(1, live.current.paneRows - 2);
+        if (key.pageUp) scrollBy(page);
+        if (key.pageDown) scrollBy(-page);
+    });
+
+    const { start, end, shift } = transcriptWindow(heights, offset, paneRows);
+    const visible = units.slice(start, Math.min(end, units.length));
+    const showTail = end > units.length;
 
     return (
-        <>
-            <Static items={committedUnits as RenderUnit[]}>
-                {(unit, index) => (
-                    <Box key={unit.key}>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Box
+                flexDirection="column"
+                flexGrow={1}
+                flexShrink={1}
+                overflowY="hidden"
+                justifyContent="flex-end"
+            >
+                <Box flexDirection="column" flexShrink={0} marginBottom={-shift}>
+                    {visible.map((unit, i) => (
                         <RenderUnitView
+                            key={unit.key}
                             unit={unit}
-                            prev={committedUnits[index - 1]}
+                            prev={units[start + i - 1]}
                             expanded={verbose}
                         />
-                    </Box>
-                )}
-            </Static>
-            <Box flexDirection="column">
-                {dynamicUnits.map((unit, i) => (
-                    <RenderUnitView
-                        key={unit.key}
-                        unit={unit}
-                        prev={i === 0 ? lastCommitted : dynamicUnits[i - 1]}
-                        expanded={verbose}
-                    />
-                ))}
-                {showStreamingText ? (
-                    <Box marginTop={afterTool ? 1 : 0}>
-                        <AssistantLine content={streamingText} continues={streamingContinues} />
-                    </Box>
-                ) : showThinking ? (
-                    <Thinking />
-                ) : (
-                    afterTool && <Text> </Text>
-                )}
+                    ))}
+                    {showTail &&
+                        (showStreamingText ? (
+                            <Box marginTop={afterTool ? 1 : 0}>
+                                <AssistantLine
+                                    content={streamingText}
+                                    continues={streamingContinues}
+                                />
+                            </Box>
+                        ) : showThinking ? (
+                            <Thinking />
+                        ) : (
+                            afterTool && <Text> </Text>
+                        ))}
+                </Box>
             </Box>
-        </>
+            {offset > 0 && (
+                <Text dimColor>
+                    ↓ {offset} more row{offset === 1 ? "" : "s"} below · PgDn or scroll down
+                </Text>
+            )}
+        </Box>
     );
 };
 
 // Wrapped so a keystroke that only changes App's input buffer — leaving Chat's
-// props (items, committedCount, streamingText, streaming, verbose) referentially
-// unchanged — skips this subtree entirely instead of re-running the grouping and
-// reconciling the whole committed transcript. Props are all stable references
-// from App's useState, so the default shallow compare bails out correctly.
+// props referentially unchanged — skips this subtree entirely instead of
+// re-running the grouping and reconciling the whole transcript.
 export const Chat = memo(ChatInner);
 Chat.displayName = "Chat";

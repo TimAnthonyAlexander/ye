@@ -15,6 +15,7 @@ import { getProjectId } from "./storage/index.ts";
 import { resolveProjectRoot } from "./storage/project.ts";
 import { startMcp } from "./mcp/index.ts";
 import { AnimationClockProvider } from "./ui/clock.ts";
+import { enterFullscreen, inkStdout, leaveFullscreen, restoreOnCrash } from "./ui/screen.ts";
 import { refreshUpdateStatus } from "./update/check.ts";
 import { cleanupWindowsOldBinary, runSelfUpdate, UpdateError } from "./update/install.ts";
 import { CURRENT_VERSION } from "./update/version.ts";
@@ -49,6 +50,7 @@ const abort = async (
     message: string,
     stderrText: string = message,
 ): Promise<never> => {
+    leaveFullscreen();
     writeErr(`${stderrText}\n`);
     await writeSummary(format, errorSummary(message, { durationMs: Date.now() - startedAt }));
     process.exit(1);
@@ -122,6 +124,8 @@ const main = async (): Promise<void> => {
         }
         // Background update check — fire-and-forget; status surfaces in StatusBar.
         void refreshUpdateStatus().catch(() => undefined);
+        enterFullscreen();
+        restoreOnCrash();
         // App owns Ctrl+C handling: clear input → abort stream → no-op.
         const { waitUntilExit } = render(
             <AnimationClockProvider>
@@ -137,10 +141,14 @@ const main = async (): Promise<void> => {
                     modeOnStart={flags.mode}
                 />
             </AnimationClockProvider>,
-            { exitOnCtrlC: false },
+            { exitOnCtrlC: false, stdout: inkStdout() },
         );
         await waitUntilExit();
+        leaveFullscreen();
     } catch (error) {
+        // Back on the main screen first, or the error is printed on the
+        // alternate screen and thrown away with it.
+        leaveFullscreen();
         if (error instanceof ConfigValidationError) {
             await abort(format, error.message);
         }

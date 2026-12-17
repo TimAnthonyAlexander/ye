@@ -94,6 +94,28 @@ export const clipLine = (line: string): string =>
         ? takeCells(line, MAX_PROGRESS_LINE_WIDTH) + "…"
         : line;
 
+const wrappedRows = (text: string, indent: number, cols: number): number =>
+    Math.max(1, Math.ceil((indent + cellWidth(text)) / Math.max(1, cols)));
+
+// How many rows ToolCallView draws for `entry` at `cols`, for the transcript
+// window. Mirrors the render below row for row.
+export const toolCallRows = (entry: ToolCallEntry, cols: number, verbose: boolean): number => {
+    let rows = 1;
+    if (entry.status === "running") {
+        for (const line of entry.progress ?? [])
+            rows += wrappedRows(`↳ ${clipLine(line)}`, 2, cols);
+    }
+    const failed = entry.result !== undefined && !entry.result.ok;
+    const diff =
+        entry.name === "Edit" && entry.status !== "error" ? editDiff(entry.args, verbose) : null;
+    if (diff !== null && !failed) rows += diff.segments.length + (diff.hidden > 0 ? 1 : 0);
+    if (!verbose && failed) rows += 1;
+    if (verbose) {
+        for (const line of expandedResultLines(entry.result)) rows += wrappedRows(line, 2, cols);
+    }
+    return rows;
+};
+
 interface Glyph {
     readonly ch: string;
     readonly color: string | undefined;

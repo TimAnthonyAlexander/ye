@@ -5,7 +5,12 @@ const KEYS: readonly (readonly [string, string])[] = [
     ["Shift+Enter", "insert a newline"],
     ["Tab", "accept a file mention, complete a command, accept a suggestion"],
     ["Esc", "dismiss the mention picker or the suggestion"],
-    ["↑ / ↓", "walk prompt history (↓ also opens the background task tabs)"],
+    [
+        "↑ / ↓",
+        "move between the draft's rows, then prompt history; ↓ past it enters the agent list",
+    ],
+    ["PgUp / PgDn", "scroll the transcript (the mouse wheel too)"],
+    ["Shift+drag", "select text while Ye has the mouse"],
     ["Shift+Tab", "cycle permission mode (NORMAL → AUTO → PLAN)"],
     ["Ctrl+C", "cancel search, then clear input, then abort the reply — never exits"],
     ["Ctrl+O", "verbose output: expanded tool groups, full tool results"],

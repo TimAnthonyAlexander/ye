@@ -15,8 +15,10 @@ const chat = (items: readonly ChatItem[], columns = 80, verbose = false): string
                 streamingText=""
                 streamingContinues={false}
                 streaming={false}
-                committedCount={items.length}
                 verbose={verbose}
+                jumpToken={0}
+                columns={columns}
+                paneRows={200}
             />,
             columns,
         ),
@@ -145,8 +147,10 @@ describe("Chat runs", () => {
                     streamingText=""
                     streamingContinues={false}
                     streaming={true}
-                    committedCount={0}
                     verbose={false}
+                    jumpToken={0}
+                    columns={80}
+                    paneRows={200}
                 />,
                 80,
             ),

@@ -186,10 +186,9 @@ export class TranscriptBuilder {
         });
     }
 
-    // Streamed text becomes an item only at the genuine end of a text block —
-    // a tool call or turn.end — never on a timer: an assistant message is
-    // committed to <Static> the moment it is an item, and <Static> cannot
-    // redraw a half-written row.
+    // Streamed text becomes an item only at the genuine end of a text block — a
+    // tool call or turn.end — or a finished paragraph at a time below, never on
+    // a timer, which would cut a reply mid-sentence into two items.
     private commitText(): void {
         this.cancelTextFlush();
         if (this.text.length === 0 && !this.blockCommitted) return;
@@ -202,9 +201,8 @@ export class TranscriptBuilder {
     }
 
     // Paragraphs above the last blank line can no longer change, so they become
-    // items as they finish. Held back until the block ends, a long reply grew
-    // the live region past the terminal height, and Ink's fallback for that
-    // case left a stale copy of it above the real one.
+    // items as they finish: measured once and cached, instead of the whole reply
+    // being re-wrapped on every streamed token.
     private commitFinishedParagraphs(): void {
         const { done, rest } = splitFinished(this.text);
         if (done.length === 0) return;
