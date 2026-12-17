@@ -97,6 +97,6 @@ describe("wrapRuns", () => {
 describe("messageRows", () => {
     test("counts a table's drawn lines", () => {
         const table = layoutTable(tableOf(TABLE), 78)!;
-        expect(messageRows(TABLE, 80)).toBe(table.length);
+        expect(messageRows(TABLE, 78)).toBe(table.length);
     });
 });

@@ -1,6 +1,7 @@
 import { cellWidth } from "../ui/textWidth.ts";
 import type { ChatItem } from "./chatItems.ts";
 import { messageRows } from "./markdownBlocks.ts";
+import { REPLY_INDENT } from "./message.tsx";
 import { PANEL_CHROME_COLS, PANEL_CHROME_ROWS } from "./panel.tsx";
 import { toolCallRows } from "./toolCall.tsx";
 import { expandedTextLines } from "./toolResult.ts";
@@ -21,7 +22,7 @@ const itemRows = (item: ChatItem, cols: number, verbose: boolean): number => {
         case "message":
             return item.role === "user"
                 ? textRows(item.content, cols - PANEL_CHROME_COLS) + PANEL_CHROME_ROWS + 1
-                : messageRows(item.content, cols) + 1;
+                : messageRows(item.content, cols - REPLY_INDENT) + 1;
         case "system":
             return textRows(item.content, cols) + 1;
         case "toolCall":

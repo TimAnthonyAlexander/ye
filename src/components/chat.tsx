@@ -13,7 +13,7 @@ import {
 } from "./transcriptWindow.ts";
 import type { ChatItem } from "./chatItems.ts";
 import { ContextPanel } from "./contextPanel.tsx";
-import { AssistantLine, MessageView } from "./message.tsx";
+import { AssistantLine, MessageView, REPLY_INDENT } from "./message.tsx";
 import { Thinking } from "./thinking.tsx";
 import { ThinkingDone, ThinkingLive } from "./thinkingBlock.tsx";
 import { currentEntry, liveRunLine, runSummary } from "./runSummary.ts";
@@ -217,7 +217,7 @@ const ChatInner = ({
     const showThinking = streaming && !runningTool && !showStreamingText && !liveThinking;
     const afterTool = lastUnit !== undefined && !endsWithBlank(lastUnit);
     const tailRows = showStreamingText
-        ? messageRows(streamingText, cols) + 1 + (afterTool ? 1 : 0)
+        ? messageRows(streamingText, cols - REPLY_INDENT) + 1 + (afterTool ? 1 : 0)
         : showThinking
           ? 2
           : afterTool

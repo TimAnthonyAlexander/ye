@@ -264,7 +264,7 @@ export const messageRows = (content: string, cols: number): number => {
     let rows = 0;
     for (const block of splitBlocks(content)) {
         const text = block.kind === "text" ? block.text : block.table.source;
-        const table = block.kind === "table" ? layoutTable(block.table, cols - 2) : null;
+        const table = block.kind === "table" ? layoutTable(block.table, cols) : null;
         if (table !== null) {
             rows += table.length;
             continue;

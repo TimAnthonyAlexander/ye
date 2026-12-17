@@ -19,6 +19,10 @@ const UserBubble = ({ content }: { content: string }) => (
     </Panel>
 );
 
+// A reply hangs off the gutter its bullet sits in, so wrapped lines keep the
+// left edge the text in a message panel has.
+export const REPLY_INDENT = 2;
+
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.
 // A reply becomes items a paragraph at a time; every piece after the
@@ -31,38 +35,23 @@ export const AssistantLine = ({
     continues?: boolean;
 }) => {
     const { stdout } = useStdout();
-    const cols = columnsOf(stdout);
-    const blocks = splitBlocks(content);
-    const bullet = <Text color={theme.success}>{"● "}</Text>;
-    if (!blocks.some((b) => b.kind === "table")) {
-        return (
-            <Box marginBottom={1}>
-                <Text>
-                    {!continues && bullet}
-                    <InlineMarkdown content={content} />
-                </Text>
-            </Box>
-        );
-    }
+    const width = columnsOf(stdout) - REPLY_INDENT;
     return (
-        <Box marginBottom={1} flexDirection="column">
-            {blocks.map((block, i) => {
-                const lead = i === 0 && !continues;
-                if (block.kind === "text") {
-                    return (
+        <Box marginBottom={1}>
+            <Box width={REPLY_INDENT} flexShrink={0}>
+                {!continues && <Text color={theme.success}>●</Text>}
+            </Box>
+            <Box flexDirection="column" width={width}>
+                {splitBlocks(content).map((block, i) =>
+                    block.kind === "text" ? (
                         <Text key={i}>
-                            {lead && bullet}
                             <InlineMarkdown content={block.text} />
                         </Text>
-                    );
-                }
-                return (
-                    <Box key={i}>
-                        {lead && bullet}
-                        <MarkdownTable table={block.table} width={cols - 2} />
-                    </Box>
-                );
-            })}
+                    ) : (
+                        <MarkdownTable key={i} table={block.table} width={width} />
+                    ),
+                )}
+            </Box>
         </Box>
     );
 };
