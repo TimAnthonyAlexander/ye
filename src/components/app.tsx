@@ -455,6 +455,8 @@ export const App = ({
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
     const bgWakeupRef = useRef<AbortController | null>(null);
+    const chainsRef = useRef(new Set<Promise<void>>());
+    const stoppingChainRef = useRef(false);
     const idleCompactRef = useRef<AbortController | null>(null);
     const chatInputRef = useRef<ChatInputHandle | null>(null);
     const imageDraftRef = useRef<ImageDraft>(newImageDraft());
@@ -929,9 +931,27 @@ export const App = ({
         });
     };
 
+    // A chain left running would keep writing to the session being replaced
+    // (which then throws "session closed") and into the history the new one
+    // starts from.
+    const stopChain = async (): Promise<void> => {
+        queueRef.current = [];
+        syncQueueDisplay();
+        stoppingChainRef.current = true;
+        try {
+            abortRef.current?.abort();
+            await Promise.allSettled([...chainsRef.current]);
+        } finally {
+            stoppingChainRef.current = false;
+        }
+        bgWakeupRef.current?.abort();
+        bgWakeupRef.current = null;
+    };
+
     const rotateSession = async (): Promise<void> => {
         const state = stateRef.current;
         if (!state) return;
+        await stopChain();
         const oldSession = sessionRef.current;
         const newSession = await openSession(state.projectId);
         sessionRef.current = newSession;
@@ -1044,6 +1064,7 @@ export const App = ({
         if (!summary) throw new Error(`session not found: ${sessionId}`);
 
         const replayed = await replaySessionFile(summary.path);
+        await stopChain();
         const newSession = await openExistingSession(state.projectId, sessionId);
         const oldSession = sessionRef.current;
         sessionRef.current = newSession;
@@ -1133,6 +1154,7 @@ export const App = ({
         const target = replayed.prompts[ordinal];
         if (!target) return false;
 
+        await stopChain();
         await rewindToTurn(state.projectId, state.sessionId, target.firstTurnGlobalIdx);
         await session.appendEvent({
             type: "rewind",
@@ -1840,7 +1862,17 @@ export const App = ({
         }
     });
 
-    const sendNow = async (text: string, images: readonly ImageRef[] = []): Promise<void> => {
+    const sendNow = (text: string, images: readonly ImageRef[] = []): Promise<void> => {
+        const chain = runChain(text, images);
+        chainsRef.current.add(chain);
+        const forget = (): void => {
+            chainsRef.current.delete(chain);
+        };
+        chain.then(forget, forget);
+        return chain;
+    };
+
+    const runChain = async (text: string, images: readonly ImageRef[]): Promise<void> => {
         idleCompactRef.current?.abort();
         dispatchSuggestion({ type: "send" });
         if (chainStartRef.current === null) {
@@ -2079,6 +2111,8 @@ export const App = ({
     const armBackgroundWakeup = async (): Promise<void> => {
         const s = stateRef.current;
         if (!s || bgWakeupRef.current !== null || streamingRef.current) return;
+        // The session is about to be replaced; its caller re-arms for the new one.
+        if (stoppingChainRef.current) return;
         const sessionId = s.sessionId;
         if (!anyBackgroundRunning(sessionId)) return;
         const ctrl = new AbortController();
