@@ -19,13 +19,13 @@
         "check": "bun run typecheck && bun run format:check && bun run test"
     },
     "dependencies": {
-        "ink": "^5.1.0",
-        "react": "^18.3.1",
+        "ink": "^8.0.0",
+        "react": "^19.3.1",
         "turndown": "^7.2.0"
     },
     "devDependencies": {
         "@types/bun": "^1.1.13",
-        "@types/react": "^18.3.12",
+        "@types/react": "^19.3.4",
         "@types/turndown": "^5.0.5",
         "prettier": "^3.3.3",
         "typescript": "^5.6.3"

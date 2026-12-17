@@ -62,10 +62,10 @@ export const advanceClock = (): void => emit();
 
 const ClockContext = createContext<number | null>(null);
 
-// Ink 5 renders in React's legacy mode, where every setState outside an event
-// handler commits on its own. One hook per animated component would mean one
-// commit and one Yoga layout per component per tick; a single provider whose
-// value is the time means one commit per tick, however many spinners run.
+// One provider whose value is the time means one state update and one commit
+// per tick, however many spinners run. Under React 18's legacy mode a hook per
+// component meant a commit and a Yoga layout per component per tick; React 19
+// batches those, but they would still be N subscriptions doing one job.
 export const AnimationClockProvider = ({ children }: { readonly children: ReactNode }) => {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => onClockTick(setNow), []);

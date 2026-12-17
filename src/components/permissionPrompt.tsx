@@ -7,6 +7,7 @@ import {
 import { prettyPath } from "../ui/path.ts";
 import { cellWidth } from "../ui/textWidth.ts";
 import { theme } from "../ui/theme.ts";
+import { columnsOf, rowsOf } from "../ui/tty.ts";
 
 interface PermissionPromptProps {
     readonly payload: PermissionPromptPayload;
@@ -94,8 +95,8 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
         const planText = (payload.toolCall.args as { plan?: string } | null)?.plan ?? "";
         const planDisplay = fitPlan(
             planText,
-            (stdout?.columns ?? 80) - 4,
-            Math.max(3, (stdout?.rows ?? 24) - PLAN_CHROME_ROWS),
+            columnsOf(stdout) - 4,
+            Math.max(3, rowsOf(stdout) - PLAN_CHROME_ROWS),
         );
         return (
             <Box

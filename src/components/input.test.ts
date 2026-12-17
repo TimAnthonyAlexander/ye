@@ -1,7 +1,7 @@
 /**
  * Tests for input.tsx pure logic.
  *
- * Ink 5 renders to terminal output and does not ship a headless test renderer.
+ * Ink does not ship a headless test renderer.
  * We test the exported pure functions directly using Bun's built-in test runner.
  */
 
@@ -14,10 +14,23 @@ import {
     lineEnd,
     lineStart,
     moveVertical,
+    nextCodePoint,
     nextWordStart,
     normalizePaste,
     prevWordStart,
 } from "./input.tsx";
+
+describe("nextCodePoint", () => {
+    test("steps over one code unit", () => {
+        expect(nextCodePoint("abc", 1)).toBe(2);
+    });
+    test("steps over a whole surrogate pair", () => {
+        expect(nextCodePoint("a😂b", 1)).toBe(3);
+    });
+    test("stays at the end", () => {
+        expect(nextCodePoint("ab", 2)).toBe(2);
+    });
+});
 
 describe("normalizePaste", () => {
     test("converts CRLF to LF", () => {

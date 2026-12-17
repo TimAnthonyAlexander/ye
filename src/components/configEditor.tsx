@@ -1,5 +1,5 @@
-import { Box, Text, useInput, useStdout } from "ink";
-import { useEffect, useRef, useState } from "react";
+import { Box, Text, useInput, useWindowSize } from "ink";
+import { useRef, useState } from "react";
 import { editFor, type ConfigEdit } from "../config/edit.ts";
 import {
     adjust,
@@ -53,16 +53,7 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
     const [editing, setEditing] = useState<Editing | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
 
-    const { stdout } = useStdout();
-    const [columns, setColumns] = useState(stdout?.columns ?? 80);
-    useEffect(() => {
-        if (!stdout) return;
-        const onResize = (): void => setColumns(stdout.columns ?? 80);
-        stdout.on("resize", onResize);
-        return () => {
-            stdout.off("resize", onResize);
-        };
-    }, [stdout]);
+    const { columns } = useWindowSize();
 
     const labelWidth =
         rows.reduce((width, row) => {

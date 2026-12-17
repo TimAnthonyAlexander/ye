@@ -4,6 +4,7 @@ import type { Message } from "../providers/index.ts";
 import { InlineMarkdown, MarkdownTable } from "./markdown.tsx";
 import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
+import { columnsOf } from "../ui/tty.ts";
 
 interface MessageViewProps {
     readonly message: Message;
@@ -42,7 +43,7 @@ const wrapForBubble = (content: string, inner: number): readonly BubbleLine[] =>
 
 const UserBubble = ({ content }: { content: string }) => {
     const { stdout } = useStdout();
-    const cols = stdout?.columns ?? 80;
+    const cols = columnsOf(stdout);
     // No outer padding — content spans full terminal width.
     const inner = Math.max(1, cols);
     const firstCap = Math.max(1, inner - 2);
@@ -72,7 +73,7 @@ export const AssistantLine = ({
     continues?: boolean;
 }) => {
     const { stdout } = useStdout();
-    const cols = stdout?.columns ?? 80;
+    const cols = columnsOf(stdout);
     const blocks = splitBlocks(content);
     const bullet = <Text color={theme.success}>{"● "}</Text>;
     if (!blocks.some((b) => b.kind === "table")) {

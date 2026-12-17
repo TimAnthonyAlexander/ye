@@ -12,10 +12,8 @@ const SHIFT_TAB = "\x1b[Z";
 const NEWLINE = "\n";
 const LEGACY_OPTION_ENTER = "\x1b\r";
 
-// Option+Backspace becomes Ctrl+W (delete the word before the cursor). Ink 5
-// parses the macOS Backspace byte (DEL) as `delete`, so ESC DEL arrived as
-// meta+delete, which the input treats as delete-word-*forward*: at the end of
-// a line it deleted nothing, mid-line the wrong word.
+// Option+Backspace becomes Ctrl+W (delete the word before the cursor), one
+// spelling for every terminal's variant of it.
 const KILL_WORD_BACK = "\x17";
 // What a terminal without the kitty protocol sends for Option+Backspace.
 const LEGACY_OPTION_BACKSPACE = "\x1b\x7f";

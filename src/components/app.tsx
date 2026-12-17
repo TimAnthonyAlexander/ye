@@ -182,6 +182,7 @@ import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from 
 import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
 import { theme } from "../ui/theme.ts";
+import { columnsOf, rowsOf, ttyStdin } from "../ui/tty.ts";
 
 type QueuedSend =
     | {
@@ -575,19 +576,19 @@ export const App = ({
     // Same handoff Ctrl+G uses for $EDITOR: the callback runs synchronously so
     // Ink's event loop is blocked while the child owns the terminal.
     const suspendTty = <T,>(fn: () => T): T => {
-        const tty = stdin.isTTY === true;
+        const tty = ttyStdin(stdin);
         if (isRawModeSupported) setRawMode(false);
-        if (tty) stdin.setRawMode(false);
+        tty?.setRawMode(false);
         try {
             return onMainScreen(fn);
         } finally {
-            if (tty) stdin.setRawMode(true);
+            tty?.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
         }
     };
 
-    const [termCols, setTermCols] = useState(stdout?.columns ?? 80);
-    const [termRows, setTermRows] = useState(stdout?.rows ?? 24);
+    const [termCols, setTermCols] = useState(columnsOf(stdout));
+    const [termRows, setTermRows] = useState(rowsOf(stdout));
     // Rows the transcript pane got, measured after each frame: the bottom
     // grows with a multi-row draft, a prompt or the agent list.
     const paneRef = useRef<DOMElement | null>(null);
@@ -601,8 +602,8 @@ export const App = ({
         if (!stdout) return;
         let timer: ReturnType<typeof setTimeout> | null = null;
         const onResize = (): void => {
-            setTermCols(stdout.columns ?? 80);
-            setTermRows(stdout.rows ?? 24);
+            setTermCols(columnsOf(stdout));
+            setTermRows(rowsOf(stdout));
             if (timer) clearTimeout(timer);
             // Rows the terminal rewrapped at the new width are not where Ink's
             // last frame put them, so the next frame is drawn on a blank screen.

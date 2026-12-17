@@ -83,23 +83,17 @@ export const frameOf = (chunk: string): string | null => {
 // What Ink is given as stdout: process.stdout, with every frame recorded.
 export const inkStdout = (): NodeJS.WriteStream => {
     const out = process.stdout;
-    return {
-        get columns() {
-            return out.columns;
+    const write = (chunk: string, callback?: (error?: Error | null) => void): boolean => {
+        lastFrame = frameOf(chunk) ?? lastFrame;
+        return out.write(chunk, callback);
+    };
+    return new Proxy(out, {
+        get(target, prop) {
+            if (prop === "write") return write;
+            const value: unknown = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
         },
-        get rows() {
-            return out.rows;
-        },
-        isTTY: out.isTTY,
-        write: (chunk: string) => {
-            lastFrame = frameOf(chunk) ?? lastFrame;
-            return out.write(chunk);
-        },
-        on: (event: string, listener: (...args: unknown[]) => void) => out.on(event, listener),
-        off: (event: string, listener: (...args: unknown[]) => void) => out.off(event, listener),
-        removeListener: (event: string, listener: (...args: unknown[]) => void) =>
-            out.removeListener(event, listener),
-    } as unknown as NodeJS.WriteStream;
+    });
 };
 
 // Blank the screen and write the last frame again from the top, where Ink put

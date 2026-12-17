@@ -1,4 +1,4 @@
-import { Box, Text, useInput, useStdin, useStdout, type Key } from "ink";
+import { Box, Text, useInput, useStdin, useWindowSize, type Key } from "ink";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { findActiveMention } from "../mentions/index.ts";
 import { findActiveEmoji } from "../emoji/index.ts";
@@ -8,6 +8,7 @@ import { editInEditor } from "../ui/editor.ts";
 import { stripControls } from "../ui/keyChunks.ts";
 import { cycleMatch, highlightMatch, previewEntry, searchHistory } from "../ui/historySearch.ts";
 import { theme } from "../ui/theme.ts";
+import { ttyStdin } from "../ui/tty.ts";
 import { onMainScreen } from "../ui/screen.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
@@ -30,6 +31,13 @@ export const prevCodePoint = (s: string, cursor: number): number => {
     const cu = s.charCodeAt(cursor - 1);
     if (cu >= 0xdc00 && cu <= 0xdfff && cursor >= 2) return cursor - 2;
     return cursor - 1;
+};
+
+export const nextCodePoint = (s: string, cursor: number): number => {
+    if (cursor >= s.length) return s.length;
+    const cu = s.charCodeAt(cursor);
+    if (cu >= 0xd800 && cu <= 0xdbff && cursor + 2 <= s.length) return cursor + 2;
+    return cursor + 1;
 };
 
 export const prevWordStart = (value: string, cursor: number): number => {
@@ -359,16 +367,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // synchronous on purpose: it blocks Ink's event loop, so Ink can neither
     // steal the keystrokes meant for the editor nor paint a frame over it.
     const openEditor = (): void => {
-        const tty = stdin.isTTY === true;
+        const tty = ttyStdin(stdin);
         if (isRawModeSupported) setRawMode(false);
-        if (tty) stdin.setRawMode(false);
+        tty?.setRawMode(false);
         try {
             const edited = onMainScreen(() => editInEditor(valueRef.current));
             if (edited === null) return;
             exitHistoryNav();
             apply(edited, edited.length);
         } finally {
-            if (tty) stdin.setRawMode(true);
+            tty?.setRawMode(true);
             if (isRawModeSupported) setRawMode(true);
         }
     };
@@ -570,11 +578,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             return;
         }
 
-        // Ctrl/Meta + Backspace/Delete: delete word. Ctrl+Backspace and
-        // Option+Backspace never reach here as such: patch-stdin rewrites both
-        // (kitty, modifyOtherKeys and legacy ESC DEL) to Ctrl+W above, because
-        // Ink 5 parses the macOS Backspace byte as `delete`, which would land in
-        // the forward-delete branch below.
+        // Ctrl/Meta + Backspace/Delete: delete word. patch-stdin rewrites
+        // Ctrl+Backspace and Option+Backspace to Ctrl+W, handled above.
         if ((key.ctrl || key.meta) && key.backspace) {
             exitHistoryNav();
             const v = valueRef.current;
@@ -609,13 +614,21 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             return;
         }
 
-        if (key.backspace || key.delete) {
+        if (key.backspace) {
             const c = cursorRef.current;
             if (c === 0) return;
             exitHistoryNav();
             const v = valueRef.current;
             const prev = tagStartBefore(v, c) ?? prevCodePoint(v, c);
             apply(v.slice(0, prev) + v.slice(c), prev);
+            return;
+        }
+        if (key.delete) {
+            const v = valueRef.current;
+            const c = cursorRef.current;
+            if (c >= v.length) return;
+            exitHistoryNav();
+            apply(v.slice(0, c) + v.slice(nextCodePoint(v, c)), c);
             return;
         }
 
@@ -733,20 +746,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         }
     });
 
-    const { stdout } = useStdout();
-    // Track columns in state so a terminal resize triggers a re-render.
-    // useStdout returns the stream but doesn't subscribe to its `resize` event,
-    // so without this the cached `inner` width stays stale and visual-row
-    // chunking misaligns until the next keystroke forces a re-render.
-    const [columns, setColumns] = useState(stdout?.columns ?? 80);
-    useEffect(() => {
-        if (!stdout) return;
-        const onResize = (): void => setColumns(stdout.columns ?? 80);
-        stdout.on("resize", onResize);
-        return () => {
-            stdout.off("resize", onResize);
-        };
-    }, [stdout]);
+    const { columns } = useWindowSize();
     if (search) {
         const matches = searchHistory(history ?? [], search.query);
         return (

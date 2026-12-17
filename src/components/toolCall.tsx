@@ -5,6 +5,7 @@ import type { ToolResult } from "../tools/index.ts";
 import { frameAt, useAnimationTime } from "../ui/clock.ts";
 import { cellWidth, cutEnd, takeCells } from "../ui/textWidth.ts";
 import { colorDepth, theme } from "../ui/theme.ts";
+import { columnsOf } from "../ui/tty.ts";
 import { diffRows, hiddenRowsLabel } from "./diffRows.ts";
 import { computeEditDiff, type EditDiff } from "./editDiff.ts";
 import { FRAME_MS, FRAMES } from "./spinner.ts";
@@ -202,7 +203,7 @@ interface Props {
 
 export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
     const { stdout } = useStdout();
-    const cols = stdout?.columns ?? 80;
+    const cols = columnsOf(stdout);
     const final = finalGlyph(entry.status, entry.refusal);
     const failed = entry.result !== undefined && !entry.result.ok;
     const diff = useMemo(

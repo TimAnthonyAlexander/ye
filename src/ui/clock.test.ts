@@ -27,6 +27,8 @@ describe("clock lifetime", () => {
         const before = mounted.frame();
         await new Promise((r) => setTimeout(r, 5));
         advanceClock();
+        // React 19 commits a state update made outside an event a macrotask later.
+        await Bun.sleep(0);
         expect(mounted.frame()).not.toBe(before);
         mounted.unmount();
         await settle();

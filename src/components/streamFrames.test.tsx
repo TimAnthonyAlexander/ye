@@ -14,7 +14,8 @@ class FrameLog extends EventEmitter {
     readonly columns = 60;
     readonly frames: string[] = [];
     write(chunk: string): boolean {
-        this.frames.push(chunk.replace(ANSI, ""));
+        // Ink's unmount writes a bare newline and an empty drain write; neither is a frame.
+        if (chunk.trim().length > 0) this.frames.push(chunk.replace(ANSI, ""));
         return true;
     }
 }

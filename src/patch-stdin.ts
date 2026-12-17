@@ -10,7 +10,12 @@
 
 import { transform } from "./ui/csiRewrite.ts";
 import { splitKeys } from "./ui/keyChunks.ts";
-import { emitEmptyPaste, enableBracketedPaste, scanPastes } from "./ui/bracketedPaste.ts";
+import {
+    emitEmptyPaste,
+    enableBracketedPaste,
+    scanPastes,
+    wrapPaste,
+} from "./ui/bracketedPaste.ts";
 import { pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
 import { consumeMouse, restoreOnSignals, restoreTerminal } from "./ui/screen.ts";
 
@@ -44,7 +49,7 @@ process.stdin.read = function (size?: number) {
     if (paste.kind === "done") {
         buf = "";
         for (let i = 0; i < paste.emptyPastes; i++) emitEmptyPaste();
-        if (paste.output.length > 0) ready.push(paste.output);
+        if (paste.output.length > 0) ready.push(wrapPaste(paste.output));
         return next();
     }
 

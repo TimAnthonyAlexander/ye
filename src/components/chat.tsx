@@ -22,6 +22,7 @@ import { cutEnd } from "../ui/textWidth.ts";
 import { formatThought } from "./toolSummary.ts";
 import { blankBefore, endsWithBlank, groupItems, type RenderUnit } from "./transcriptLayout.ts";
 import { theme } from "../ui/theme.ts";
+import { columnsOf } from "../ui/tty.ts";
 
 export { itemKey } from "./transcriptLayout.ts";
 export { type ChatItem, newChatItemId } from "./chatItems.ts";
@@ -111,7 +112,7 @@ const RUN_HINT = " · ctrl+o";
 // running it is the summary.
 const RunView = memo(({ entries, thoughtMs }: RunViewProps) => {
     const { stdout } = useStdout();
-    const cols = stdout?.columns ?? 80;
+    const cols = columnsOf(stdout);
     const current = currentEntry(entries);
     if (current.status === "running") {
         const progress = current.progress ?? [];

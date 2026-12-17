@@ -34,6 +34,10 @@ export const scanPastes = (buf: string): PasteScan => {
     return { kind: "done", output: output + rest, emptyPastes };
 };
 
+// Ink splits a chunk at every escape sequence and backspace byte, except inside
+// paste markers, which it delivers as one input.
+export const wrapPaste = (text: string): string => `${START}${text}${END}`;
+
 const listeners = new Set<() => void>();
 
 export const onEmptyPaste = (listener: () => void): (() => void) => {

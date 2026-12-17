@@ -1,4 +1,4 @@
-import { Box, Text, useInput, useStdout } from "ink";
+import { Box, Text, useInput, useWindowSize } from "ink";
 import { memo, useEffect, useState } from "react";
 import { resolveTitle, type SessionSummary } from "../storage/index.ts";
 import { formatRelativeTime, RELATIVE_TIME_WIDTH } from "../ui/relativeTime.ts";
@@ -52,16 +52,7 @@ export const Home = memo(
         const [selectedIndex, setSelectedIndex] = useState(-1);
         const [showMore, setShowMore] = useState(false);
 
-        const { stdout } = useStdout();
-        const [columns, setColumns] = useState(stdout?.columns ?? 80);
-        useEffect(() => {
-            if (!stdout) return;
-            const onResize = (): void => setColumns(stdout.columns ?? 80);
-            stdout.on("resize", onResize);
-            return () => {
-                stdout.off("resize", onResize);
-            };
-        }, [stdout]);
+        const { columns } = useWindowSize();
 
         const visibleCount = Math.min(
             recents.length,
