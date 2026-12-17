@@ -16,6 +16,7 @@ export type Role =
     | "thinking"
     | "surface"
     | "surfaceRaised"
+    | "selection"
     | "codeBg"
     | "diffAddBg"
     | "diffDelBg"
@@ -50,6 +51,7 @@ const TRUECOLOR: Palette = {
     // and when it never does, panels are an accent bar with no fill.
     surface: undefined,
     surfaceRaised: undefined,
+    selection: undefined,
     codeBg: "#1a1a1a",
     diffAddBg: "#1f3326",
     diffDelBg: "#3a1f22",
@@ -78,6 +80,7 @@ const ANSI16: Palette = {
     thinking: "magenta",
     surface: undefined,
     surfaceRaised: undefined,
+    selection: undefined,
     codeBg: "black",
     diffAddBg: undefined,
     diffDelBg: undefined,
@@ -125,7 +128,8 @@ export const theme: Palette = active;
 // approximated, usually to the background itself, so only truecolor gets one.
 export const applyTerminalBackground = (bg: Rgb): void => {
     if (colorDepth !== "truecolor") return;
-    const { surface, surfaceRaised } = surfacesFor(bg);
+    const { surface, surfaceRaised, selection } = surfacesFor(bg);
     active.surface = surface;
     active.surfaceRaised = surfaceRaised;
+    active.selection = selection;
 };

@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from "ink";
 import { useMemo, useRef, useState } from "react";
 import { theme } from "../ui/theme.ts";
+import { KeyHints, Panel, SelectRow } from "./panel.tsx";
 
 // Visible-window cap. Pickers with more matches scroll within the window;
 // "↑ N more" / "↓ N more" hints flag the offscreen items.
@@ -152,64 +153,61 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
         }
     });
 
-    const helper = `↑↓ move · type to filter · Enter selects · Esc cancels`;
-
     return (
-        <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={theme.accent}
-            paddingX={1}
-            marginBottom={1}
-        >
-            <Text bold color={theme.accent}>
-                {payload.title}
-            </Text>
-            <Box>
-                <Text color={theme.accent}>›</Text>
-                <Text> {query}</Text>
-                <Text inverse> </Text>
+        <Panel bar={theme.accent} raised marginBottom={1}>
+            <Text bold>{payload.title}</Text>
+            <Box marginTop={1} marginBottom={1}>
+                {query.length > 0 ? (
+                    <Text>
+                        {query}
+                        <Text inverse> </Text>
+                    </Text>
+                ) : (
+                    <Text>
+                        <Text inverse> </Text>
+                        <Text dimColor> type to filter</Text>
+                    </Text>
+                )}
             </Box>
             {filtered.length === 0 ? (
-                <Text dimColor>(no matches)</Text>
+                <Text dimColor>no matches</Text>
             ) : (
                 <>
-                    {itemsBefore > 0 && <Text dimColor>↑ {itemsBefore} more</Text>}
+                    {itemsBefore > 0 && <Text dimColor>{`  ↑ ${itemsBefore} more`}</Text>}
                     {windowed.map((opt, idxInWindow) => {
                         if (opt.kind === "header") {
                             return (
-                                <Box key={opt.id}>
-                                    <Text dimColor bold>
-                                        ── {opt.label} ──
-                                    </Text>
-                                </Box>
+                                <Text key={opt.id} dimColor>
+                                    {`  ${opt.label}`}
+                                </Text>
                             );
                         }
-                        const i = windowStart + idxInWindow;
-                        const isActive = i === safeActive;
-                        const isInitial = opt.id === payload.initialId;
-                        const prefix = isActive ? "▸" : " ";
-                        const marker = isInitial ? "*" : " ";
+                        const isActive = windowStart + idxInWindow === safeActive;
                         return (
-                            <Box key={opt.id} flexDirection="column">
-                                <Box>
-                                    <Text color={isActive ? theme.accent : undefined}>
-                                        {prefix} {marker} {opt.label}
-                                    </Text>
-                                    {opt.label !== opt.id && <Text dimColor> — {opt.id}</Text>}
-                                </Box>
-                                {opt.description && (
-                                    <Box paddingLeft={5}>
-                                        <Text dimColor>{opt.description}</Text>
-                                    </Box>
-                                )}
-                            </Box>
+                            <SelectRow key={opt.id} active={isActive}>
+                                <Text wrap="truncate">
+                                    <Text bold={isActive}>{opt.label}</Text>
+                                    {opt.label !== opt.id && <Text dimColor>{`  ${opt.id}`}</Text>}
+                                    {opt.id === payload.initialId && (
+                                        <Text color={theme.accent}>{"  current"}</Text>
+                                    )}
+                                </Text>
+                                {opt.description && <Text dimColor>{opt.description}</Text>}
+                            </SelectRow>
                         );
                     })}
-                    {itemsAfter > 0 && <Text dimColor>↓ {itemsAfter} more</Text>}
+                    {itemsAfter > 0 && <Text dimColor>{`  ↓ ${itemsAfter} more`}</Text>}
                 </>
             )}
-            <Text dimColor>{helper}</Text>
-        </Box>
+            <Box marginTop={1}>
+                <KeyHints
+                    hints={[
+                        ["↑↓", "move"],
+                        ["enter", "select"],
+                        ["esc", "cancel"],
+                    ]}
+                />
+            </Box>
+        </Panel>
     );
 };

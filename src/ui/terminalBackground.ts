@@ -92,14 +92,17 @@ const BLACK: Rgb = { r: 0, g: 0, b: 0 };
 export interface Surfaces {
     readonly surface: string;
     readonly surfaceRaised: string;
+    readonly selection: string;
 }
 
 // Panels are the terminal's own background a step lighter, or darker on a
 // light theme, so they read as raised on any palette.
 export const surfacesFor = (bg: Rgb): Surfaces => {
-    const toward = isLight(bg) ? BLACK : WHITE;
+    const light = isLight(bg);
+    const toward = light ? BLACK : WHITE;
     return {
-        surface: hex(mix(bg, toward, isLight(bg) ? 0.05 : 0.07)),
-        surfaceRaised: hex(mix(bg, toward, isLight(bg) ? 0.09 : 0.12)),
+        surface: hex(mix(bg, toward, light ? 0.05 : 0.07)),
+        surfaceRaised: hex(mix(bg, toward, light ? 0.09 : 0.12)),
+        selection: hex(mix(bg, toward, light ? 0.16 : 0.22)),
     };
 };

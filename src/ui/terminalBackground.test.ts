@@ -39,12 +39,20 @@ describe("surfacesFor", () => {
     test("lifts a dark background toward white", () => {
         const dark = { r: 30, g: 30, b: 30 };
         expect(isLight(dark)).toBe(false);
-        expect(surfacesFor(dark)).toEqual({ surface: "#2e2e2e", surfaceRaised: "#393939" });
+        expect(surfacesFor(dark)).toEqual({
+            surface: "#2e2e2e",
+            surfaceRaised: "#393939",
+            selection: "#505050",
+        });
     });
 
     test("darkens a light background", () => {
         const light = { r: 255, g: 255, b: 255 };
         expect(isLight(light)).toBe(true);
-        expect(surfacesFor(light)).toEqual({ surface: "#f2f2f2", surfaceRaised: "#e8e8e8" });
+        expect(surfacesFor(light)).toEqual({
+            surface: "#f2f2f2",
+            surfaceRaised: "#e8e8e8",
+            selection: "#d6d6d6",
+        });
     });
 });
