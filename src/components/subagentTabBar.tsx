@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { BackgroundSubagentTask } from "../subagents/background.ts";
 import { theme } from "../ui/theme.ts";
 import { formatElapsed } from "./transcriptBuilder.ts";
+import { KeyHints } from "./panel.tsx";
 
 const elapsedSec = (since: number): number => Math.round((Date.now() - since) / 1000);
 
@@ -127,17 +128,24 @@ export const SubagentTabBar = ({
 
     return (
         <Box flexDirection="column">
-            {focused && <Text dimColor>↑↓ select · enter open · ctrl+k stop · ↑ to input</Text>}
+            {focused && (
+                <KeyHints
+                    hints={[
+                        ["↑↓", "select"],
+                        ["enter", "open"],
+                        ["ctrl+k", "stop"],
+                    ]}
+                />
+            )}
             {tabs.map((tab) => {
-                // `›` is the cursor, drawn only while the list has the keys; the
-                // accent colour marks the conversation that is open.
+                // The cursor, drawn only while the list has the keys, is a
+                // tinted strip (an arrow where no tint can be drawn); the accent
+                // colour marks the conversation that is open.
                 const cursor = focused && tab === highlighted;
                 const open = tab === openTab;
-                const marker = cursor ? (
-                    <Text color={theme.accent}>{"› "}</Text>
-                ) : (
-                    <Text>{"  "}</Text>
-                );
+                const tinted = cursor && theme.selection !== undefined;
+                const marker = <Text color={theme.accent}>{cursor && !tinted ? "› " : "  "}</Text>;
+                const rowBg = tinted ? theme.selection : undefined;
                 const name = (label: string) => (
                     <Text
                         color={open ? theme.accent : undefined}
@@ -149,7 +157,7 @@ export const SubagentTabBar = ({
                 );
                 if (tab === "main") {
                     return (
-                        <Box key="main">
+                        <Box key="main" width="100%" backgroundColor={rowBg}>
                             {marker}
                             {name("main")}
                         </Box>
@@ -159,7 +167,7 @@ export const SubagentTabBar = ({
                 if (!task) return null;
                 const queued = task.mailbox.queued().length;
                 return (
-                    <Box key={tab}>
+                    <Box key={tab} width="100%" backgroundColor={rowBg}>
                         {marker}
                         {name(kindLabel(task.kind))}
                         {task.status === "running" && (

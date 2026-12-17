@@ -167,11 +167,17 @@ export const RecentList = memo(
                     const selected = i === selectedIndex;
                     const stamp = formatRelativeTime(s.modifiedAt);
                     const headline = headlineFor(s);
+                    // A tinted strip marks the selected row; the arrow is the
+                    // fallback where no tint can be drawn.
+                    const tinted = selected && theme.selection !== undefined;
                     return (
-                        <Box key={s.sessionId}>
+                        <Box
+                            key={s.sessionId}
+                            backgroundColor={tinted ? theme.selection : undefined}
+                        >
                             <Box width={MARKER_WIDTH} flexShrink={0}>
-                                <Text color={selected ? theme.accent : undefined}>
-                                    {selected ? " ▸ " : "   "}
+                                <Text color={theme.accent}>
+                                    {selected && !tinted ? " ▸ " : "   "}
                                 </Text>
                             </Box>
                             <Box width={RELATIVE_TIME_WIDTH + 1} flexShrink={0}>
@@ -179,7 +185,7 @@ export const RecentList = memo(
                             </Box>
                             <Box flexGrow={1} flexShrink={1} minWidth={0}>
                                 <Text
-                                    color={selected ? theme.accent : undefined}
+                                    color={selected && !tinted ? theme.accent : undefined}
                                     bold={selected}
                                     wrap="truncate-end"
                                 >
