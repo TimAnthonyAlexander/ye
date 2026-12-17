@@ -580,6 +580,10 @@ export const App = ({
     }, []);
 
     useEffect(() => {
+        reportStatus({ state: "idle" });
+    }, []);
+
+    useEffect(() => {
         let cancelled = false;
         loadHistory()
             .then((entries) => {
