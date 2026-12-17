@@ -724,7 +724,7 @@ If the user wants the skill to use a specific name, use that. Otherwise pick a k
 
 ## Notes
 
-- The \`allowed-tools\` field is parsed and ignored. Ye treats skills as knowledge injection, not sandboxes — tool gating is the permission system's job.
+- \`allowed-tools\`, \`disallowed-tools\` and \`model\` are enforced: once the skill is invoked they narrow your tool pool (never widening what the mode allows) and pin the model until the chain ends. Invoking a skill that declares none of them clears the previous skill's narrowing.
 - Skills do not reload mid-session. After installing or authoring one, the user must restart Ye for it to appear.
 - If a SKILL.md you write conflicts with a builtin name (\`frontend-design\`, \`project-init\`), your file shadows the builtin — that's the override mechanism, intentional.`;
 
