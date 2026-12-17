@@ -67,7 +67,15 @@ describe("/provider llama subcommands", () => {
         const edits: ConfigEdit[][] = [];
         const messages: string[] = [];
         const c = {
-            config: DEFAULT_CONFIG,
+            // A port nothing listens on: the commands probe the server, and
+            // localhost:8080 may be some other local app that never answers.
+            config: {
+                ...DEFAULT_CONFIG,
+                providers: {
+                    ...DEFAULT_CONFIG.providers,
+                    llama: { baseUrl: "http://127.0.0.1:1", apiKeyEnv: "LLAMA_API_KEY" },
+                },
+            },
             providerId: "openrouter",
             model: "m",
             saveConfigEdits: async (e: readonly ConfigEdit[]) => {
