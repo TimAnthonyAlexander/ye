@@ -1,6 +1,6 @@
 {
     "name": "ye",
-    "version": "5.1.0",
+    "version": "5.2.0",
     "description": "Ye CLI",
     "type": "module",
     "module": "src/cli.tsx",
