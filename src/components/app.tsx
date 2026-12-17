@@ -137,6 +137,7 @@ import {
 } from "../suggest/index.ts";
 import { cycleMode } from "../ui/keybinds.ts";
 import { reportStatus } from "../ui/programStatus.ts";
+import { formatClock } from "../ui/relativeTime.ts";
 import { toolStatusLine } from "./runSummary.ts";
 import { permissionStatusLine, replyStatusLine } from "./statusLines.ts";
 import { refreshUpdateStatus, type UpdateStatus } from "../update/check.ts";
@@ -2093,6 +2094,7 @@ export const App = ({
                     displayModel(modelLabel),
                     formatElapsed(elapsedSec),
                     ...(speed !== null ? [`${speed} tok/s`] : []),
+                    `Finished ${formatClock(new Date())}`,
                 ].join(" · ");
                 setItems((prev) => {
                     const last = prev[prev.length - 1];

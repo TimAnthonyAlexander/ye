@@ -12,10 +12,12 @@ const startOfDay = (d: Date): number => {
     return x.getTime();
 };
 
+export const formatClock = (t: Date): string => `${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
+
 export const formatRelativeTime = (iso: string, now: Date = new Date()): string => {
     const t = new Date(iso);
     if (Number.isNaN(t.getTime())) return iso.slice(0, 10).padEnd(RELATIVE_TIME_WIDTH);
-    const hhmm = `${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
+    const hhmm = formatClock(t);
     const today = startOfDay(now);
     const that = startOfDay(t);
     const dayDiff = Math.round((today - that) / 86_400_000);
