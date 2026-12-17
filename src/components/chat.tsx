@@ -56,7 +56,15 @@ interface RenderItemProps {
 // is what we want; messages and system items never mutate after creation.
 export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) => {
     if (item.kind === "message") {
-        if (item.continues) return <AssistantLine content={item.content} continues />;
+        if (item.role === "assistant") {
+            return (
+                <AssistantLine
+                    content={item.content}
+                    continues={item.continues === true}
+                    footer={item.footer}
+                />
+            );
+        }
         return <MessageView message={{ role: item.role, content: item.content }} />;
     }
     if (item.kind === "system") {

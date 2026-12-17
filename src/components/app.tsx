@@ -449,9 +449,9 @@ export const App = ({
     const idleCompactRef = useRef<AbortController | null>(null);
     const chatInputRef = useRef<ChatInputHandle | null>(null);
     const imageDraftRef = useRef<ImageDraft>(newImageDraft());
-    // Track total work time across a chain of queued sends so the
-    // "Worked for Xs" message reflects the full hand-off duration, not just
-    // the final turn.
+    // Track total work time across a chain of queued sends so the footer
+    // under the reply reflects the full hand-off duration, not just the final
+    // turn.
     const chainStartRef = useRef<number | null>(null);
     const chainFailedRef = useRef(false);
     // The error that ended the chain, if one did, as opposed to a Ctrl+C.
@@ -1987,14 +1987,19 @@ export const App = ({
         if (!failed && startedAt !== null) {
             const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
             if (elapsedSec >= 1) {
-                setItems((prev) => [
-                    ...prev,
-                    {
-                        kind: "system",
-                        id: newChatItemId(),
-                        content: `Worked for ${formatElapsed(elapsedSec)}`,
-                    },
-                ]);
+                const footer = `${displayModel(modelLabel)} · ${formatElapsed(elapsedSec)}`;
+                setItems((prev) => {
+                    const last = prev[prev.length - 1];
+                    if (last?.kind === "message" && last.role === "assistant") {
+                        return [...prev.slice(0, -1), { ...last, footer }];
+                    }
+                    // A chain that ended on something other than a reply gets
+                    // the footer as a line of its own, at the reply column.
+                    return [
+                        ...prev,
+                        { kind: "system", id: newChatItemId(), content: `  ${footer}` },
+                    ];
+                });
             }
         }
 

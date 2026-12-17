@@ -10,6 +10,8 @@ export type ChatItem =
           readonly content: string;
           // A later paragraph of the assistant reply in the item before it.
           readonly continues?: true;
+          // The dim line under the reply that ended a chain: model and time.
+          readonly footer?: string;
       }
     | { readonly kind: "system"; readonly id: string; readonly content: string }
     | { readonly kind: "toolCall"; readonly entry: ToolCallEntry }

@@ -30,9 +30,11 @@ export const REPLY_INDENT = 2;
 export const AssistantLine = ({
     content,
     continues = false,
+    footer,
 }: {
     content: string;
     continues?: boolean;
+    footer?: string | undefined;
 }) => {
     const { stdout } = useStdout();
     const width = columnsOf(stdout) - REPLY_INDENT;
@@ -51,6 +53,7 @@ export const AssistantLine = ({
                         <MarkdownTable key={i} table={block.table} width={width} />
                     ),
                 )}
+                {footer !== undefined && <Text dimColor>{footer}</Text>}
             </Box>
         </Box>
     );
