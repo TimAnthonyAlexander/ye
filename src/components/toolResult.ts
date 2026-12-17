@@ -35,3 +35,16 @@ export const expandedTextLines = (raw: string): readonly string[] => {
 
 export const expandedResultLines = (result: ToolResult | undefined): readonly string[] =>
     result ? expandedTextLines(resultText(result)) : [];
+
+// A `!` command's output as the user would see it in their shell: the
+// `<bash …>` wrapper the model reads is dropped.
+export const shellOutputLines = (result: ToolResult | undefined): readonly string[] => {
+    if (!result) return [];
+    const body = resultText(result)
+        .replace(/^<bash [^>]*>\n/, "")
+        .replace(/\n?<\/bash>\s*$/, "")
+        .split("\n")
+        .filter((line) => line !== "<stderr>" && line !== "</stderr>")
+        .join("\n");
+    return expandedTextLines(body);
+};

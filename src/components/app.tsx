@@ -1590,7 +1590,10 @@ export const App = ({
         setItems((prev) => [
             ...prev,
             { kind: "message", id: newChatItemId(), role: "user", content: `! ${command}` },
-            { kind: "toolCall", entry: { id, name: "Bash", args: { command }, status: "running" } },
+            {
+                kind: "toolCall",
+                entry: { id, name: "Bash", args: { command }, status: "running", showOutput: true },
+            },
         ]);
         let output: string;
         try {

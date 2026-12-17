@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { expandedResultLines, VERBOSE_MAX_CHARS, VERBOSE_MAX_LINES } from "./toolResult.ts";
+import {
+    expandedResultLines,
+    shellOutputLines,
+    VERBOSE_MAX_CHARS,
+    VERBOSE_MAX_LINES,
+} from "./toolResult.ts";
 
 describe("expandedResultLines", () => {
     test("nothing to show for a missing or empty result", () => {
@@ -59,5 +64,21 @@ describe("expandedResultLines", () => {
         expect(out.length).toBeLessThanOrEqual(VERBOSE_MAX_LINES + 1);
         expect(out.join("\n").length).toBeLessThanOrEqual(VERBOSE_MAX_CHARS + 64);
         expect(out[out.length - 1]).toMatch(/^… \d+ more lines$/);
+    });
+});
+
+describe("shellOutputLines", () => {
+    test("drops the bash wrapper and stderr tags", () => {
+        const value =
+            '<bash exit_code="1" duration_ms="5">\n M src/a.ts\n<stderr>\nwarning: x\n</stderr>\n</bash>';
+        expect(shellOutputLines({ ok: true, value })).toEqual([" M src/a.ts", "warning: x"]);
+    });
+
+    test("a silent command says so", () => {
+        const value =
+            '<bash exit_code="0" duration_ms="5">\n(command completed with no output)\n</bash>';
+        expect(shellOutputLines({ ok: true, value })).toEqual([
+            "(command completed with no output)",
+        ]);
     });
 });

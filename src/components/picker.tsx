@@ -53,6 +53,16 @@ const findNextSelectable = (
     return from;
 };
 
+// Editing the filter resets the cursor to 0, which is a header once the filter
+// is empty again; read as-is, ↑ from there wrapped to the last row.
+const cursorIn = (list: readonly PickerOption[], active: number): number => {
+    if (list.length === 0) return 0;
+    const clamped = Math.min(active, list.length - 1);
+    return isSelectable(list[clamped] as PickerOption)
+        ? clamped
+        : findNextSelectable(list, clamped, 1);
+};
+
 const initialActiveIndex = (payload: PickerPayload): number => {
     const opts = payload.options;
     if (opts.length === 0) return 0;
@@ -76,7 +86,7 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
         [payload.options, query],
     );
 
-    const safeActive = filtered.length === 0 ? 0 : Math.min(active, filtered.length - 1);
+    const safeActive = cursorIn(filtered, active);
 
     // Sticky scroll window: shifts only when the cursor would otherwise leave
     // it. Storing in a ref (not state) avoids extra renders — refs aren't
@@ -108,18 +118,12 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
 
         if (key.upArrow) {
             if (filtered.length === 0) return;
-            setActive((i) => {
-                const cur = Math.min(i, filtered.length - 1);
-                return findNextSelectable(filtered, cur, -1);
-            });
+            setActive((i) => findNextSelectable(filtered, cursorIn(filtered, i), -1));
             return;
         }
         if (key.downArrow) {
             if (filtered.length === 0) return;
-            setActive((i) => {
-                const cur = Math.min(i, filtered.length - 1);
-                return findNextSelectable(filtered, cur, 1);
-            });
+            setActive((i) => findNextSelectable(filtered, cursorIn(filtered, i), 1));
             return;
         }
 
@@ -130,8 +134,9 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
         }
 
         if (key.backspace || key.delete) {
-            setQuery((q) => q.slice(0, -1));
-            setActive(0);
+            const next = query.slice(0, -1);
+            setQuery(next);
+            setActive(next.trim().length === 0 ? initialActiveIndex(payload) : 0);
             return;
         }
 

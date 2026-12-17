@@ -7,7 +7,7 @@ import { displayToolName, resultSize, summarizeArgs } from "./toolSummary.ts";
 // call is the exception while it is the newest thing in the transcript, so its
 // ✗ shows until the model moves on; after that it is a count like the rest.
 export const joinsRun = (entry: ToolCallEntry, isLast: boolean): boolean =>
-    !(isLast && failure(entry) !== null);
+    entry.showOutput !== true && !(isLast && failure(entry) !== null);
 
 type Failure = "failed" | "denied" | "blocked";
 

@@ -9,7 +9,12 @@ import { columnsOf } from "../ui/tty.ts";
 import { diffRows, hiddenRowsLabel } from "./diffRows.ts";
 import { computeEditDiff, type EditDiff } from "./editDiff.ts";
 import { FRAME_MS, FRAMES } from "./spinner.ts";
-import { expandedResultLines, VERBOSE_MAX_CHARS, VERBOSE_MAX_LINES } from "./toolResult.ts";
+import {
+    expandedResultLines,
+    shellOutputLines,
+    VERBOSE_MAX_CHARS,
+    VERBOSE_MAX_LINES,
+} from "./toolResult.ts";
 import {
     collapsedErrorLine,
     diffStatText,
@@ -39,7 +44,16 @@ export interface ToolCallEntry {
     // The user was asked to allow this call.
     readonly prompted?: boolean;
     readonly progress?: readonly string[];
+    // A `!` command the user ran: its output is drawn whatever the verbosity.
+    readonly showOutput?: boolean;
 }
+
+const shownResultLines = (entry: ToolCallEntry, verbose: boolean): readonly string[] =>
+    entry.showOutput
+        ? shellOutputLines(entry.result)
+        : verbose
+          ? expandedResultLines(entry.result)
+          : [];
 
 // Action-line answer (shown next to the tool name) for tools where the result
 // is a short, human-meaningful string. Returns null if not applicable.
@@ -113,9 +127,7 @@ export const toolCallRows = (entry: ToolCallEntry, cols: number, verbose: boolea
             : null;
     if (diff !== null && !failed) rows += diff.segments.length + (diff.hidden > 0 ? 1 : 0);
     if (!verbose && failed) rows += 1;
-    if (verbose) {
-        for (const line of expandedResultLines(entry.result)) rows += wrappedRows(line, 2, cols);
-    }
+    for (const line of shownResultLines(entry, verbose)) rows += wrappedRows(line, 2, cols);
     return rows;
 };
 
@@ -238,7 +250,7 @@ export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
 
     const errorText = failed && entry.result && !entry.result.ok ? entry.result.error : null;
     const errorColor = theme[failureView(entry.refusal).role];
-    const resultLines = verbose ? expandedResultLines(entry.result) : [];
+    const resultLines = shownResultLines(entry, verbose);
     const showProgress =
         entry.status === "running" && entry.progress !== undefined && entry.progress.length > 0;
     const line = (leadWidth: number): ReactNode => {

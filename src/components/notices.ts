@@ -20,10 +20,17 @@ export const retryLimits = (config: Config): RetryLimits => ({
 
 const formatTokens = (n: number): string => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-export const formatShaperNotice = (event: ShaperEvent): string =>
-    event.tokensFreed > 0
-        ? `${SHAPER_GLYPH} ${event.name} · freed ~${formatTokens(event.tokensFreed)} tokens`
-        : `${SHAPER_GLYPH} ${event.name}`;
+const SHAPER_LABELS: Readonly<Record<string, string>> = {
+    contextCollapse: "conversation compacted",
+    autoCompact: "conversation compacted",
+};
+
+export const formatShaperNotice = (event: ShaperEvent): string => {
+    const label = SHAPER_LABELS[event.name] ?? event.name;
+    return event.tokensFreed > 0
+        ? `${SHAPER_GLYPH} ${label} · freed ~${formatTokens(event.tokensFreed)} tokens`
+        : `${SHAPER_GLYPH} ${label}`;
+};
 
 // Idle compaction has no turn to hang a shaper.applied event on, so it gets its
 // own line in the same voice, saying why it ran while nobody was typing.

@@ -39,9 +39,22 @@ describe("formatShaperNotice", () => {
     });
 
     test("drops the freed clause when nothing was freed", () => {
+        expect(formatShaperNotice({ type: "shaper.applied", name: "snip", tokensFreed: 0 })).toBe(
+            "✻ snip",
+        );
+    });
+
+    test("says the conversation was compacted for both summarizing shapers", () => {
         expect(
-            formatShaperNotice({ type: "shaper.applied", name: "contextCollapse", tokensFreed: 0 }),
-        ).toBe("✻ contextCollapse");
+            formatShaperNotice({
+                type: "shaper.applied",
+                name: "contextCollapse",
+                tokensFreed: 95_000,
+            }),
+        ).toBe("✻ conversation compacted · freed ~95k tokens");
+        expect(
+            formatShaperNotice({ type: "shaper.applied", name: "autoCompact", tokensFreed: 0 }),
+        ).toBe("✻ conversation compacted");
     });
 });
 
