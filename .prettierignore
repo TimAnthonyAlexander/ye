@@ -4,5 +4,6 @@ bun.lock
 docs
 *.md
 test.json
+.playwright-mcp
 # Saved search-engine pages: parsers must see real markup, not reflowed markup.
 src/tools/webSearch/fixtures
