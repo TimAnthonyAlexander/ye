@@ -79,7 +79,7 @@ describe("Chat spacing", () => {
             tool("1", "Bash", { command: "ls" }),
         ]);
         expect(lines.some((l) => l.includes("Thought"))).toBe(false);
-        expect(lines.find((l) => l.includes("Bash"))).toContain("Bash · ls · 5s thought");
+        expect(lines.find((l) => l.includes("command"))).toContain("+ 1 command · 5s thought");
     });
 
     test("verbose shows the think and its text", () => {

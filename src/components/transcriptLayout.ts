@@ -15,9 +15,7 @@ export type RenderUnit =
           readonly thoughtMs?: number;
       }
     | {
-          // Two or more consecutive routine calls, drawn as one line. A run of
-          // one is a "single": a summary of one call hides its argument for
-          // nothing.
+          // One or more consecutive calls, drawn as one summary line.
           readonly kind: "run";
           readonly key: string;
           readonly entries: readonly ToolCallEntry[];
@@ -48,20 +46,12 @@ const foldsBack = (item: ChatItem, verbose: boolean): boolean =>
 
 type ToolCallItem = Extract<ChatItem, { kind: "toolCall" }>;
 
-const runUnit = (items: readonly ToolCallItem[], thoughtMs: number): RenderUnit =>
-    items.length === 1
-        ? {
-              kind: "single",
-              key: itemKey(items[0]!),
-              item: items[0]!,
-              ...(thoughtMs > 0 ? { thoughtMs } : {}),
-          }
-        : {
-              kind: "run",
-              key: `r-${items[0]!.entry.id}`,
-              entries: items.map((item) => item.entry),
-              thoughtMs,
-          };
+const runUnit = (items: readonly ToolCallItem[], thoughtMs: number): RenderUnit => ({
+    kind: "run",
+    key: `r-${items[0]!.entry.id}`,
+    entries: items.map((item) => item.entry),
+    thoughtMs,
+});
 
 // Consecutive calls collapse into one run; model text, a notice,
 // or a failure that is still the newest item ends it. Verbose draws every call

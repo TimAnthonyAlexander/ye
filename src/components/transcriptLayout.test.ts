@@ -45,8 +45,12 @@ const shape = (units: readonly RenderUnit[]): string =>
 
 describe("groupItems — thinking", () => {
     test.each([
-        ["short think folds into the tool after it", [think("k", 5000), tool("1", "Bash")], "T+5s"],
-        ["long think folds too", [think("k", 12_000), tool("1", "Bash")], "T+12s"],
+        [
+            "short think folds into the tool after it",
+            [think("k", 5000), tool("1", "Bash")],
+            "R1+5s",
+        ],
+        ["long think folds too", [think("k", 12_000), tool("1", "Bash")], "R1+12s"],
         ["think before text keeps its line", [think("k", 5000), text("m")], "K M"],
         [
             "think after text keeps its line",
@@ -61,7 +65,7 @@ describe("groupItems — thinking", () => {
         [
             "think after a single call folds back into it",
             [tool("1", "Read"), think("k", 2000), text("m")],
-            "T+2s M",
+            "R1+2s M",
         ],
         [
             "think after a call with nothing after it yet folds back",
@@ -71,16 +75,16 @@ describe("groupItems — thinking", () => {
         [
             "folding back adds to the thought already on the call",
             [think("a", 3000), tool("1", "Read"), think("b", 2000), text("m")],
-            "T+5s M",
+            "R1+5s M",
         ],
         ["sub-second think before text is dropped", [think("k", 400), text("m")], "M"],
         [
             "sub-second think before a tool folds silently",
             [think("k", 400), tool("1", "Bash")],
-            "T+0.4s",
+            "R1+0.4s",
         ],
-        ["trailing sub-second think is dropped", [tool("1", "Bash"), think("k", 0)], "T"],
-        ["live think is never folded", [think("k", 0, "live"), tool("1", "Bash")], "K T"],
+        ["trailing sub-second think is dropped", [tool("1", "Bash"), think("k", 0)], "R1"],
+        ["live think is never folded", [think("k", 0, "live"), tool("1", "Bash")], "K R1"],
         [
             "folded thinks are summed over the run",
             [
@@ -116,14 +120,14 @@ describe("groupItems — thinking", () => {
 describe("groupItems — run boundaries", () => {
     const exit1 = { ok: true, value: '<bash exit_code="1" duration_ms="3">\n</bash>' } as const;
     test.each([
-        ["a single call stays a single line", [tool("1", "Read")], "T"],
+        ["a single call is a run of one", [tool("1", "Read")], "R1"],
         [
             "different routine tools share one run",
             [tool("1", "Read"), tool("2", "Grep"), tool("3", "Bash"), tool("4", "WebFetch")],
             "R4",
         ],
-        ["text breaks a run", [tool("1", "Read"), text("m"), tool("2", "Read")], "T M T"],
-        ["a notice breaks a run", [tool("1", "Read"), notice("n"), tool("2", "Read")], "T M T"],
+        ["text breaks a run", [tool("1", "Read"), text("m"), tool("2", "Read")], "R1 M R1"],
+        ["a notice breaks a run", [tool("1", "Read"), notice("n"), tool("2", "Read")], "R1 M R1"],
         [
             "every kind of call joins the run",
             [
@@ -157,7 +161,7 @@ describe("groupItems — run boundaries", () => {
         [
             "a non-zero Bash exit counts as failed while it is the newest",
             [tool("1", "Read"), tool("2", "Bash", "done", { result: exit1 })],
-            "T T",
+            "R1 T",
         ],
         ["a running call joins the run", [tool("1", "Read"), tool("2", "Grep", "running")], "R2"],
     ] as const)("%s", (_, items, expected) => {
@@ -168,10 +172,15 @@ describe("groupItems — run boundaries", () => {
         expect(shape(groupItems([tool("1", "Read"), tool("2", "Read")], true))).toBe("T T");
     });
 
-    test("a run of one keeps the original item and its thought", () => {
+    test("a run of one is a run and keeps its thought", () => {
         const item = tool("1", "Read");
         const [unit] = groupItems([think("k", 3000), item], false);
-        expect(unit).toEqual({ kind: "single", key: "t-1", item, thoughtMs: 3000 });
+        expect(unit).toEqual({
+            kind: "run",
+            key: "r-1",
+            entries: [{ id: "1", name: "Read", args: {}, status: "done" }],
+            thoughtMs: 3000,
+        });
     });
 });
 
