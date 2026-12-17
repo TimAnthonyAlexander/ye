@@ -17,7 +17,12 @@ import {
     wrapPaste,
 } from "./ui/bracketedPaste.ts";
 import { pushKittyKeyboard } from "./ui/kittyKeyboard.ts";
-import { consumeMouse, restoreOnSignals, restoreTerminal } from "./ui/screen.ts";
+import {
+    consumeMouse,
+    consumeSelectionKey,
+    restoreOnSignals,
+    restoreTerminal,
+} from "./ui/screen.ts";
 import { awaitingReply, deliverReply, scanReplies } from "./ui/terminalBackground.ts";
 
 // Intercept process.stdin.read() to split chunks into single keys and rewrite
@@ -74,7 +79,9 @@ process.stdin.read = function (size?: number) {
     const { keys, rest } = splitKeys(buf);
     for (const key of keys) {
         if (consumeMouse(key)) continue;
-        ready.push(transform(key) ?? key);
+        const rewritten = transform(key) ?? key;
+        if (consumeSelectionKey(key, rewritten)) continue;
+        ready.push(rewritten);
     }
     buf = rest;
     return next();

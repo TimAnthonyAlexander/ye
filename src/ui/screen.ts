@@ -1,18 +1,31 @@
 import { writeErr, writeOut } from "../cli/write.ts";
 import { disableBracketedPaste, enableBracketedPaste } from "./bracketedPaste.ts";
+import { copyToClipboard } from "./clipboard.ts";
 import { popKittyKeyboard, pushKittyKeyboard } from "./kittyKeyboard.ts";
+import {
+    lineAt,
+    ordered,
+    paintRange,
+    restoreRows,
+    selectedText,
+    withSavedCursor,
+    wordAt,
+    type Point,
+    type Range,
+} from "./selection.ts";
 
 // Ye draws on the terminal's alternate screen, the way full-screen programs
 // (htop, vim) do: the input stays on the bottom rows and the transcript fills
 // the rest as a pane of its own, scrolled with PgUp/PgDn and the mouse wheel.
-// Mouse reporting (1000 = buttons and wheel, 1006 = SGR encoding) is what gets
-// the wheel to Ye at all; most terminals then select text with Shift held.
+// Mouse reporting (1000 = buttons and wheel, 1002 = drags, 1006 = SGR
+// encoding) gets the wheel to Ye, and with it every click, so the terminal no
+// longer selects text: Ye selects it itself, below.
 //
 // The kitty keyboard protocol keeps a separate flag stack per screen, so the
 // alternate screen gets its own push (and pop on the way out); the main
 // screen's push from startup is popped by popKittyKeyboard, after this.
-const ENTER = "\x1b[?1049h\x1b[2J\x1b[H\x1b[?1000h\x1b[?1006h\x1b[>1u";
-const LEAVE = "\x1b[<u\x1b[?1006l\x1b[?1000l\x1b[?1049l";
+const ENTER = "\x1b[?1049h\x1b[2J\x1b[H\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[>1u";
+const LEAVE = "\x1b[<u\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1049l";
 
 let active = false;
 let background = "";
@@ -89,12 +102,16 @@ export const frameOf = (chunk: string): string | null => {
     return frame.replace(CONTROL_SEQUENCE, "").length > 0 ? frame : null;
 };
 
-// What Ink is given as stdout: process.stdout, with every frame recorded.
+// What Ink is given as stdout: process.stdout, with every frame recorded and
+// the selection painted again over it, since a frame overwrites every row.
 export const inkStdout = (): NodeJS.WriteStream => {
     const out = process.stdout;
     const write = (chunk: string, callback?: (error?: Error | null) => void): boolean => {
-        lastFrame = frameOf(chunk) ?? lastFrame;
-        return out.write(chunk, callback);
+        const frame = frameOf(chunk);
+        if (frame === null) return out.write(chunk, callback);
+        lastFrame = frame;
+        painted = [];
+        return out.write(chunk + repaint(), callback);
     };
     return new Proxy(out, {
         get(target, prop) {
@@ -110,6 +127,8 @@ export const inkStdout = (): NodeJS.WriteStream => {
 // for coming back from a program that had the terminal.
 export const redrawScreen = (): void => {
     if (!active) return;
+    selection = null;
+    painted = [];
     writeOut(`\x1b[2J\x1b[H${lastFrame}`);
 };
 
@@ -142,21 +161,105 @@ export const onWheel = (listener: WheelListener): (() => void) => {
     };
 };
 
-// An SGR mouse report: ESC [ < button ; column ; row, then M (press) or m
-// (release).
-const SGR_MOUSE = /^\x1b\[<(\d+);\d+;\d+[Mm]$/;
+// The selection on screen, the rows its highlight is painted on, and the drag
+// that is making it.
+let selection: Range | null = null;
+let painted: readonly number[] = [];
+let anchor: Point | null = null;
+let lastClick = { at: 0, row: 0, col: 0, count: 0 };
+const MULTI_CLICK_MS = 500;
+
+const frameLines = (): readonly string[] => lastFrame.split("\n");
+
+const repaint = (): string => {
+    if (selection === null) return "";
+    const paint = paintRange(frameLines(), selection);
+    painted = paint.rows;
+    return withSavedCursor(paint.sequence);
+};
+
+const select = (next: Range | null): void => {
+    const restore = restoreRows(frameLines(), painted);
+    painted = [];
+    selection = next;
+    const sequence = withSavedCursor(restore) + repaint();
+    if (active && sequence.length > 0) process.stdout.write(sequence);
+};
+
+const copyListeners = new Set<() => void>();
+
+export const onCopy = (listener: () => void): (() => void) => {
+    copyListeners.add(listener);
+    return () => {
+        copyListeners.delete(listener);
+    };
+};
+
+const copySelection = (): void => {
+    if (selection === null) return;
+    const text = selectedText(frameLines(), selection);
+    if (text.length === 0) return;
+    void copyToClipboard(text)
+        .then(() => {
+            for (const listener of copyListeners) listener();
+        })
+        .catch(() => {});
+};
+
+const press = (at: Point): void => {
+    const now = Date.now();
+    const again =
+        now - lastClick.at < MULTI_CLICK_MS && lastClick.row === at.row && lastClick.col === at.col;
+    const count = again ? (lastClick.count % 3) + 1 : 1;
+    lastClick = { at: now, row: at.row, col: at.col, count };
+    anchor = count === 1 ? at : null;
+    if (count === 1) select(null);
+    else select(count === 2 ? wordAt(frameLines(), at) : lineAt(frameLines(), at));
+};
+
+// An SGR mouse report: ESC [ < button ; column ; row, then M (press, drag) or
+// m (release).
+const SGR_MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
 
 // True when `key` is a mouse report, which never reaches Ink as a keypress.
-// Wheel notches are passed on; clicks and drags are dropped.
 export const consumeMouse = (key: string): boolean => {
     const match = SGR_MOUSE.exec(key);
     if (match === null) return false;
     const button = parseInt(match[1]!, 10);
-    // Bit 6 marks a wheel event; the low bits say which way. Shift, Alt and
-    // Ctrl add 4, 8 and 16.
-    if ((button & 64) !== 0 && key.endsWith("M")) {
+    const at = { col: parseInt(match[2]!, 10), row: parseInt(match[3]!, 10) };
+    const released = match[4] === "m";
+    // Bit 6 marks a wheel event, bit 5 a drag; the low bits name the button,
+    // 0 the left one. Shift, Alt and Ctrl add 4, 8 and 16.
+    if ((button & 64) !== 0) {
+        if (released) return true;
         const direction = (button & 3) === 0 ? "up" : (button & 3) === 1 ? "down" : null;
-        if (direction !== null) for (const listener of wheelListeners) listener(direction);
+        if (direction === null) return true;
+        // The text moves under a selection that stays put.
+        if (selection !== null) select(null);
+        for (const listener of wheelListeners) listener(direction);
+        return true;
+    }
+    if ((button & 3) !== 0) return true;
+    if (released) {
+        anchor = null;
+        copySelection();
+    } else if ((button & 32) !== 0) {
+        if (anchor !== null) select(ordered(anchor, at));
+    } else {
+        press(at);
     }
     return true;
+};
+
+// Ctrl+C with a selection copies it rather than reaching the app, where it
+// would clear the draft or stop the turn; so do Cmd+C and Ctrl+Shift+C where the
+// kitty protocol reports them. Any other key clears the selection.
+const COPY_KEY = /^\x1b\[(?:99|67)(?::\d+)*;(?:5|6|9|10)(?::\d+)?u$/;
+
+export const consumeSelectionKey = (raw: string, key: string): boolean => {
+    if (selection === null) return false;
+    const copy = key === "\x03" || COPY_KEY.test(raw);
+    if (copy) copySelection();
+    select(null);
+    return copy;
 };

@@ -1,7 +1,9 @@
 import { Box, Text } from "ink";
+import { useEffect, useState } from "react";
 import type { PermissionMode } from "../config/index.ts";
 import type { PlanUsage, SeatProvider } from "../dario/usage.ts";
 import type { UpdateStatus } from "../update/check.ts";
+import { onCopy } from "../ui/screen.ts";
 import { theme } from "../ui/theme.ts";
 import { planUsageBlock } from "./planUsageLayout.ts";
 import { buildStatusParts, type Line, layoutStatus } from "./statusLayout.ts";
@@ -43,6 +45,25 @@ interface StatusBarProps {
     // block is drawn there.
     readonly planOnly?: boolean;
 }
+
+const COPIED_MS = 2000;
+
+const useCopied = (): boolean => {
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const off = onCopy(() => {
+            setCopied(true);
+            clearTimeout(timer);
+            timer = setTimeout(() => setCopied(false), COPIED_MS);
+        });
+        return () => {
+            off();
+            clearTimeout(timer);
+        };
+    }, []);
+    return copied;
+};
 
 const LineView = ({ line }: { readonly line: Line }) => (
     <Text wrap="truncate-end">
@@ -98,13 +119,25 @@ export const StatusBar = ({
                 ? { current: updateStatus.current, latest: updateStatus.latest }
                 : null,
     });
+    const copied = useCopied();
     const lines = planOnly ? [] : layoutStatus(parts, columns);
     const planLines = plan === null ? [] : planUsageBlock(plan.usage, plan.provider, columns, now);
     return (
         <Box flexDirection="column">
-            {lines.map((line, i) => (
-                <LineView key={`s${i}`} line={line} />
-            ))}
+            {lines.map((line, i) =>
+                i === 0 && copied ? (
+                    <Box key={`s${i}`}>
+                        <Box flexGrow={1} flexShrink={1}>
+                            <LineView line={line} />
+                        </Box>
+                        <Text color={theme.success} dimColor>
+                            {" ✓ copied"}
+                        </Text>
+                    </Box>
+                ) : (
+                    <LineView key={`s${i}`} line={line} />
+                ),
+            )}
             {planLines.map((line, i) => (
                 <LineView key={`p${i}`} line={line} />
             ))}

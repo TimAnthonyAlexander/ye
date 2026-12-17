@@ -257,6 +257,7 @@ interface PendingConfigEditor {
 }
 
 const PLAN_IDLE_REFRESH_MS = 120_000;
+const STOP_ARM_MS = 3000;
 
 const prettyCwd = (): string => {
     const cwd = process.cwd();
@@ -490,6 +491,14 @@ export const App = ({
     // Lives here rather than in the list because the input stays live
     // alongside it and must not take the confirm keystroke as text.
     const [pendingKill, setPendingKill] = useState<string | null>(null);
+    // The open agent a first Ctrl+C armed a stop for; a second one within
+    // STOP_ARM_MS stops it.
+    const [stopArmed, setStopArmed] = useState<string | null>(null);
+    useEffect(() => {
+        if (stopArmed === null) return;
+        const timer = setTimeout(() => setStopArmed(null), STOP_ARM_MS);
+        return () => clearTimeout(timer);
+    }, [stopArmed]);
     // Bumped whenever the subagent manager reports a change; the list itself is
     // read from the manager during render.
     const [agentsVersion, setAgentsVersion] = useState(0);
@@ -679,6 +688,7 @@ export const App = ({
 
     const switchAgent = (next: string): void => {
         setPendingKill(null);
+        setStopArmed(null);
         if (next === selectedAgent) return;
         jumpToBottom();
         setSelectedAgent(next);
@@ -1750,6 +1760,18 @@ export const App = ({
                 if (!promptOpen) chatInputRef.current?.clear();
                 return;
             }
+            // An open agent is what Ctrl+C stops, never the main chat's turn
+            // behind it.
+            if (viewed) {
+                if (viewed.status !== "running") return;
+                if (stopArmed === viewed.id) {
+                    setStopArmed(null);
+                    killSubagent(viewed.id);
+                } else {
+                    setStopArmed(viewed.id);
+                }
+                return;
+            }
             if (streamingRef.current && abortRef.current) {
                 // If the user already queued a follow-up while the model was
                 // streaming, treat Ctrl+C as "interrupt and proceed": abort
@@ -2540,6 +2562,13 @@ export const App = ({
                 {error !== null && (
                     <Box marginBottom={1}>
                         <Text color={theme.danger}>error: {error}</Text>
+                    </Box>
+                )}
+                {viewed && stopArmed === viewed.id && viewed.status === "running" && (
+                    <Box marginBottom={1}>
+                        <Text color={theme.warning}>
+                            Press Ctrl+C again to stop this agent ({viewed.id})
+                        </Text>
                     </Box>
                 )}
                 {viewed && viewed.mailbox.rejected().length > 0 && (
