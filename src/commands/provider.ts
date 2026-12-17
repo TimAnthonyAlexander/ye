@@ -8,66 +8,41 @@ import type {
     SlashCommandResult,
 } from "./types.ts";
 
-const PROVIDER_LABELS: Readonly<Record<string, { label: string; description?: string }>> = {
-    openrouter: {
-        label: "OpenRouter",
-        description: "Multi-model gateway. Default OPENROUTER_API_KEY.",
-    },
-    anthropic: {
-        label: "Anthropic",
-        description: "Claude direct. Default ANTHROPIC_API_KEY. Prompt caching enabled.",
-    },
-    openai: {
-        label: "OpenAI",
-        description: "GPT-5 Responses API. Default OPENAI_API_KEY. Reasoning & prompt caching.",
-    },
-    deepseek: {
-        label: "DeepSeek",
-        description:
-            "DeepSeek native API. Default DEEPSEEK_API_KEY. Full reasoning round-trip on V4 Pro / V4 Flash.",
-    },
-    ollama: {
-        label: "Ollama",
-        description:
-            "Local models via http://localhost:11434. No key needed for local; OLLAMA_API_KEY for cloud.",
-    },
-    llama: {
-        label: "llama-server",
-        description:
-            "llama.cpp's server, local or remote. Set it up with /provider llama url <url> and /provider llama key.",
-    },
-    dario: {
-        label: "Anthropic (Subscription)",
-        description:
-            "Claude on your Pro/Max subscription via a local dario proxy at http://localhost:3456. No API key.",
-    },
-    "dario-openai": {
-        label: "ChatGPT (Subscription)",
-        description:
-            "GPT on your ChatGPT Plus/Pro plan via the same local dario proxy. No API key.",
-    },
+const PROVIDER_LABELS: Readonly<Record<string, string>> = {
+    dario: "Claude Subscription",
+    "dario-openai": "ChatGPT Subscription",
+    anthropic: "Anthropic API",
+    openai: "OpenAI API",
+    openrouter: "OpenRouter",
+    deepseek: "DeepSeek",
+    ollama: "Ollama",
+    llama: "llama-server",
 };
 
+const PICKER_ORDER: readonly string[] = [
+    "dario",
+    "dario-openai",
+    "anthropic",
+    "openai",
+    "openrouter",
+];
+
+const providerLabel = (id: string): string => PROVIDER_LABELS[id] ?? id;
+
 const buildOptions = (): readonly PickerOption[] =>
-    PROVIDER_IDS.map((id) => {
-        const meta = PROVIDER_LABELS[id];
-        return meta
-            ? {
-                  id,
-                  label: meta.label,
-                  ...(meta.description ? { description: meta.description } : {}),
-              }
-            : { id, label: id };
-    });
+    [...PICKER_ORDER, ...PROVIDER_IDS.filter((id) => !PICKER_ORDER.includes(id))].map((id) => ({
+        id,
+        label: providerLabel(id),
+    }));
 
 const applyChoice = async (next: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
     if (next === ctx.providerId) {
-        ctx.addSystemMessage(`Already using ${next}.`);
+        ctx.addSystemMessage(`Already using ${providerLabel(next)}.`);
         return { kind: "ok" };
     }
     try {
         await ctx.setProvider(next);
-        ctx.addSystemMessage(`Provider → ${next}.`);
+        ctx.addSystemMessage(`Provider → ${providerLabel(next)}.`);
         return { kind: "ok" };
     } catch (e) {
         return { kind: "error", message: e instanceof Error ? e.message : String(e) };

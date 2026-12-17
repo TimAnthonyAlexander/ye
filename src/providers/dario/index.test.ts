@@ -115,8 +115,8 @@ describe("registry wiring", () => {
     test("dario models are registered and default to Opus 5.5", () => {
         const models = listModels("dario");
         expect(models.length).toBeGreaterThan(0);
-        expect(defaultModelFor("dario")?.id).toBe("claude-opus-5-5");
-        expect(models.map((m) => m.id)).toContain("claude-opus-5[1m]");
+        expect(defaultModelFor("dario")?.id).toBe("claude-opus-5-5[1m]");
+        expect(models.map((m) => m.id)).toContain("claude-sonnet-5-5");
     });
 
     test("every registered dario model has a context size", () => {

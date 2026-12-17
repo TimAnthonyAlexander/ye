@@ -37,7 +37,7 @@ const SKILLS: readonly Skill[] = [
         disallowedTools: ["Bash"],
     }),
     mkSkill({ name: "plain", description: "declares nothing" }),
-    mkSkill({ name: "pinned", description: "pins a model", model: "claude-opus-4-8" }),
+    mkSkill({ name: "pinned", description: "pins a model", model: "claude-opus-4-7" }),
 ];
 
 setSkillRegistry(
@@ -105,7 +105,7 @@ describe("Skill tool scope", () => {
     test("a resolvable model is pinned on the scope, silently", async () => {
         const sessionId = uniqueSession();
         const body = await run(sessionId, "anthropic", "pinned");
-        expect(getSkillScope(sessionId)?.model).toBe("claude-opus-4-8");
+        expect(getSkillScope(sessionId)?.model).toBe("claude-opus-4-7");
         expect(body).not.toContain("Note:");
         clearSkillScope(sessionId);
     });
@@ -114,7 +114,7 @@ describe("Skill tool scope", () => {
         const sessionId = uniqueSession();
         const body = await run(sessionId, "openai", "pinned");
         expect(getSkillScope(sessionId)).toBeUndefined();
-        expect(body.split("\n")[0]).toContain('skill "pinned" requests model "claude-opus-4-8"');
+        expect(body.split("\n")[0]).toContain('skill "pinned" requests model "claude-opus-4-7"');
         expect(body).toContain("Do the thing.");
         clearSkillScope(sessionId);
     });

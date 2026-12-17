@@ -64,8 +64,8 @@ export const CostCommand: SlashCommand = {
         if (ctx.providerId === DARIO_PROVIDER_ID || ctx.providerId === DARIO_OPENAI_PROVIDER_ID) {
             const [label, plan] =
                 ctx.providerId === DARIO_PROVIDER_ID
-                    ? ["Anthropic (Subscription)", "Claude"]
-                    : ["ChatGPT (Subscription)", "ChatGPT"];
+                    ? ["Claude Subscription", "Claude"]
+                    : ["ChatGPT Subscription", "ChatGPT"];
             lines.push(
                 "",
                 `${label} turns are not billed per token — they draw on your`,

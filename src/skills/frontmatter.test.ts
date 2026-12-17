@@ -260,15 +260,15 @@ describe("resolveSkillModel", () => {
         });
 
     test("resolves a registered model on its own provider", () => {
-        const r = resolve("claude-opus-4-8", "anthropic");
-        expect(r.model).toBe("claude-opus-4-8");
+        const r = resolve("claude-opus-4-7", "anthropic");
+        expect(r.model).toBe("claude-opus-4-7");
         expect(r.notice).toBeNull();
     });
 
     test("falls back with a one-line notice when the model belongs to another provider", () => {
-        const r = resolve("claude-opus-4-8", "openai");
+        const r = resolve("claude-opus-4-7", "openai");
         expect(r.model).toBeNull();
-        expect(r.notice).toContain("claude-opus-4-8");
+        expect(r.notice).toContain("claude-opus-4-7");
         expect(r.notice).toContain("openai");
         expect(r.notice).toContain("active-model");
         expect(r.notice?.split("\n")).toHaveLength(1);

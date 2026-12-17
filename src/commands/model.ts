@@ -97,16 +97,21 @@ const buildDarioOptions = (
     discovered: readonly string[] | null,
 ): PickerOption[] => {
     const builtin = listModels(providerId);
-    if (discovered === null || discovered.length === 0) {
+    // The Claude list is curated; a ChatGPT seat lists its own models per account.
+    const live =
+        providerId === "dario"
+            ? (discovered ?? []).filter((id) => builtin.some((m) => sameModel(id, m.id)))
+            : (discovered ?? []);
+    if (live.length === 0) {
         return builtin.map((m) => ({ id: m.id, label: m.label }));
     }
     const opts: PickerOption[] = [
         { id: HDR_DARIO_LIVE_ID, kind: "header", label: "served by your dario" },
     ];
-    for (const id of discovered) {
+    for (const id of live) {
         opts.push({ id, label: builtin.find((m) => sameModel(id, m.id))?.label ?? id });
     }
-    const rest = builtin.filter((m) => !discovered.some((id) => sameModel(id, m.id)));
+    const rest = builtin.filter((m) => !live.some((id) => sameModel(id, m.id)));
     if (rest.length > 0) {
         opts.push({ id: HDR_DARIO_BUILTIN_ID, kind: "header", label: "built-in list" });
         for (const m of rest) opts.push({ id: m.id, label: m.label });

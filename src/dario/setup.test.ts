@@ -312,7 +312,7 @@ describe("ensureDarioReady for a ChatGPT plan", () => {
         const { rt } = runtimeOf({ installed: false });
         await ensureDarioReady(surface, rt, BASE, "chatgpt");
         const text = messages.join("\n");
-        expect(text).toContain("ChatGPT (Subscription) needs the dario proxy");
+        expect(text).toContain("ChatGPT Subscription needs the dario proxy");
         expect(text).toContain("only OpenAI can say");
     });
 });

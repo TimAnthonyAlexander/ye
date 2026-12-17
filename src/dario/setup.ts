@@ -106,8 +106,8 @@ const DISCLOSURE: Readonly<Record<DarioPlan, string>> = {
 };
 
 const PLAN_LABEL: Readonly<Record<DarioPlan, string>> = {
-    claude: "Anthropic (Subscription)",
-    chatgpt: "ChatGPT (Subscription)",
+    claude: "Claude Subscription",
+    chatgpt: "ChatGPT Subscription",
 };
 
 const tail = (output: string, count = 20): readonly string[] => {
