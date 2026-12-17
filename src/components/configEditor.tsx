@@ -12,6 +12,7 @@ import {
     type FieldRow,
 } from "../config/registry.ts";
 import { theme } from "../ui/theme.ts";
+import { type Hint, KeyHints, Panel, SelectRow } from "./panel.tsx";
 
 const MAX_VISIBLE = 14;
 
@@ -61,7 +62,7 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
             if (row.kind === "info") return Math.max(width, row.label.length);
             return width;
         }, 0) + 2;
-    const valueWidth = Math.max(16, columns - labelWidth - 22);
+    const valueWidth = Math.min(36, Math.max(16, columns - labelWidth - 22));
 
     const lastWindowStart = useRef(0);
     let windowStart = lastWindowStart.current;
@@ -166,18 +167,26 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
     const description = activeRow && isSelectableRow(activeRow) ? activeRow.field.description : "";
     const pending = changes.size;
 
+    const hints: readonly Hint[] =
+        editing !== null
+            ? [
+                  ["enter", "accept"],
+                  ["esc", "cancel"],
+              ]
+            : [
+                  ["↑↓", "move"],
+                  ["←→", "change"],
+                  ["enter", "edit"],
+                  ["esc", pending > 0 ? `save ${pending}` : "save"],
+                  ["ctrl+c", "discard"],
+              ];
+
     return (
-        <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={theme.accent}
-            paddingX={1}
-            marginBottom={1}
-        >
-            <Text bold color={theme.accent}>
-                Settings
-            </Text>
-            {windowStart > 0 && <Text dimColor>↑ {windowStart} more</Text>}
+        <Panel bar={theme.accent} raised marginBottom={1}>
+            <Box marginBottom={1}>
+                <Text bold>Settings</Text>
+            </Box>
+            {windowStart > 0 && <Text dimColor>{`  ↑ ${windowStart} more`}</Text>}
             {windowed.map((row, indexInWindow) => {
                 const i = windowStart + indexInWindow;
                 if (row.kind === "header") {
@@ -189,13 +198,11 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
                 }
                 if (row.kind === "info") {
                     return (
-                        <Box key={`i-${row.section}-${row.label}`}>
-                            <Text dimColor>{`   ${row.label.padEnd(labelWidth)}`}</Text>
-                            <Text dimColor>
-                                {truncate(row.value, valueWidth).padEnd(valueWidth)}
-                            </Text>
-                            <Text dimColor> ({row.note})</Text>
-                        </Box>
+                        <Text key={`i-${row.section}-${row.label}`} dimColor wrap="truncate">
+                            {`  ${row.label.padEnd(labelWidth)}`}
+                            {truncate(row.value, valueWidth).padEnd(valueWidth)}
+                            {`  ${row.note}`}
+                        </Text>
                     );
                 }
                 const isActive = i === active;
@@ -203,43 +210,45 @@ export const ConfigEditor = ({ rows, onClose }: ConfigEditorProps) => {
                 const value = valueOf(row);
                 const isEditing = editing !== null && editing.path === row.field.path;
                 return (
-                    <Box key={row.field.path}>
-                        <Text color={isActive ? theme.accent : undefined}>
-                            {isActive ? "▸" : " "}
-                            {changed ? "·" : " "}{" "}
+                    <SelectRow key={row.field.path} active={isActive}>
+                        <Text wrap="truncate">
+                            <Text bold={isActive}>{row.field.label.padEnd(labelWidth)}</Text>
+                            {isEditing ? (
+                                <>
+                                    {editing.text}
+                                    <Text inverse> </Text>
+                                </>
+                            ) : (
+                                <>
+                                    <Text dimColor={value === undefined}>
+                                        {truncate(formatValue(value), valueWidth).padEnd(
+                                            valueWidth,
+                                        )}
+                                    </Text>
+                                    {changed ? (
+                                        <Text color={theme.accent}>{"  pending"}</Text>
+                                    ) : (
+                                        <Text dimColor>{`  ${row.origin}`}</Text>
+                                    )}
+                                </>
+                            )}
                         </Text>
-                        <Text color={isActive ? theme.accent : undefined}>
-                            {row.field.label.padEnd(labelWidth)}
-                        </Text>
-                        {isEditing ? (
-                            <>
-                                <Text>{editing.text}</Text>
-                                <Text inverse> </Text>
-                            </>
-                        ) : (
-                            <>
-                                <Text dimColor={value === undefined}>
-                                    {truncate(formatValue(value), valueWidth).padEnd(valueWidth)}
-                                </Text>
-                                <Text dimColor> ({changed ? "pending" : row.origin})</Text>
-                            </>
-                        )}
-                    </Box>
+                    </SelectRow>
                 );
             })}
-            {rows.length - windowEnd > 0 && <Text dimColor>↓ {rows.length - windowEnd} more</Text>}
+            {rows.length - windowEnd > 0 && (
+                <Text dimColor>{`  ↓ ${rows.length - windowEnd} more`}</Text>
+            )}
             <Box marginTop={1} flexDirection="column">
                 {notice !== null ? (
                     <Text color={theme.danger}>{notice}</Text>
                 ) : (
                     <Text dimColor>{description}</Text>
                 )}
-                <Text dimColor>
-                    {editing !== null
-                        ? "type a value · Enter accepts · Esc cancels"
-                        : `↑↓ move · ←→ change · Enter edits · Esc saves${pending > 0 ? ` (${pending} pending)` : ""} · Ctrl+C discards`}
-                </Text>
             </Box>
-        </Box>
+            <Box marginTop={1}>
+                <KeyHints hints={hints} />
+            </Box>
+        </Panel>
     );
 };

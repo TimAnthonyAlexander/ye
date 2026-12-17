@@ -2,6 +2,7 @@ import { Box, Text, useInput } from "ink";
 import { useState } from "react";
 import type { KeyPromptPayload } from "../providers/index.ts";
 import { theme } from "../ui/theme.ts";
+import { KeyHints, Panel } from "./panel.tsx";
 
 interface KeyPromptProps {
     readonly payload: KeyPromptPayload;
@@ -57,26 +58,27 @@ export const KeyPrompt = ({ payload, onRespond }: KeyPromptProps) => {
         }
     });
 
+    const count = `  ${buffer.length} ${buffer.length === 1 ? "char" : "chars"}`;
+
     return (
-        <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={theme.accent}
-            paddingX={1}
-            marginBottom={1}
-        >
-            <Text bold color={theme.accent}>
-                {payload.title}
-            </Text>
+        <Panel bar={theme.accent} raised marginBottom={1}>
+            <Text bold>{payload.title}</Text>
             <Text dimColor>{payload.description}</Text>
             <Box marginTop={1}>
-                <Text color={theme.accent}>›</Text>
-                <Text> {MASK_CHAR.repeat(buffer.length)}</Text>
-                <Text inverse> </Text>
+                <Text>
+                    {MASK_CHAR.repeat(buffer.length)}
+                    <Text inverse> </Text>
+                    {buffer.length > 0 && <Text dimColor>{count}</Text>}
+                </Text>
             </Box>
-            <Text dimColor>
-                {buffer.length} {buffer.length === 1 ? "char" : "chars"} · Enter saves · Esc cancels
-            </Text>
-        </Box>
+            <Box marginTop={1}>
+                <KeyHints
+                    hints={[
+                        ["enter", "save"],
+                        ["esc", "cancel"],
+                    ]}
+                />
+            </Box>
+        </Panel>
     );
 };

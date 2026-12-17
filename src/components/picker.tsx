@@ -177,8 +177,8 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
                     {windowed.map((opt, idxInWindow) => {
                         if (opt.kind === "header") {
                             return (
-                                <Text key={opt.id} dimColor>
-                                    {`  ${opt.label}`}
+                                <Text key={opt.id} dimColor bold>
+                                    {opt.label}
                                 </Text>
                             );
                         }
