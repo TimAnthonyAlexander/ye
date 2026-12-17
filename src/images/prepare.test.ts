@@ -17,15 +17,23 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
 });
 
+// Made here rather than read from a README screenshot: those are retaken at
+// whatever size the docs need, past the edge cap.
+const smallPng = async () => {
+    const Image = bunImage();
+    if (!Image) throw new Error("Bun.Image missing");
+    return new Image(SAMPLE_PNG).resize(800, 400).png().bytes();
+};
+
 test("a small PNG is stored byte for byte", async () => {
-    const bytes = await Bun.file(SAMPLE_PNG).bytes();
+    const bytes = await smallPng();
     const r = await prepareImage(bytes, { dir, tag: 3 });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.ref.mediaType).toBe("image/png");
     expect(r.ref.tag).toBe(3);
     expect(r.ref.width).toBe(r.ref.originalWidth);
-    expect(await Bun.file(r.ref.path).bytes()).toEqual(bytes);
+    expect(await Bun.file(r.ref.path).bytes()).toEqual(new Uint8Array(bytes));
 });
 
 test("an image past the edge cap is scaled down, aspect kept", async () => {
