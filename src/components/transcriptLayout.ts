@@ -41,6 +41,11 @@ const foldsInto = (item: ChatItem, next: ChatItem | undefined, verbose: boolean)
     item.status === "done" &&
     (thinkingMs(item) < MIN_THINKING_MS || next?.kind === "toolCall");
 
+// A finished think with no call after it folds back into the tool line before
+// it, so the transcript still reads in order.
+const foldsBack = (item: ChatItem, verbose: boolean): boolean =>
+    !verbose && item.kind === "thinking" && item.status === "done";
+
 type ToolCallItem = Extract<ChatItem, { kind: "toolCall" }>;
 
 const runUnit = (items: readonly ToolCallItem[], thoughtMs: number): RenderUnit =>
@@ -76,6 +81,20 @@ export const groupItems = (items: readonly ChatItem[], verbose: boolean): readon
         if (foldsInto(item, items[idx + 1], verbose)) {
             carried += items[idx + 1]?.kind === "toolCall" ? thinkingMs(item) : 0;
             continue;
+        }
+        if (foldsBack(item, verbose)) {
+            if (run.length > 0) {
+                runThought += thinkingMs(item);
+                continue;
+            }
+            const last = units[units.length - 1];
+            if (last?.kind === "single" && last.item.kind === "toolCall") {
+                units[units.length - 1] = {
+                    ...last,
+                    thoughtMs: (last.thoughtMs ?? 0) + thinkingMs(item),
+                };
+                continue;
+            }
         }
         const thought = carried;
         carried = 0;

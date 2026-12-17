@@ -48,6 +48,31 @@ describe("groupItems — thinking", () => {
         ["short think folds into the tool after it", [think("k", 5000), tool("1", "Bash")], "T+5s"],
         ["long think folds too", [think("k", 12_000), tool("1", "Bash")], "T+12s"],
         ["think before text keeps its line", [think("k", 5000), text("m")], "K M"],
+        [
+            "think after text keeps its line",
+            [text("u", "user"), think("k", 5000), text("m")],
+            "M K M",
+        ],
+        [
+            "think between a run and text folds back into the run",
+            [tool("1", "Read"), tool("2", "Edit"), think("k", 2000), text("m")],
+            "R2+2s M",
+        ],
+        [
+            "think after a single call folds back into it",
+            [tool("1", "Read"), think("k", 2000), text("m")],
+            "T+2s M",
+        ],
+        [
+            "think after a call with nothing after it yet folds back",
+            [tool("1", "Read"), tool("2", "Read"), think("k", 2000)],
+            "R2+2s",
+        ],
+        [
+            "folding back adds to the thought already on the call",
+            [think("a", 3000), tool("1", "Read"), think("b", 2000), text("m")],
+            "T+5s M",
+        ],
         ["sub-second think before text is dropped", [think("k", 400), text("m")], "M"],
         [
             "sub-second think before a tool folds silently",
@@ -181,9 +206,14 @@ describe("blankBefore", () => {
         ["a tool after text gets none (text leaves its own)", [text("m"), tool("1", "Bash")], "00"],
         ["text after a user bubble gets none", [text("u", "user"), text("m")], "00"],
         [
-            "a thinking line after a tool gets one",
+            "a live thinking line after a tool gets one",
+            [tool("1", "Bash"), think("k", 0, "live")],
+            "01",
+        ],
+        [
+            "a folded-back think leaves no line",
             [tool("1", "Bash"), think("k", 20_000), text("m")],
-            "011",
+            "01",
         ],
         ["text after a thinking line gets one", [think("k", 20_000), text("m")], "01"],
     ] as const)("%s", (_, items, expected) => {
