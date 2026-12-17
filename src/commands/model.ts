@@ -82,6 +82,13 @@ const buildOllamaOptions = (tags: readonly OllamaTag[]): PickerOption[] => {
 // Same shape as Ollama's: what the proxy says it serves first, then whatever of
 // the built-in list it did not mention. A discovered id the registry has never
 // heard of is listed under its own name.
+// dario serves some models under a dated id (`claude-haiku-4-5-20251001`) that
+// the registry knows undated; both name the same model.
+const sameModel = (discoveredId: string, builtinId: string): boolean =>
+    discoveredId === builtinId ||
+    (discoveredId.startsWith(`${builtinId}-`) &&
+        /^\d{8}$/.test(discoveredId.slice(builtinId.length + 1)));
+
 const buildDarioOptions = (
     providerId: string,
     discovered: readonly string[] | null,
@@ -94,9 +101,9 @@ const buildDarioOptions = (
         { id: HDR_DARIO_LIVE_ID, kind: "header", label: "served by your dario" },
     ];
     for (const id of discovered) {
-        opts.push({ id, label: builtin.find((m) => m.id === id)?.label ?? id });
+        opts.push({ id, label: builtin.find((m) => sameModel(id, m.id))?.label ?? id });
     }
-    const rest = builtin.filter((m) => !discovered.includes(m.id));
+    const rest = builtin.filter((m) => !discovered.some((id) => sameModel(id, m.id)));
     if (rest.length > 0) {
         opts.push({ id: HDR_DARIO_BUILTIN_ID, kind: "header", label: "built-in list" });
         for (const m of rest) opts.push({ id: m.id, label: m.label });
