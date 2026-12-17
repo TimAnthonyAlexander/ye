@@ -6,7 +6,6 @@ export const ClearCommand: SlashCommand = {
     description: "Clear the chat and start a fresh session. Old transcript is preserved on disk.",
     execute: async (_args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         await ctx.clearChat();
-        ctx.addSystemMessage("Chat cleared. New session started.");
         return { kind: "ok" };
     },
 };
