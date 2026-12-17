@@ -70,6 +70,7 @@ const render = (
     columns: readonly string[],
     detail: Detail,
     now: number,
+    grayscale: boolean,
 ): readonly Line[] => {
     const aliasWidth = Math.max(...seats.map((s) => Bun.stringWidth(s.alias)));
     const sep = detail === "bars" ? "  ·  " : " · ";
@@ -103,7 +104,7 @@ const render = (
                 return;
             }
             const text = cellText(w, detail, now);
-            const role = windowRole(w, seat.pace7d, now);
+            const role = grayscale ? null : windowRole(w, seat.pace7d, now);
             segs.push(role === null ? { text, dim: true } : { text, role });
             if (!last) segs.push({ text: " ".repeat(width - Bun.stringWidth(text)) });
         });
@@ -120,6 +121,7 @@ export const planUsageBlock = (
     provider: SeatProvider,
     width: number,
     now: number,
+    grayscale = false,
 ): readonly Line[] => {
     if (usage === null) return [];
     const all = orderSeats(usage, provider);
@@ -134,7 +136,7 @@ export const planUsageBlock = (
     ];
     let lines: readonly Line[] = [];
     for (const [detail, cols] of attempts) {
-        lines = render(seats, leadAlias, cols, detail, now);
+        lines = render(seats, leadAlias, cols, detail, now, grayscale);
         if (lines.every((l) => lineWidth(l) <= width)) break;
     }
     const extra = all.length - seats.length;

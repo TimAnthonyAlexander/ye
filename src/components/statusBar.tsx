@@ -121,7 +121,8 @@ export const StatusBar = ({
     });
     const copied = useCopied();
     const lines = planOnly ? [] : layoutStatus(parts, columns);
-    const planLines = plan === null ? [] : planUsageBlock(plan.usage, plan.provider, columns, now);
+    const planLines =
+        plan === null ? [] : planUsageBlock(plan.usage, plan.provider, columns, now, planOnly);
     return (
         <Box flexDirection="column">
             {lines.map((line, i) =>

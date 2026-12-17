@@ -20,11 +20,10 @@ export const HOME_MIN_ROWS = 24;
 
 export const heroWidth = (columns: number): number => Math.min(HERO_MAX_WIDTH, columns - 4);
 
-// Above the input: the mark and the version under it.
-export const HomeHero = memo(({ version }: { readonly version: string }) => (
+// Above the input: the mark.
+export const HomeHero = memo(() => (
     <Box flexDirection="column" alignItems="center" marginBottom={1}>
         <Wordmark />
-        <Text dimColor>v{version}</Text>
     </Box>
 ));
 HomeHero.displayName = "HomeHero";
@@ -56,6 +55,7 @@ interface HomeBelowProps {
     readonly recents: readonly SessionSummary[];
     readonly recentsLoaded: boolean;
     readonly tip: string;
+    readonly version: string;
     readonly inputEmpty: boolean;
     readonly onResume: (sessionId: string) => void;
 }
@@ -70,7 +70,16 @@ const Hint = ({ k, action }: { readonly k: string; readonly action: string }) =>
 
 // Under the input: where you are and the keys on one line, then the recents.
 export const HomeBelow = memo(
-    ({ cwd, branch, recents, recentsLoaded, tip, inputEmpty, onResume }: HomeBelowProps) => {
+    ({
+        cwd,
+        branch,
+        recents,
+        recentsLoaded,
+        tip,
+        version,
+        inputEmpty,
+        onResume,
+    }: HomeBelowProps) => {
         const [selectedIndex, setSelectedIndex] = useState(-1);
         const [showMore, setShowMore] = useState(false);
 
@@ -135,10 +144,15 @@ export const HomeBelow = memo(
                         totalCount={recents.length}
                     />
                 </Box>
-                <Box marginTop={1}>
-                    <Text dimColor wrap="truncate-end">
-                        Tip: {tip}
-                    </Text>
+                <Box marginTop={1} justifyContent="space-between">
+                    <Box flexShrink={1} minWidth={0}>
+                        <Text dimColor wrap="truncate-end">
+                            Tip: {tip}
+                        </Text>
+                    </Box>
+                    <Box flexShrink={0} marginLeft={2}>
+                        <Text dimColor>v{version}</Text>
+                    </Box>
                 </Box>
             </Box>
         );

@@ -2541,6 +2541,7 @@ export const App = ({
                                   recents={homeRecents}
                                   recentsLoaded={homeRecentsLoaded}
                                   tip={homeTip}
+                                  version={pkg.version}
                                   inputEmpty={currentInput.length === 0}
                                   onResume={(id) => {
                                       void loadSession(id).catch((e) => {
@@ -2601,7 +2602,7 @@ export const App = ({
             }
             pane={
                 showHome ? (
-                    <HomeHero version={pkg.version} />
+                    <HomeHero />
                 ) : (
                     <Chat
                         // Lines cut to the width read it while rendering, so a

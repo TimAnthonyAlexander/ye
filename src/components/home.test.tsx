@@ -74,7 +74,7 @@ describe("the hero", () => {
             renderFrame(
                 <Screen
                     rows={rows - 1}
-                    pane={<HomeHero version="5.0.0" />}
+                    pane={<HomeHero />}
                     footer={null}
                     hero={{
                         width: heroWidth(columns),
@@ -87,6 +87,7 @@ describe("the hero", () => {
                                 )}
                                 recentsLoaded
                                 tip="Type @ to mention a file."
+                                version="5.0.0"
                                 inputEmpty={false}
                                 onResume={() => {}}
                             />
