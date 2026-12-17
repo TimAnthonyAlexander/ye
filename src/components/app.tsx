@@ -193,6 +193,7 @@ type QueuedSend =
           readonly attachments: readonly ExpandedAttachment[];
           readonly images: readonly ImageRef[];
       }
+    | { readonly kind: "bang"; readonly id: string; readonly text: string }
     | { readonly kind: "hidden"; readonly prompt: string };
 
 interface QueuedDisplayItem {
@@ -811,9 +812,9 @@ export const App = ({
     const syncQueueDisplay = (): void => {
         setQueuedCount(queueRef.current.length);
         setQueuedDisplay(
-            queueRef.current
-                .filter((q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user")
-                .map((q) => ({ id: q.id, text: q.text })),
+            queueRef.current.flatMap((q) =>
+                q.kind === "hidden" ? [] : [{ id: q.id, text: q.text }],
+            ),
         );
     };
 
@@ -821,7 +822,8 @@ export const App = ({
     // per line, so they go out again as one message — the queue sends as one
     // prompt anyway. Only the raw typed text is restored: mentions are
     // re-expanded (and their attachments rebuilt) when it's submitted again.
-    // Hidden prompts stay queued; they were never typed.
+    // Hidden prompts stay queued; they were never typed. So do `!` commands:
+    // joined with other lines, the shell would run those lines too.
     const popQueuedForEdit = (): string | null => {
         const typed = queueRef.current.filter(
             (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
@@ -837,13 +839,19 @@ export const App = ({
     // whole chain to end. Hidden prompts (commands, skills) still wait. A queue
     // left when the chain ends is sent by drainQueue as a prompt of its own, so
     // hasQueued never revives the chain.
+    // A message typed after a queued `!` command waits for it, so the model
+    // reads the command's output first.
     const mainMailbox: MailboxDrain = {
         drain: () => {
-            const typed = queueRef.current.filter(
+            const cut = queueRef.current.findIndex((q) => q.kind === "bang");
+            const ahead = cut === -1 ? queueRef.current : queueRef.current.slice(0, cut);
+            const typed = ahead.filter(
                 (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
             );
             if (typed.length === 0) return [];
-            queueRef.current = queueRef.current.filter((q) => q.kind !== "user");
+            queueRef.current = queueRef.current.filter(
+                (q) => q.kind !== "user" || !typed.includes(q),
+            );
             syncQueueDisplay();
             return typed.map((q) => {
                 appendUserToChat(q.text, q.attachments);
@@ -1508,9 +1516,19 @@ export const App = ({
     // command alike. Draining one message per turn made the model answer each
     // in sequence, repeating itself. Each user message still gets its own
     // bubble in the chat; `lead` (a `!` command's output) goes first.
+    // A queued `!` command runs on its own, and its output then leads the
+    // messages queued behind it; messages ahead of it go out first.
     const drainQueue = async (lead?: string): Promise<boolean> => {
-        const queued = queueRef.current;
-        queueRef.current = [];
+        const first = queueRef.current[0];
+        if (lead === undefined && first?.kind === "bang") {
+            queueRef.current = queueRef.current.slice(1);
+            syncQueueDisplay();
+            await runBang(first.text);
+            return true;
+        }
+        const cut = queueRef.current.findIndex((q) => q.kind === "bang");
+        const queued = cut === -1 ? queueRef.current : queueRef.current.slice(0, cut);
+        queueRef.current = cut === -1 ? [] : queueRef.current.slice(cut);
         syncQueueDisplay();
         if (queued.length === 0 && lead === undefined) return false;
         const parts: string[] = lead !== undefined ? [lead] : [];
@@ -1520,7 +1538,7 @@ export const App = ({
                 appendUserToChat(q.text, q.attachments);
                 parts.push(q.expanded);
                 images.push(...q.images);
-            } else {
+            } else if (q.kind === "hidden") {
                 parts.push(q.prompt);
             }
         }
@@ -2058,6 +2076,13 @@ export const App = ({
         cancelPendingWakeup();
 
         if (text.trimStart().startsWith("!")) {
+            // Mid-turn it waits for the turn: running now would take over the
+            // turn's abort controller and streaming flag.
+            if (streamingRef.current) {
+                queueRef.current.push({ kind: "bang", id: newChatItemId(), text });
+                syncQueueDisplay();
+                return;
+            }
             await runBang(text);
             return;
         }
