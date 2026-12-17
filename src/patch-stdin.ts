@@ -81,6 +81,7 @@ process.stdin.read = function (size?: number) {
         if (consumeMouse(key)) continue;
         const rewritten = transform(key) ?? key;
         if (consumeSelectionKey(key, rewritten)) continue;
+        if (rewritten === "") continue;
         ready.push(rewritten);
     }
     buf = rest;

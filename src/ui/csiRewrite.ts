@@ -28,6 +28,10 @@ const decodeMod = (m: number) => {
     return { shift: !!(v & 1), meta: !!(v & 2), ctrl: !!(v & 4) };
 };
 
+// Only @, letters and [\]^_ have a C0 control code; Ctrl+0 or Ctrl+9 has none
+// and is dropped ("") rather than passed on as a raw escape sequence.
+const ctrlChar = (code: number): string => (code >= 64 ? String.fromCodePoint(code & 0x1f) : "");
+
 // Kitty functional key codepoints → legacy escape sequences.
 // From https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions
 const KITTY_MAP: Record<number, string> = {
@@ -88,7 +92,7 @@ const rewriteCsiU = (codepoint: number, modifier: number): string | null => {
     // Printable ASCII with modifiers.
     if (codepoint >= 32 && codepoint <= 126) {
         const ch = String.fromCodePoint(codepoint);
-        if (m.ctrl && !m.meta) return String.fromCodePoint(codepoint - (m.shift ? 64 : 96));
+        if (m.ctrl && !m.meta) return ctrlChar(codepoint);
         if (m.meta && !m.ctrl) return `\x1b${ch}`;
         return ch;
     }
@@ -138,7 +142,7 @@ const rewriteModifyOtherKeys = (keycode: number, modifier: number): string | nul
 
     if (keycode >= 32 && keycode <= 126) {
         const ch = String.fromCodePoint(keycode);
-        if (m.ctrl && !m.meta) return String.fromCodePoint(keycode - (m.shift ? 64 : 96));
+        if (m.ctrl && !m.meta) return ctrlChar(keycode);
         if (m.meta && !m.ctrl) return `\x1b${ch}`;
         return ch;
     }

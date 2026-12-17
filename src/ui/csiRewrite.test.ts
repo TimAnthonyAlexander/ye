@@ -36,4 +36,16 @@ describe("transform", () => {
     test("Ctrl+Backspace still maps to kill-word", () => {
         expect(transform("\x1b[127;5u")).toBe("\x17");
     });
+
+    test("Ctrl+digit has no control code and is dropped instead of throwing", () => {
+        expect(transform("\x1b[48;5u")).toBe("");
+        expect(transform("\x1b[57;5u")).toBe("");
+        expect(transform("\x1b[27;5;48~")).toBe("");
+    });
+
+    test("Ctrl+letter maps to its control code with or without Shift", () => {
+        expect(transform("\x1b[111;5u")).toBe("\x0f");
+        expect(transform("\x1b[97;6u")).toBe("\x01");
+        expect(transform("\x1b[27;5;111~")).toBe("\x0f");
+    });
 });
