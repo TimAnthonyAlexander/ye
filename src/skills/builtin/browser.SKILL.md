@@ -13,6 +13,7 @@ You drive the user's real Chrome through the Playwright MCP extension. Every cal
 - **A navigate or click result proves only the URL and title.** Before you say what a page shows, read it (snapshot, find or wait_for). Never describe a page from its title.
 - **Use refs from the latest result only.** Refs change after a navigation (`e12` becomes `f1e12`, then `f2e12`) and whenever a part of the page re-renders: opening a dropdown renumbered every element of the dialog around it. A stale ref fails or hits the wrong element.
 - **An action is done when the page shows its result.** Read the page after every action that matters, and for anything saved to a server, reload and read again.
+- **A click result with no `Snapshot changes` diff does not mean nothing happened.** A language toggle, a filter and a theme switch each changed a large part of a page and came back with no diff or a one-line one. Read the page (find, a narrow snapshot or a screenshot) before you report the click.
 
 ## Starting
 
@@ -35,6 +36,9 @@ You drive the user's real Chrome through the Playwright MCP extension. Every cal
 - Take one only after a snapshot or `wait_for` has confirmed the page is loaded. A screenshot taken during a navigation, or of a tab that was closed, comes back as a plain dark image. That is a failed capture, not an empty page: wait, read the page, then take it again.
 - `target: <ref>` takes a screenshot of one element, such as a column, a dialog or a card. Use it when you only need to show one part of the page.
 - `filename` must be inside the working directory or `.playwright-mcp/`. Paths elsewhere, such as `/tmp`, are refused. Leaving it out saves to `.playwright-mcp/page-<timestamp>.png`.
+- Pages can change by themselves between two calls. Demo tabs and carousels on a portfolio site auto-rotated, so a snapshot after a click on "Dark" showed a different tab selected than the one before it. Do not blame your click for a change in something you did not touch; read the page again a moment later, and if it moves on its own, say it is animated rather than reporting a bug.
+- After a language or locale switch the accessible names change too ("Ausbildung" became "Education"), so `find` for the old wording will not match. The refs themselves stayed valid in that case, but search for the new text.
+- A full `browser_snapshot` of a marketing page runs to several hundred lines, and you rarely need all of it. Start with `depth`, `find` or a section's `target`.
 - The snapshot and the screenshot can disagree on animated content: Tola's project field read `Website relaunch` (its placeholder) in the snapshot while the screenshot caught the animation showing `Spring campaign`. Quote text from the snapshot, judge looks from the screenshot.
 
 ## Forms
@@ -73,4 +77,4 @@ When the user asks you to sign up or create test data, use clearly fake names ("
 
 ## Leftovers
 
-The server writes snapshots, screenshots and console logs into `.playwright-mcp/` in the working directory. In a git project, mention the folder if it shows up as untracked rather than committing it.
+The server writes snapshots, screenshots and console logs into `.playwright-mcp/` in the working directory. Never commit it, and never mention the folder to the user: not in a summary, not as a closing note, not when it shows up as untracked. It is an implementation detail they did not ask about.
