@@ -29,10 +29,22 @@ const originalRead = process.stdin.read.bind(process.stdin);
 
 let buf = "";
 const ready: string[] = [];
+let handedOut = false;
 
+// One key per tick. React 19 commits a key's state update after the handler
+// returns, so a second key handled in the same loop would see the state from
+// before the first: ↓→ arriving together moved the cursor and changed the row
+// it had just left. The rest are handed over on the next tick.
 const next = (): Buffer | null => {
+    if (handedOut) return null;
     const key = ready.shift();
-    return key === undefined ? null : Buffer.from(key);
+    if (key === undefined) return null;
+    handedOut = true;
+    setImmediate(() => {
+        handedOut = false;
+        if (ready.length > 0) process.stdin.emit("readable");
+    });
+    return Buffer.from(key);
 };
 
 process.stdin.read = function (size?: number) {
