@@ -37,9 +37,9 @@ case "$OS" in
     ;;
 esac
 
-# 2. Dependency check: ripgrep is required by the Grep tool.
+# 2. Dependency check: ripgrep is optional; the Grep tool uses it when present.
 if ! command -v rg >/dev/null 2>&1; then
-  echo "ye: warning — ripgrep (rg) not on PATH. The Grep tool will fail until you install it (e.g., 'apt install ripgrep' or 'brew install ripgrep')."
+  echo "ye: note — ripgrep (rg) not on PATH. It is optional: the Grep tool falls back to a slower built-in scanner. Install it for faster searches (e.g., 'apt install ripgrep' or 'brew install ripgrep')."
 fi
 
 # 3. Build.

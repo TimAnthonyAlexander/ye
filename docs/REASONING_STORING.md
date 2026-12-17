@@ -207,6 +207,6 @@ Each writes a JSON report to `/tmp/ye-debug-reasoning-*` for offline inspection.
 
 ### Not yet implemented
 
-- Anthropic-native `cache_control` breakpoints per section 1 of this doc (per-block placement, ttl="1h" for coding sessions).
-- OpenAI Responses API reasoning preservation via `previous_response_id` (stateful) or `encrypted_content` (stateless / ZDR).
-- Per-pair model-switch whitelist for safe cross-version preservation (e.g. `deepseek-v4-pro ↔ deepseek-v4-flash`).
+- `ttl: "1h"` on Anthropic `cache_control` breakpoints. The breakpoints themselves are implemented in `anthropic/adapt.ts` (last system block, last tool, last message) at the default 5-minute ttl.
+- OpenAI Responses API reasoning preservation via `previous_response_id` (stateful). The stateless `encrypted_content` path is implemented: `openai/adapt.ts` requests `include: ["reasoning.encrypted_content"]` and replays `reasoning.encrypted` details as `reasoning` items; `openai/stream.ts` captures them.
+- Per-pair model-switch whitelist for safe cross-version preservation (e.g. `deepseek-v4-pro ↔ deepseek-flash`).

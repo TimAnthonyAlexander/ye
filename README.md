@@ -29,12 +29,13 @@ Works with:
 - OpenRouter (DeepSeek, Gemini, OpenAI, Anthropic, GLM, Qwen, Kimi, MiniMax, …)
 - Anthropic (direct)
 - OpenAI (direct)
-- DeepSeek (direct — full reasoning round-trip on V4 Pro / V4 Flash)
+- DeepSeek (direct — full reasoning round-trip on V4 Pro / Flash)
 - Ollama (local — `http://localhost:11434`, no API key required for local models)
+- Claude Pro/Max and ChatGPT plans (through the local [dario](https://github.com/askalf/dario) proxy — "Anthropic (Subscription)" and "ChatGPT (Subscription)")
 
 ## Install
 
-Requires [Bun](https://bun.sh) and [ripgrep](https://github.com/BurntSushi/ripgrep).
+Requires [Bun](https://bun.sh). [ripgrep](https://github.com/BurntSushi/ripgrep) is optional — Grep uses it when it is on `PATH` and falls back to a slower built-in scanner otherwise.
 
 **Prebuilt binaries** per platform — grab the latest from [GitHub Releases](https://github.com/TimAnthonyAlexander/ye/releases):
 
@@ -75,7 +76,9 @@ bun run build
 ye
 ```
 
-Ye opens in the current directory, streams model output, prompts before state-modifying tool calls.
+Ye opens in the current directory, streams model output, prompts before state-modifying tool calls. It runs full-screen on the terminal's alternate screen: the input stays at the bottom and the transcript scrolls with PgUp/PgDn and the mouse wheel.
+
+Slash commands include `/help`, `/mode`, `/model`, `/provider`, `/config` (edit settings in place), `/doctor` (check ripgrep, browser, config, key, storage, version, language servers), `/diff` (uncommitted changes), `/export` (transcript to a text file), `/resume`, `/rewind`, `/compact`, `/cost`, `/usage`, `/agents`, `/monitors`, `/mcp` and `/lsp`. `/help` lists them all.
 
 ### In action
 
@@ -110,44 +113,49 @@ End-to-end: ask Ye to build a site, get a finished result:
 **Modes** — cycle with `Shift+Tab`:
 
 - **NORMAL** — default. State-modifying tools prompt (y/n); read-only auto-allow.
-- **AUTO** — every tool auto-allows. For trusted projects and long sessions. Bash has no sandbox yet.
+- **AUTO** — tools auto-allow without a prompt, except Bash commands the risk heuristic flags (turn off with `permissions.heuristicGating: false`). For trusted projects and long sessions. Bash has no sandbox yet.
 - **PLAN** — read-only plus `ExitPlanMode`. Model proposes a plan, you accept it, mode flips back to NORMAL. Plans persist under `~/.ye/projects/<hash>/plans/`.
 
 Per-session override: `ye --mode AUTO` (or `NORMAL` / `PLAN`).
 
 **CLI flags**:
 
-- `ye --resume [sessionId]` — resume the last session (or a specific one).
+- `ye --resume [sessionId]` — resume the last session (or a specific one). `ye --continue` resumes the most recent without picking.
 - `ye --mode AUTO|NORMAL|PLAN` — start in a specific mode.
-- `ye -p "<prompt>"` — headless one-shot. Streams to stdout, exits when done. No TTY needed.
+- `ye --model <id>` / `ye --provider <id>` — use a model or provider for this run only (never saved).
+- `ye -p "<prompt>"` — headless one-shot. Streams to stdout, exits when done. No TTY needed. A piped or redirected stdin (`echo "prompt" | ye`) works the same way. `--output-format text|json|stream-json` picks the output shape.
+- `ye --max-budget-usd <n>` — stop the session once it has spent this much.
 - `ye --update` — self-update to the latest release binary for this platform.
+- `ye -h` / `ye -v` — help and version.
 
-**Project notes** — reads `YE.md` if present, otherwise also `CLAUDE.md` if present. 
+**Project notes** — reads the first of `CLAUDE.md`, `YE.md` or `AGENTS.md` found in the project root. 
 Project memory and sessions under `~/.ye/projects/<hash>/`, keyed by a stable hash of the project root.
 
 ## Tools
 
-Fifteen built-in tools:
+28 built-in tools (25 when no language server is configured, since the LSP navigation tools are dropped), plus any tools from connected MCP servers. The core set:
 
 | Tool | What it does |
 |------|--------------|
-| **Read** | Read a file (default 2000 lines, `offset` + `limit` for slicing). Absolute paths only. |
+| **Read** | Read a file (default 2000 lines, `offset` + `limit` for slicing). Absolute, `~`-prefixed, or relative to the working directory. |
 | **Edit** | Exact-string replace. Requires a prior Read of same file. `replace_all` flag. |
 | **Write** | Create or overwrite. If the file exists, prior Read is required. |
 | **Bash** | Run a shell command via `sh -c`. 2-min default timeout, 15-min max. |
-| **Grep** | Wraps `rg`. Three modes: content, files-with-matches, count. Type/glob filters. |
+| **Grep** | Wraps `rg`, with a pure-Bun fallback when `rg` is missing. Three modes: content, files-with-matches, count. Type/glob filters. |
 | **Glob** | File pattern match, sorted by mtime. Skips noise dirs (node_modules, .git, etc.). |
 | **TodoWrite** | Lightweight task list. Exactly one `in_progress` at a time. |
-| **Task** | Spawn an isolated subagent (explore, general, or verification). Sidechain transcript, summary returned. |
+| **Task** | Spawn an isolated subagent (explore, general, verification, fork, or a custom agent). Runs in the background by default. Sidechain transcript, summary returned. |
 | **WebFetch** | Fetch URL, HTML→markdown, small-model summarise. 15-min cache. Cross-host redirect detection. |
-| **WebSearch** | Search the web. Anthropic server-side, Brave, or DuckDuckGo fallback. Title + URL only. |
+| **WebSearch** | Search the web. Anthropic or OpenRouter server-side search where available; otherwise DuckDuckGo/Brave, scraped through a headless browser when one is found. Title + URL only. |
 | **Skill** | Invoke a named user/project skill for specialised instructions. Read-only metadata load. |
 | **SaveMemory** | Persist a memory note. Writes to project memory store, auto-selected in future sessions. |
 | **AskUserQuestion** | Ask the user a structured 2-4 option question with an optional multi-select. |
 | **EnterPlanMode** | Request a switch INTO PLAN mode. Triggers a permission prompt. |
 | **ExitPlanMode** | Write plan and prompt to leave PLAN mode. Only state-modifying tool allowed in PLAN. |
 
-Read-only tools (Read, Grep, Glob, WebFetch, WebSearch, Skill, AskUserQuestion) auto-allow in NORMAL mode. Everything else prompts.
+The rest: **BashOutput** / **KillShell** for background Bash tasks; **TaskOutput**, **SendMessage** (message or resume a background subagent — you can also steer one from the UI) and **KillAgent** for subagents; **Monitor** / **KillMonitor** to watch a condition or a time in the background (listed under `/monitors`); **ScheduleWakeup** to resume the conversation after a delay; **ForgetMemory**; **Diagnostics** (runs the configured typecheck or lint command); and the language-server tools **Definition**, **References** and **SymbolSearch** (see `/lsp`). MCP servers are managed with `/mcp`.
+
+Read-only tools (Read, Grep, Glob, WebFetch, WebSearch, Skill, AskUserQuestion, BashOutput, TaskOutput, Diagnostics, Definition, References, SymbolSearch, ScheduleWakeup) auto-allow in NORMAL mode. Everything else prompts.
 
 ## Providers
 
@@ -156,9 +164,10 @@ One canonical `Provider` interface; vendor differences live behind it. Tool-call
 - **OpenRouter** — default. Streams via SSE, OpenAI-compatible tool calls, context window discovered via the `/models` endpoint. Per-model reasoning preservation policy (`required` / `preserve` / `reject`) with consistency-strip-all enforcement. Routing strategy via `/routing` — `cheapest` (default), `fastest`, `latency`, or `sticky` (pins to first-responding upstream per model).
 - **Anthropic direct** — native tool-use blocks, prompt caching at the static/dynamic boundary. Uses `ANTHROPIC_API_KEY`.
 - **OpenAI** — latest **Responses API v1** (GPT-4.1/5 family). Interleaved reasoning & strict schema. Uses `OPENAI_API_KEY`.
-- **DeepSeek direct** — native V4 Pro / V4 Flash at `api.deepseek.com`. Full 1M context, full `reasoning_content` round-trip on tool-call sub-loops (the canonical path for V4 Pro reasoning; OpenRouter strips reasoning fields on every V4 Pro upstream except DeepInfra at 66k ctx — see [`docs/REASONING_STORING.md`](docs/REASONING_STORING.md) for the empirical matrix). Uses `DEEPSEEK_API_KEY`.
+- **DeepSeek direct** — native V4 Pro (`deepseek-v4-pro`) / Flash (`deepseek-flash`) at `api.deepseek.com`. Full 1M context, full `reasoning_content` round-trip on tool-call sub-loops (the canonical path for V4 Pro reasoning; OpenRouter strips reasoning fields on every V4 Pro upstream except DeepInfra at 66k ctx — see [`docs/REASONING_STORING.md`](docs/REASONING_STORING.md) for the empirical matrix). Uses `DEEPSEEK_API_KEY`.
 - **Ollama** — local models via `http://localhost:11434`. NDJSON streaming, native tool calling on supported models (qwen3, llama3.1+, mistral-nemo, etc.), context size discovered via `/api/show`. `/model` lists locally pulled models via `/api/tags`. No API key required for local; `OLLAMA_API_KEY` honored for cloud routes. Local models receive a compact system prompt (~5.8× smaller) tuned for their tighter instruction-following budget.
 - **Anthropic (Subscription)** — Claude on a Pro/Max plan instead of a per-token API bill, through [dario](https://github.com/askalf/dario). No API key. See below.
+- **ChatGPT (Subscription)** (`dario-openai`) — the same dario proxy on a ChatGPT plan, speaking the OpenAI Responses API to the Codex backend. No API key.
 
 Set the active provider and model in `~/.ye/config.json`, or switch mid-session with `/provider` and `/model`. Reasoning traces captured from any provider are persisted as `Message.reasoning_details` in the session transcript and replayed on `/resume` and `/rewind`; stripped on `/model` and `/provider` switches because signatures and encrypted blobs are model-version-bound.
 
@@ -179,7 +188,7 @@ Selecting it walks the whole setup, one confirmation per step:
 
 Nothing is installed, started or authenticated without an explicit yes, and every step shows the exact command first. If dario already has credentials — it reads Claude Code's, from `~/.claude/.credentials.json` or your OS keychain — the login step never fires. Declining the install cancels the switch; declining anything after it still switches and leaves you a one-line hint, the same way Ye treats a dead Ollama daemon. The install goes to your global npm prefix rather than `~/.ye`, because `dario` has to be on your `PATH` to be usable outside Ye.
 
-Models are dario's namespace, not the raw API's: Fable 5, Opus 5, Opus 4.8, Sonnet 5 and Haiku 4.5, each of the non-Haiku families also offered as a `[1m]` long-context variant. `[1m]` is a client-side label — the proxy strips it and rides the `context-1m` beta — so a plain id is 200K and a `[1m]` id is 1M.
+Models are dario's namespace, not the raw API's: Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 5, Sonnet 5, Fable 5, Opus 4.8 and Haiku 4.5, each of the non-Haiku models also offered as a `[1m]` long-context variant. `[1m]` is a client-side label — the proxy strips it and rides the `context-1m` beta — so a plain id is 200K and a `[1m]` id is 1M.
 
 Two deliberate differences from the API-key provider. `WebSearch` falls through to Ye's own Brave/DuckDuckGo engines, because the subscription OAuth path carries no server-side `web_search` tool. And these turns are absent from the pricing table on purpose: a flat-fee plan has no per-token dollars, so `/cost` and `/usage` record nothing rather than inventing a number, and `/cost` says why.
 
@@ -197,27 +206,31 @@ dario is independent, unofficial and third-party — not an Anthropic product, a
 
 ## Configuration
 
-`~/.ye/config.json` controls the default provider, default model, permission rules, the auto-compact threshold (default 50% of the context window), and the env-var name to read each provider's key from. Permission rules use a small glob — `Bash(rm:*)` style — and deny always overrides allow.
+`~/.ye/config.json` controls the default provider, default model, permission rules, the auto-compact threshold (default 80% of the context window), and the env-var name to read each provider's key from. Permission rules use a small glob — `Bash(rm:*)` style — and deny always overrides allow.
 
 ## Memory & sessions
 
 Everything Ye writes lives under `~/.ye/`:
 
-- **Notes hierarchy** — managed (`/etc/ye/CLAUDE.md`) → user (`~/.ye/CLAUDE.md`) → project (`CLAUDE.md` or `YE.md`) → local (`YE.local.md`, gitignored). Concatenated into context in order.
+- **Notes hierarchy** — managed (`/etc/ye/CLAUDE.md`) → user (`~/.ye/CLAUDE.md`) → project (first of `CLAUDE.md`, `YE.md`, `AGENTS.md`) → local (`YE.local.md`, gitignored). Concatenated into context in order.
 - **Auto-memory** — LLM-based selection of relevant memory files at turn start. No embeddings, no vector DB. Plain Markdown, version-controllable.
 - **Sessions** — append-only JSONL per session under `~/.ye/projects/<hash>/sessions/`. One event per line; replays are exact.
 - **Plans** — saved as `<word>-<word>.md` for memorability.
 - **Cross-session prompt history** — `~/.ye/history.jsonl`, scrollable with up-arrow.
 
-Disk is never destructively edited. Compaction records boundary markers and patches the chain at load time; the original transcript stays intact.
+Disk is never destructively edited. Compaction reshapes the in-memory history only and writes nothing back; the original transcript stays intact.
 
 ## Subagents
 
 Ye's defense against context blowup. Subagents run the same pipeline with isolated state, write their own sidechain transcript, and return a single summary string to the parent — full subagent history never enters parent context.
 
-- **Explore** — codebase search, read-only (Read/Glob/Grep). Takes a `thoroughness` param (`quick` / `medium` / `very_thorough`).
-- **General** — full toolset, runs in AUTO mode. Spawned via the Task tool with `kind: "general"`.
+- **Explore** — codebase search, read-only (Read/Glob/Grep, plus Definition/References/SymbolSearch with a language server). Takes a `thoroughness` param (`quick` / `medium` / `very_thorough`).
+- **General** — Read, Edit, Write, Bash, Grep, Glob and TodoWrite; runs in AUTO mode. Spawned via the Task tool with `kind: "general"`.
 - **Verification** — narrow, post-change verification subagent. Used to sanity-check a finished change without polluting the main transcript.
+- **Fork** — inherits a copy of the current conversation instead of starting fresh.
+- **Custom agents** — markdown agent definitions under `.ye/agents/` or `~/.ye/agents/`; Claude Code's `.claude/agents/` are picked up too.
+
+Task runs subagents in the background by default (`run_in_background: false` blocks until it finishes). `SendMessage` talks to a running or finished subagent.
 
 ## Skills
 

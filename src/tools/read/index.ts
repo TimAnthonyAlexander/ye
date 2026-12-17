@@ -34,8 +34,8 @@ const isBinary = (text: string): boolean => {
     return replacements / text.length > BINARY_REPLACEMENT_RATIO;
 };
 
-// Nested notes are injected at most once per session, so the set outlives any
-// single turn — turnState resets every turn and cannot hold this.
+// Nested notes are injected at most once per session, keyed by session id
+// because subagents read files under their own.
 const injectedNotes = new Set<string>();
 
 const nestedNotesReminder = async (path: string, ctx: ToolContext): Promise<string> => {

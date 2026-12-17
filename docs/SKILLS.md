@@ -6,9 +6,9 @@ The format is the open Agent Skills standard — the same SKILL.md works in Clau
 
 ## What skills are (and are not)
 
-Skills are **knowledge injection**, not sandboxes. A skill teaches the model to behave a certain way for a certain kind of task — it does not gate which tools the model is allowed to use. Tool gating is the permission system's job (`AUTO`/`NORMAL`/`PLAN` modes plus pattern rules in `~/.ye/config.json`); skills shouldn't reinvent that layer.
+Skills are **knowledge injection**, not a permission layer. A skill teaches the model to behave a certain way for a certain kind of task. Approving or denying individual calls is the permission system's job (`AUTO`/`NORMAL`/`PLAN` modes plus pattern rules in `~/.ye/config.json`); skills don't reinvent that layer.
 
-This shapes one concrete decision: **`allowed-tools` in skill frontmatter is parsed and ignored.** It exists in the open standard so SKILL.md files written for Claude Code keep working when copied into Ye, but Ye does not enforce it. If your skill body says "use Read for the audit, don't run Bash," write that in the body and trust the model to comply — the same way you trust it to comply with any system-prompt guidance. Don't reach for `allowed-tools` thinking it's a hard constraint here. It isn't.
+A skill can, however, **narrow** what the model sees while it is driving. `allowed-tools`, `disallowed-tools` and `model` in the frontmatter are enforced: once the Skill tool returns, the skill's scope (`src/skills/scope.ts`) is in force until the turn chain that invoked it ends. `allowed-tools` intersects with whatever allowlist is already in force (a subagent's, for example) and `disallowed-tools` subtracts from the pool (`src/tools/pool.ts`), so a skill can only take tools away, never grant one the surrounding scope removed; calls to the tools that remain still go through the normal permission flow. `model` pins the model for the rest of the chain if it is available on the active provider (`src/skills/model.ts`); otherwise Ye keeps the current model and says so. The last skill invoked wins: a skill that declares none of these clears the previous one's scope.
 
 ## File layout
 
@@ -52,8 +52,13 @@ You can interpolate slash-command arguments into the body:
 | `name` | yes | Lowercase letters, digits, hyphens. Max 64 chars. Must match the directory name. |
 | `description` | yes | Max 1024 chars. The model's *only* signal for when to auto-invoke; be explicit, list trigger phrases. |
 | `disable-model-invocation` | no | When `true`, the model cannot auto-invoke; only the user can fire it via slash. The skill is hidden from `<available_skills>`. Useful for skills that change destructive shared state (deploys, mass commits). |
+| `user-invocable` | no | When `false`, no `/<name>` slash command is bound; the skill stays model-invocable. |
+| `allowed-tools` | no | Tool names. Narrows the tool pool to these (intersected with any allowlist already in force) until the invoking turn chain ends. |
+| `disallowed-tools` | no | Tool names removed from the pool for the same span. |
+| `model` | no | Model id pinned for the rest of the invoking chain, if the active provider can serve it. |
+| `argument-hint` | no | Short text (max 256 chars) shown after `/<name>` in slash usage and as `(args: …)` in `<available_skills>`. |
 
-Other fields commonly seen in the wild (`allowed-tools`, `model`, `version`, `user-invocable`, `metadata`) are accepted by the parser and ignored. They will not break loading; they do not affect Ye's behavior. Keep them in the file if you want the same SKILL.md to work in Claude Code or another agent that does enforce them.
+Other fields commonly seen in the wild (`version`, `metadata`) are accepted by the parser and ignored. They will not break loading; they do not affect Ye's behavior. Keep them in the file if you want the same SKILL.md to work in Claude Code or another agent that does enforce them.
 
 ### Body length
 
@@ -94,13 +99,13 @@ There are two ways to invoke a skill:
 
 ### Slash command
 
-Every loaded skill auto-binds to `/<name>`:
+Every loaded skill auto-binds to `/<name>` unless its frontmatter sets `user-invocable: false`:
 
 ```
 /frontend-design build a landing page for a fintech analytics product
 ```
 
-Ye's built-in slash commands (`/help`, `/exit`, `/clear`, `/mode`, `/provider`, `/model`, `/resume`, `/rewind`, `/init`, `/copy`) always win on name conflict. A skill named `init` cannot shadow `/init`; the slash route is taken by the builtin and the skill stays reachable via the model-driven path below.
+Ye's 27 built-in slash commands (`/help`, `/clear` (alias `/new`), `/context`, `/compact`, `/copy`, `/cost`, `/usage`, `/diff`, `/status`, `/btw`, `/export`, `/memory`, `/permissions`, `/agents`, `/monitors`, `/mcp`, `/doctor`, `/lsp`, `/config`, `/mode`, `/provider`, `/model`, `/routing`, `/resume`, `/rewind`, `/init`, `/exit` (alias `/quit`); `src/commands/index.ts`) always win on name conflict, and markdown commands (project, then user) beat skills too. A skill named `init` cannot shadow `/init`; the slash route is taken by the builtin and the skill stays reachable via the model-driven path below.
 
 The slash invocation sends a hidden prompt instructing the model to call the Skill tool with the typed args. Same execution path either way.
 
@@ -125,8 +130,9 @@ If the slash command (or model `args` payload) is `foo "bar baz" qux`:
 - `$2` → `'qux'`
 - `$3..$N` → empty string
 - `$ARGUMENTS` → `foo "bar baz" qux` (verbatim, no quoting)
+- `$ARGUMENTS[N]` → same as `$N` (Claude Code's spelling of the 0-based positional; `$ARGUMENTS[1]` → `'bar baz'`)
 
-Use `$0..$N` when interpolating into a Bash command (the shell quoting is what you want). Use `$ARGUMENTS` when you want the user's raw input passed through to free-form prose.
+Substitution is a single pass, so text substituted in is never re-scanned. Use `$0..$N` when interpolating into a Bash command (the shell quoting is what you want). Use `$ARGUMENTS` when you want the user's raw input passed through to free-form prose.
 
 ## Writing good descriptions
 
@@ -195,12 +201,12 @@ Ye reads the relevant files, distills the pattern into a SKILL.md, and writes it
 
 - **`ye skills` CLI.** `list / show / new <name>` subcommands for managing skills from outside a session. Pure convenience.
 - **Subagent access.** The general subagent does not currently get the `Skill` tool. Skills can be added to the subagent toolset when a real use case appears.
-- **`disable-model-invocation: true` slash entry hiding.** Today, all skills appear in the slash picker. A future flag may hide such skills from `/<name>` discovery as well.
+- **Slash entry hiding — shipped as `user-invocable: false`.** A skill with that flag gets no `/<name>` binding; `disable-model-invocation: true` alone still leaves the slash entry in place.
 - **Hot reload.** Edit a SKILL.md mid-session, Ye won't notice until restart. Matches the `loadFileIndex` lifecycle.
 
 ## Explicitly not on the roadmap
 
-- **Tool sandboxing via skills.** `allowed-tools` will not be enforced. Skills inject context; tool gating is the permission system's job. See "What skills are (and are not)" above.
+- **Tool sandboxing via skills.** Skills inject context; per-call approval stays the permission system's job. (`allowed-tools` / `disallowed-tools` are now enforced, but only as a narrowing of the tool pool for the invoking chain — they never grant a tool or bypass a prompt. See "What skills are (and are not)" above.)
 
 ## Implementation pointers
 
@@ -216,6 +222,7 @@ For maintainers:
 | Registry orchestration + tier merge | `src/skills/registry.ts` |
 | `<available_skills>` description builder | `src/skills/description.ts` |
 | Slash adapter | `src/skills/slashAdapter.ts` |
+| Tool/model scope for the invoking chain | `src/skills/scope.ts`, `src/skills/model.ts`, applied in `src/tools/pool.ts` and `src/pipeline/turn.ts` |
 | Skill meta-tool | `src/tools/skill/index.ts` |
 | Path conventions | `src/storage/skillsPaths.ts` |
 | Wiring | `src/components/app.tsx` (registry load), `src/commands/index.ts` (slash registry), `src/permissions/modes.ts` (PLAN allowlist), `src/tools/registry.ts` (tool registration) |

@@ -6,15 +6,15 @@ Steps 5–9 are the "agent loop" people talk about. Steps 1–4 set the table fo
 
 ## A turn, end to end
 
-1. **Settings resolution.** Load runtime settings: permission mode, model choice, allowed/denied tools, project paths, hooks (later). Pulled from `~/.ye/config.json`, merged with project-level overrides where present.
+1. **Settings resolution.** Load runtime settings: permission mode, model choice, allowed/denied tools, project paths, hooks. Pulled from `~/.ye/config.json` (the only config file loaded; there is no project-level config merge).
 2. **State initialization.** Session id, transcript file handle, token counters, retry budget. Ephemeral; lives for the turn (a subset persists across turns within the session).
 3. **Context assembly.** Gather the ordered context sources (see below). Returns a flat `messages[]` array ready for the model.
-4. **Pre-model shapers.** Run sequentially, cheapest first, each fires only if needed. **v1: one shaper, `autoCompact`** — fires when `currentTokens / contextWindow >= compact.threshold` (default 0.5, configurable in `~/.ye/config.json`). Phase 4: adds Budget Reduction → Snip → Microcompact → Context Collapse *before* Auto-Compact, so cheap shapers run first.
+4. **Pre-model shapers.** Run sequentially, cheapest first, each fires only if needed. **v1: one shaper, `autoCompact`** — fires when `currentTokens / contextWindow >= compact.threshold` (default 0.8, configurable in `~/.ye/config.json`). Phase 4: adds Budget Reduction → Snip → Microcompact → Context Collapse *before* Auto-Compact, so cheap shapers run first.
 5. **Model call.** Send messages + tool definitions to the active provider on the active model. The model id is `state.activeModel ?? config.defaultModel.model` — `/model` and `/provider` mutate `state.activeModel` mid-session. Stream response.
-6. **Tool dispatch.** Parse tool calls from the stream. Read-only tools (Phase 2) queue parallel; state-modifying tools queue sequential. v1: serialize all.
-7. **Permission gate.** For each tool call: pre-filter (denied tools never reach here), evaluate deny-first rules, route through the active permission handler (interactive prompt in `default` mode, auto-allow in `acceptAll`).
+6. **Tool dispatch.** Parse tool calls from the stream. Read-only tools the permission gate already allows (except AskUserQuestion) fan out in parallel; everything else runs sequentially.
+7. **Permission gate.** For each tool call: pre-filter (denied tools never reach here), evaluate deny-first rules, route through the active permission handler (interactive prompt for state-modifying tools in `NORMAL`, auto-allow in `AUTO` apart from risky Bash, read-only only in `PLAN`).
 8. **Tool execution.** Run approved tools. Errors return as tool results, not crashes.
-9. **Stop condition check.** Exit if: model returned no tool calls (text done), max turns reached (`maxTurns.master` default 100; subagents use `maxTurns.subagent` default 25), context overflow, **PLAN-mode loop guard tripped** (two consecutive denials of the same tool in PLAN mode → terminate the turn with a "switch modes via Shift+Tab" message), hook abort (Phase 5), explicit cancel. Otherwise loop back to step 3 with new tool results appended.
+9. **Stop condition check.** Exit if: model returned no tool calls (text done), max turns reached (`maxTurns.master` default 0, meaning no limit; subagents use `maxTurns.subagent` default 100), context overflow, **PLAN-mode loop guard tripped** (two consecutive denials of the same tool in PLAN mode → terminate the turn with a "switch modes via Shift+Tab" message), hook abort (Phase 5), explicit cancel. Otherwise loop back to step 3 with new tool results appended.
 
 ## Context sources (assembly order)
 
@@ -39,12 +39,12 @@ Shapers run in declared order from cheapest to most expensive; each checks its o
 Current chain (cheapest → most expensive):
 
 1. **Budget Reduction** — no model call, no history mutation. Clamps `budget.maxTokens` to `min(initialMaxTokens, contextWindow - margin - promptTokens)`. If the clamp lowered the budget enough to fit, returns `"done"` and the chain stops. If even the floor (`compact.minReplyTokens`, default 1024) wouldn't fit, returns `"skip"` and lets prompt-shrinking shapers run.
-2. **Snip** — no model call. Fires at `compact.snipThreshold` (default 0.7). Replaces the largest old `role:"tool"` results outside the protected tail (`compact.snipProtectedTail`, default 30) with a stub naming the call it replaced (`[snipped: Read src/app.tsx — old result dropped to save context; run it again if you need it]`), preserving `tool_call_id` so providers don't reject orphaned pairs. Drops biggest first until projected tokens fall below `compact.snipFloor` (default 0.5) or `compact.snipMaxPerTurn` (default 30) is hit. The wide gap between trigger and floor is deliberate: at 0.35 → 0.30 each snip freed a sliver and the session crossed the trigger again a few reads later.
-3. **Microcompact** — no model call. Fires at `compact.microcompactThreshold` (default 0.75). Truncates *all* eligible tool results outside the hot tail (`compact.microcompactHotTail`, default 30) whose content exceeds `compact.microcompactMinBytes` (default 4096). Stub is `[microcompacted: Read src/app.tsx, 4000 chars — …]` — the call and its main argument, looked up via the assistant's prior `tool_calls`.
+2. **Snip** — no model call. Never runs on Claude routes (anthropic, dario, Claude on OpenRouter), where rewriting old history re-sends it at the cache-write rate. Fires at `compact.snipThreshold` (default 0.7). Replaces the largest old `role:"tool"` results outside the protected tail (`compact.snipProtectedTail`, default 30) with a stub naming the call it replaced (`[snipped: Read src/app.tsx — old result dropped to save context; run it again if you need it]`), preserving `tool_call_id` so providers don't reject orphaned pairs. Drops biggest first until projected tokens fall below `compact.snipFloor` (default 0.5) or `compact.snipMaxPerTurn` (default 30) is hit. The wide gap between trigger and floor is deliberate: at 0.35 → 0.30 each snip freed a sliver and the session crossed the trigger again a few reads later.
+3. **Microcompact** — no model call. Skipped on Claude routes, like Snip. Fires at `compact.microcompactThreshold` (default 0.75). Truncates *all* eligible tool results outside the hot tail (`compact.microcompactHotTail`, default 30) whose content exceeds `compact.microcompactMinBytes` (default 4096). Stub is `[microcompacted: Read src/app.tsx, 4000 chars — …]` — the call and its main argument, looked up via the assistant's prior `tool_calls`.
 4. **Context Collapse** — one model call. Fires at `compact.collapseThreshold` (default 0.78). Mechanically identical to Auto-Compact but with a wider preserve-recent window (`compact.collapsePreserveRecent`, default 12) and a slightly lighter summary prompt (≤200 words). Uses the shared `summarize.ts` helper, which carries the boundary-pairing guard.
 5. **Auto-Compact** — last-resort. Fires when `currentTokens / contextWindow >= config.compact.threshold` (default 0.8). Preserves only the last 4 messages. Same shared `summarize.ts` helper.
 
-Outside the chain, **idle compaction** (`shapers/idleCompact.ts`, interactive only) runs the `/compact` summariser after `compact.idleMinutes` (default 54) of no turn and no input, when the estimate is at least `min(compact.idleMinTokens = 200K, contextWindow × threshold)`. It saves the next prompt from re-sending a huge prefix to a cold cache. A keystroke or any new turn aborts it, and an aborted summary replaces nothing.
+Outside the chain, **idle compaction** (`shapers/idleCompact.ts`, interactive only) runs the `/compact` summariser after `compact.idleMinutes` of no turn and no input (unset, it defaults to the prompt-cache lifetime: 5 minutes on anthropic and Claude via OpenRouter, 60 on dario, 54 everywhere else), when the estimate is at least `min(compact.idleMinTokens = 200K, contextWindow × threshold)`. It saves the next prompt from re-sending a huge prefix to a cold cache. A keystroke or any new turn aborts it, and an aborted summary replaces nothing.
 
 Each history-mutating shaper carries a one-shot `state.shapingFlags.<name>` flag, reset at turn start. The orchestrator caps total `"applied"` count at `MAX_SHAPER_APPLIED_PER_TURN = 4` per turn — belt-and-suspenders against the leaked-Claude-Code retry-loop bug. After the chain ends, a finalizer re-runs `clampBudget()` to take advantage of any space prompt-shrinking shapers freed.
 
@@ -54,7 +54,7 @@ Each `"applied"` emits a `shaper.applied` event (`name`, `tokensFreed`) — pick
 
 1. At step 4, compute `currentTokens` (sum of message token counts; estimate via `provider.countTokens?` if available, else heuristic).
 2. Compare against `contextWindow`, which is cached in `SessionState` from a one-time `provider.getContextSize(model)` call at session start. Fallback when the call fails: 128K.
-3. If `currentTokens / contextWindow >= config.compact.threshold` (default 0.5), run the auto-compact: a model-summary call that replaces older messages with a single summary message, preserving the system prompt and the most recent N turns intact.
+3. If `currentTokens / contextWindow >= config.compact.threshold` (default 0.8), run the auto-compact: a model-summary call that replaces older messages with a single summary message, preserving the system prompt and the most recent N turns intact.
 4. Each turn fires the shaper at most once (the same anti-runaway-loop rule as Claude Code's reactive compaction).
 
 > The default was 0.5 and proved far too aggressive: with the cheap shapers starting at 0.35, a long session snipped every few turns and the model kept re-reading files it had just lost. It is now 0.8, with the cheap shapers from 0.7.
@@ -71,7 +71,8 @@ and applies one of five strategies:
 | Non-streaming | `stream_error`, first time | Re-call with `stream: false`; free retry (no attempt-count bump) |
 | Force shaper | `prompt_too_long`, first time | `runSummarizeAndReplace(preserveRecent=4)`; re-assemble; retry |
 | Fallback model | retry budget near-exhausted, `recovery.fallbackModel` set | Rebuild provider if needed, swap model; one shot |
-| Backoff | rate_limit / overloaded / server / network | Exponential backoff (`backoffBaseMs * 2^attempt`, capped at `backoffMaxMs`); retry |
+| Backoff | overloaded / server / network | Exponential backoff (`backoffBaseMs * 2^attempt`, capped at `backoffMaxMs`); retry |
+| Rate-limit backoff | rate_limit | Own budget (`rateLimitMaxRetries`), exponential from `rateLimitBackoffBaseMs`, capped at `rateLimitBackoffMaxMs`; retry |
 
 Hard rule: **retries only fire when no model content has streamed yet** in the
 failed attempt. Once any text or tool call has been yielded, the result commits
@@ -79,7 +80,8 @@ as-is — replaying would duplicate output in the UI. This is the seam that lets
 us run streaming retries safely without buffering deltas.
 
 Retry budget defaults: `recovery.maxRetries: 3`, `backoffBaseMs: 500`,
-`backoffMaxMs: 8000`. All configurable.
+`backoffMaxMs: 8000`. Rate limits use a separate budget: `rateLimitMaxRetries: 10`,
+`rateLimitBackoffBaseMs: 1000`, `rateLimitBackoffMaxMs: 60000`. All configurable.
 
 Recovery emits `recovery.retry` events for the UI: `{ attempt, kind, action,
 waitMs? }`. The session JSONL captures them too.
@@ -88,7 +90,7 @@ waitMs? }`. The session JSONL captures them too.
 
 ## Streaming model
 
-The pipeline is an `AsyncGenerator<Event>`. The UI consumes it. A future headless mode consumes the same stream and renders to stdout — that's the headless seam.
+The pipeline is an `AsyncGenerator<Event>`. The UI consumes it. Headless mode (`ye -p`, `src/pipeline/headless.ts`) consumes the same stream and renders to stdout.
 
 ### Event shapes
 
@@ -96,16 +98,23 @@ The pipeline is an `AsyncGenerator<Event>`. The UI consumes it. A future headles
 type Event =
   | { type: "turn.start"; turnIndex: number }
   | { type: "model.text"; delta: string }
+  | { type: "model.reasoning"; delta: string }
+  | { type: "model.reasoningDetails"; details: readonly ReasoningDetail[] }
+  | { type: "model.toolCall.starting"; id: string; name: string }
   | { type: "model.toolCall"; id: string; name: string; args: unknown }
-  | { type: "permission.prompt"; toolCall: ToolCall }    // UI awaits, replies allow/deny
-  | { type: "tool.start"; id: string; name: string }
-  | { type: "tool.end"; id: string; result: ToolResult }
+  | { type: "model.usage"; provider: string; model: string; usage: ProviderUsage }
+  | { type: "permission.prompt"; payload: PermissionPromptPayload; respond(decision: PromptResponse): void }
+  | { type: "tool.start"; id: string; name: string; args: unknown }
+  | { type: "tool.end"; id: string; name: string; result: ToolResult; refusal?: ToolRefusal }
+  | { type: "tool.progress"; id: string; lines: readonly string[] }
+  | { type: "mode.changed"; mode: string }
   | { type: "shaper.applied"; name: string; tokensFreed: number }  // step 4 mutation
-  | { type: "recovery.retry"; attempt: number; kind: string; action: "lowered_max_tokens" | "non_streaming" | "force_shaper" | "fallback_model" | "backoff"; waitMs?: number }
-  | { type: "turn.end"; stopReason: StopReason; error?: ProviderError };
+  | { type: "recovery.retry"; attempt: number; kind: string; action: "lowered_max_tokens" | "non_streaming" | "force_shaper" | "fallback_model" | "backoff" | "continued" | "dropped_thinking"; waitMs?: number; provider?: string; model?: string }
+  | { type: "userQuestion.prompt"; id: string; payload: UserQuestionPayload; respond(answer: string): void }
+  | { type: "turn.end"; stopReason: StopReason; error?: ProviderError; message?: string };
 ```
 
-The permission prompt is the only event that *expects a response*. It's modeled as a request/response pair via a `respond(decision)` function attached to the event.
+The permission prompt and the user-question prompt are the events that *expect a response*. Each is modeled as a request/response pair via a `respond(...)` function attached to the event.
 
 ## Files
 
@@ -136,7 +145,7 @@ The permission gate (step 7) is in `src/permissions/`. Tool execution (step 8) i
 ## Decisions made
 
 - **Async generator over event emitter.** Generators are linear, easy to test, easy to consume from React with `for await`. No subscription bookkeeping. Same pattern Claude Code uses.
-- **One turn = one transcript flush.** Append at the end of step 9. If the process crashes mid-turn, the next session loses that turn but disk state stays consistent.
+- **Events are appended as they happen.** `turn.start`, tool start/end, model events and `turn.end` each go to the session JSONL the moment they occur, append-only, so a crash mid-turn keeps everything up to that point.
 - **No retry loops without budgets.** Every retry path has an explicit max.
 - **Steps are functions, not classes.** Each step is a pure-ish function that takes turn state and returns turn state (or yields events). Easier to test in isolation, easier to reorder later if needed.
 - **Context-window size is cached per session.** `provider.getContextSize(model)` runs once at session start; the result lives in `SessionState`. The auto-compact shaper reads from the cache, never re-fetches. Mid-session `/provider` or `/model` switches refetch and update the cache — different providers and models report different windows.
@@ -148,22 +157,22 @@ The permission gate (step 7) is in `src/permissions/`. Tool execution (step 8) i
 - [x] `events.ts` — `Event` and `StopReason` types (include `plan_loop_guard` reason)
 - [x] `state.ts` — `TurnState`, `SessionState` (SessionState carries cached `contextWindow`, current `mode`, optional `activeModel` override for `/model`/`/provider`, recent denial trail for the PLAN-mode loop guard)
 - [x] `index.ts` — `queryLoop(input): AsyncGenerator<Event>` skeleton
-- [x] Step 1: settings resolution — read `~/.ye/config.json`, merge with project overrides if present
+- [x] Step 1: settings resolution — read `~/.ye/config.json`
 - [x] Step 2: turn-local state (session id, transcript handle, retry budget = 0 for v1); on first turn of a session, call `provider.getContextSize(model)` and cache the result
 - [x] Step 3: `assemble()` — system prompt + env + resolved notes file (via `memory/notesFile.ts`) + history. `buildSystemPrompt()` dispatches on `providerId`: Ollama gets a compact ~1.9k-token variant (`buildSmallSystemPrompt`), all other providers get the full ~11k-token prompt. See PROVIDERS.md "System prompt variant for local models".
-- [x] Step 4: single shaper, `shapers/autoCompact.ts` — fires when `currentTokens / contextWindow >= config.compact.threshold` (default 0.5); at most once per turn
+- [x] Step 4: single shaper, `shapers/autoCompact.ts` — fires when `currentTokens / contextWindow >= config.compact.threshold` (default 0.8); at most once per turn
 - [x] Step 5: model call via active provider; emits `model.text` and `model.toolCall`
-- [x] Step 6: `dispatch.ts` — parse tool calls, serialize all (no parallelism in v1)
+- [x] Step 6: `dispatch.ts` — parse tool calls (v1 serialized all; allowed read-only calls now run in parallel, see Phase 2)
 - [x] Step 7: route through `permissions.decide()`; emit `permission.prompt` when needed
 - [x] Step 8: execute tool, emit `tool.start`/`tool.end`, append result to history
-- [x] Step 9: stop conditions — no-tool-calls, max-turns (`maxTurns.master` default 100; `maxTurns.subagent` default 25), explicit cancel, PLAN-mode loop guard (two consecutive denials of the same tool in PLAN mode)
+- [x] Step 9: stop conditions — no-tool-calls, max-turns (`maxTurns.master` default 0 = no limit; `maxTurns.subagent` default 100), explicit cancel, PLAN-mode loop guard (two consecutive denials of the same tool in PLAN mode)
 - [x] PLAN-mode denial trail tracked in `TurnState`; reset on mode flip
-- [x] Transcript flush at end of each turn (append-only JSONL via storage layer)
+- [x] Transcript events appended as they happen (append-only JSONL via storage layer)
 - [x] Smoke test: a turn with one Read tool call completes and produces a parseable JSONL transcript — covered by pipeline state/stop/recovery tests
 - [x] Smoke test: in PLAN mode, two Edit attempts in a row terminate the turn with the loop-guard reason — covered by stop.test.ts
 
 ### Phase 2 — Subagents in the loop
-- [ ] Step 6: classify read-only vs state-modifying via `Tool.annotations.readOnlyHint`; parallel-dispatch read-only (annotations exist; parallel dispatch deferred — tools still serialize in v2)
+- [x] Step 6: classify read-only vs state-modifying via `Tool.annotations.readOnlyHint`; read-only calls the gate allows (AskUserQuestion excluded) run in parallel (`turn.ts`, `executeToolCalls.ts`)
 - [x] Subagent dispatch path through the same `queryLoop` with isolated state and sidechain transcript
 - [x] Auto-memory injected in step 3
 - [x] CLAUDE.md hierarchy concatenated in step 3

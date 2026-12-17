@@ -14,15 +14,22 @@ This doc covers the on-disk layout, the canonical project resolver, the notes-fi
 ├── memory/                      # global memory files referenced by MEMORY.md (Phase 2)
 ├── history.jsonl                # cross-session prompt history (Phase 4)
 ├── usage.jsonl                  # per-call USD cost + token counts (append-only)
+├── plan.md                      # optional user PLAN-mode planning style (project .ye/plan.md wins)
+├── free-models.json             # cached OpenRouter free-model scan
+├── skills/<name>/SKILL.md       # user skills (see SKILLS.md)
+├── agents/*.md                  # user custom subagents (see SUBAGENTS.md)
+├── lsp/                         # Ye-installed language servers (bin/, node/, state.json)
+├── browser/profiles/            # per-process profiles for the headless search browser
 ├── projects/
 │   └── <projectHash>/
 │       ├── meta.json            # original cwd, created_at, last_seen_at
-│       ├── memory/              # per-project memory files (Phase 2)
+│       ├── memory/              # per-project memory files + MEMORY.md index
 │       ├── plans/               # PLAN-mode artifacts; persist by design
 │       │   └── <word>-<word>.md
 │       ├── sessions/
 │       │   ├── <sessionId>.jsonl
 │       │   └── <sessionId>/sidechains/<subId>.jsonl   # Phase 2
+│       ├── images/<sessionId>/  # prepared copies of images read or pasted in a session
 │       └── checkpoints/         # file-history (Phase 4)
 ```
 
@@ -40,13 +47,15 @@ Centralized in `src/storage/project.ts`. **Every other module asks `getProjectId
 
 The single most important rule in Ye:
 
-> If the project root contains `CLAUDE.md`, that's the project notes file. Otherwise, `YE.md` is. If neither exists and Ye needs to write project notes, it creates `YE.md`.
+> The project notes file is the first of `CLAUDE.md`, `YE.md`, `AGENTS.md` found in the project root — they are alternatives, never concatenated. If none exists and Ye needs to write project notes, it creates `YE.md`.
 
-Implemented as `getProjectNotesFile(projectRoot): { path: string; existed: boolean; format: "claude" | "ye" }` in `src/memory/notesFile.ts`. **Every read or write of project notes routes through it. No exceptions, no inline `fs.exists("CLAUDE.md")` calls.**
+Implemented as `getProjectNotesFile(projectRoot): { path: string; existed: boolean; format: "claude" | "ye" | "agents" }` in `src/memory/notesFile.ts`. **Every read or write of project notes routes through it. No exceptions, no inline `fs.exists("CLAUDE.md")` calls.**
 
 Reasoning: `CLAUDE.md` is already the de-facto convention for many existing repos. Ye respects it where it exists. Where it doesn't, Ye uses its own filename so it doesn't squat on a name that may later collide with Claude Code itself in shared environments.
 
 `format` is exposed so callers can render with the right header (`# CLAUDE.md` vs `# YE.md`) without re-deriving the decision.
+
+Nested notes: `CLAUDE.md` / `AGENTS.md` files in subdirectories between the project root and a file the model Reads are injected lazily into that Read's result (`collectNestedNotes` in `notesFile.ts`), each at most once per session. Root-level notes are skipped there — the resolver above already picked one.
 
 ### Notes file: write triggers
 
@@ -74,7 +83,7 @@ Same 4-level model as Claude Code, with one collision-avoidance change at the lo
 |-------|------|-------|
 | Managed | `/etc/ye/CLAUDE.md` | System-wide (rare; for shared machines) |
 | User | `~/.ye/CLAUDE.md` | Per user |
-| Project | `<root>/CLAUDE.md` or `<root>/YE.md` (resolved via `notesFile.ts`) | Per project |
+| Project | `<root>/CLAUDE.md`, `<root>/YE.md` or `<root>/AGENTS.md`, first found (resolved via `notesFile.ts`) | Per project |
 | Local | `<root>/YE.local.md` | Personal, gitignored |
 
 Local file is always `YE.local.md` regardless of which format the project file uses, to avoid collision with `CLAUDE.local.md` if a user later installs Claude Code in the same repo.
@@ -93,7 +102,7 @@ Auto-memory retrieval (Phase 2) is an LLM-based scan of memory-file headers, top
 
 One file per session, append-only, JSONL: `~/.ye/projects/<hash>/sessions/<sessionId>.jsonl`. One line per *event* (not per message). Events use the same shape as the pipeline's stream events — easier to replay.
 
-Compaction (Phase 4) records `headUuid`, `anchorUuid`, `tailUuid` on a "compact boundary" event. Reading patches the chain at load time. **Disk is never destructively edited.**
+Compaction boundary records are **not implemented yet** (see the Phase 4 checklist): the planned design records `headUuid`, `anchorUuid`, `tailUuid` on a "compact boundary" event and patches the chain at load time, but today no such event is written and `replay.ts` does no patching. **Disk is never destructively edited.**
 
 ## Cross-session prompt history (Phase 4 — shipped)
 
@@ -121,15 +130,18 @@ checkpoint dirs.
 `ye --resume [<sessionId>]` and `/resume` both project the session JSONL back
 into a `Message[]` history via `replaySessionFile()`. The handle reopens the
 existing JSONL in append mode (`openExistingSession`) — the resumed
-conversation continues writing to the same transcript. Permissions are NOT
-restored: re-prompt always, by hard rule (PERMISSIONS.md §"Future-proofing").
+conversation continues writing to the same transcript. "Allow for the
+session" grants are restored from their `permission.sessionRule` events
+(minus any a `/rewind` discarded) unless `permissions.persistSessionRules`
+is false (see PERMISSIONS.md).
 
 Replay also extracts:
 - `prompts[]`: `(ordinal, firstTurnGlobalIdx, preview, ts, historyIdx)` per
   user prompt — used by `/rewind`'s picker.
 - `maxGlobalTurnIndex`: highest globalTurnIndex observed; restored into
   `state.globalTurnIndex` so subsequent checkpoints don't collide.
-- `mode`: last-seen mode change (replay only — permissions never restore).
+- `mode`: last-seen mode change.
+- `sessionRules`: the session's recorded allow rules (restored per the config key above).
 
 ## Rewind (Phase 4 — shipped)
 
@@ -157,7 +169,7 @@ src/storage/
 
 src/memory/
 ├── index.ts
-├── notesFile.ts        # the CLAUDE.md/YE.md resolver — THE centralizer
+├── notesFile.ts        # the CLAUDE.md/YE.md/AGENTS.md resolver — THE centralizer; nested-notes lookup for Read
 ├── hierarchy.ts        # 4-level concat (Phase 2)
 ├── memoryIndex.ts      # MEMORY.md parsing (Phase 2)
 └── select.ts           # auto-memory LLM-based selection (Phase 2)
@@ -170,14 +182,14 @@ src/memory/
 - **One resolver function for project notes.** No code outside `notesFile.ts` decides between `CLAUDE.md` and `YE.md`. Lint-enforceable.
 - **No SQLite, no vector DB, no Redis.** Plain files, JSONL, JSON config. Inspectable, editable, version-controllable. (Same call Claude Code made.)
 - **One event per JSONL line, not one message.** Replays are exact, including tool execution timing and permission decisions.
-- **Compaction never destructively edits disk.** Boundary records + load-time chain patching. Original transcript stays intact.
+- **Compaction never destructively edits disk.** Original transcript stays intact. (Boundary records + load-time chain patching are the planned mechanism; not built yet.)
 
 ## Checklist
 
 ### Phase 1 — Storage foundation
 - [x] `paths.ts` — `~/.ye`, `~/.ye/projects`, plus per-project path builders: `getProjectMemoryDir`, `getProjectSessionsDir`, `getProjectPlansDir`, `getProjectMetaPath`
 - [x] `project.ts` — `canonicalize(cwd)` → project root (ancestor markers `.git`/`package.json`/`composer.json`/`CLAUDE.md`/`YE.md`) → 12-char sha256 hash → folder layout. Single exported function `getProjectId()`.
-- [x] `notesFile.ts` — `getProjectNotesFile(root)` returns `CLAUDE.md` or `YE.md` per the rule. Single source of truth. Includes `existed` and `format` fields.
+- [x] `notesFile.ts` — `getProjectNotesFile(root)` returns `CLAUDE.md` or `YE.md` per the rule (later `AGENTS.md` as a third candidate). Single source of truth. Includes `existed` and `format` fields.
 - [x] `session.ts` — `openSession()`, `appendEvent(event)`, `closeSession()` over an append-only JSONL handle
 - [x] `wordlist.ts` — small bundled list of nouns + adjectives; export `randomPlanName(): string` returning `<word>-<word>`
 - [x] `getProjectPlansDir(projectId)` ensures the directory exists on first call (lazy)
@@ -192,7 +204,7 @@ src/memory/
 - [x] `~/.ye/CLAUDE.md` recognized at user level; `<root>/YE.local.md` at local level
 - [x] `memoryIndex.ts` — parse MEMORY.md as a list of `{ path, hook }` entries
 - [x] `select.ts` — auto-memory: list memory-file headers, ask the model to pick top-N (≤ 5)
-- [ ] Per-project memory directory created on first write (no first-write path yet — Ye only reads memory; defer until a memory.save tool exists)
+- [x] Per-project memory directory created on first write — `SaveMemory` creates it and appends to its `MEMORY.md`; `ForgetMemory` removes a file and its index entry
 - [x] Pipeline step 3 (assemble) calls `hierarchy.read()` and `select.run()`; no other call sites
 
 ### Phase 4 — History + checkpoints + resume
@@ -200,6 +212,6 @@ src/memory/
 - [x] `checkpoints.ts` — file snapshots at change boundaries; `checkpointFile`, `listSessionCheckpoints`, `rewindToTurn`. Uses session-monotonic `globalTurnIndex` so per-prompt turnIndex collisions don't drop captures
 - [x] `replay.ts` — `replaySessionFile()` projects events back to `Message[]`, extracts prompt boundaries and `maxGlobalTurnIndex`; `listProjectSessions()` for the resume picker
 - [x] `openExistingSession()` — append-mode handle for the resumed JSONL
-- [x] `ye --resume [<sessionId>]` flag + `/resume` slash command (permissions NOT restored — hard rule)
+- [x] `ye --resume [<sessionId>]` flag + `/resume` slash command (originally no permissions restored; session allow rules now restore unless `permissions.persistSessionRules` is false)
 - [x] `/rewind` slash command — files via `rewindToTurn`, history via append-only `rewind` marker honored at replay time
 - [ ] Compact-boundary events on session JSONL; load-time chain patching in `session.ts` (Phase 4.5; needs message UUIDs)

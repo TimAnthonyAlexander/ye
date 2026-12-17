@@ -1,12 +1,12 @@
 # Ye — Providers
 
-Ye talks to LLMs through a single `Provider` interface. **Shipped:** OpenRouter, Anthropic-direct (with prompt caching), OpenAI (via Responses API), DeepSeek (native, with reasoning round-trip), and Ollama (local — `http://localhost:11434`, no API key required for local models). Adding a sixth provider is a single new folder under `src/providers/` and a registry entry — no other code changes. **Web tools (WebFetch/WebSearch) shipped early** — originally Phase 6, pulled forward.
+Ye talks to LLMs through a single `Provider` interface. **Shipped:** OpenRouter, Anthropic-direct (with prompt caching), OpenAI (via Responses API), DeepSeek (native, with reasoning round-trip), Ollama (local — `http://localhost:11434`, no API key required for local models), and Anthropic (Subscription) / ChatGPT (Subscription) through the local dario proxy — seven in all. Adding an eighth provider is a single new folder under `src/providers/` and a registry entry — no other code changes. **Web tools (WebFetch/WebSearch) shipped early** — originally Phase 6, pulled forward.
 
 ## The interface
 
 ```ts
 interface Provider {
-  id: string;                              // "openrouter" | "anthropic" | "openai" | "deepseek" | "ollama"
+  id: string;                              // "openrouter" | "anthropic" | "openai" | "deepseek" | "ollama" | "dario" | "dario-openai"
   stream(input: ProviderInput): AsyncIterable<ProviderEvent>;
   countTokens?(messages: Message[]): Promise<number>;
   getContextSize(model: string): Promise<number>;   // tokens; falls back to 128_000 on failure
@@ -25,13 +25,20 @@ interface ProviderInput {
 
 type ProviderEvent =
   | { type: "text.delta"; text: string }
+  | { type: "reasoning.delta"; text: string }
+  | { type: "reasoning.complete"; details: readonly ReasoningDetail[] }
+  | { type: "citations"; citations: readonly Citation[] }
+  | { type: "tool_call.starting"; id: string; name: string }
   | { type: "tool_call"; id: string; name: string; args: unknown }
-  | { type: "stop"; reason: StopReason; error?: string };
+  | { type: "usage"; usage: ProviderUsage }
+  | { type: "model.fallback"; from: string; to: string; reason?: "refusal" | "pool" }
+  | { type: "stop"; reason: StopReason; error?: ProviderError };
 
 interface ProviderCapabilities {
-  promptCache: boolean;                    // Anthropic: true; OpenAI/OpenRouter: false (conservative)
+  promptCache: boolean;                    // true everywhere except Ollama
   toolUse: boolean;
-  vision: boolean;
+  vision: boolean;                         // adapter sends Message.images
+  serverSideWebSearch: boolean;            // built-in web_search (Anthropic, OpenRouter)
 }
 ```
 
@@ -69,6 +76,8 @@ type ProviderErrorKind =
   | "bad_request"       // 400 — generic
   | "max_tokens_invalid" // 400 — max_tokens parameter rejected
   | "prompt_too_long"   // 400 — prompt exceeds context window
+  | "refusal"           // model safety classifier declined (Anthropic stop_reason "refusal")
+  | "thinking_invalid"  // 400 — a thinking block sent back no longer matches its conversation
   | "network"           // fetch-level (DNS, TLS, connection refused)
   | "stream_error"      // mid-stream parse/disconnect
   | "unknown";
@@ -114,7 +123,7 @@ New capabilities are added as boolean flags rather than `if (provider.id === ...
 - Streaming: SSE, `data: {json}` lines, `[DONE]` terminator.
 - `provider.order` + `allow_fallbacks: false` from `defaultModel.providerOrder` / `defaultModel.allowFallbacks` in config.
 - Tool-call format: OpenAI-compatible `tool_calls` array on assistant deltas.
-- `capabilities.promptCache = false` (varies per upstream model; conservative default).
+- `capabilities.promptCache = true`.
 - **Routing strategy:** `defaultModel.routing` (`cheapest` | `fastest` | `latency` | `sticky`, default `cheapest`) maps to OpenRouter's `provider.sort` (`price` | `throughput` | `latency`). The `sticky` strategy captures the upstream from the SSE chunk's top-level `provider` field on the first turn for a given model and pins subsequent turns to it via `provider.order`. Pins live in `SessionState.pinnedUpstream` (per-model record); `/model` and `/provider` switches clear them. User-facing toggle: `/routing`. Explicit `defaultModel.providerOrder` overrides routing entirely.
 - **Upstream provider tracking:** the SSE parser captures the top-level `provider` field from chunks and emits it on the usage event as `ProviderUsage.upstream`. Used by sticky routing to identify which upstream served the request.
 
@@ -124,9 +133,9 @@ New capabilities are added as boolean flags rather than `if (provider.id === ...
 - Auth: `x-api-key` header. `anthropic-version: 2023-06-01` (additive features, not a version bump).
 - Native tool-use blocks. Distinct top-level `system` parameter (not a `system` message). Tools use `input_schema` (not `parameters`).
 - Streaming: SSE with `event:` + `data:` framing. The shared `sseDataLines` iterator skips the `event:` line; the `data:` payload's `type` field is sufficient to dispatch.
-- Stream events: `message_start` → `content_block_start` (text or tool_use) → `content_block_delta` (`text_delta` / `input_json_delta` / thinking deltas — last two ignored in v1) → `content_block_stop` → `message_delta` (carries `stop_reason`) → `message_stop`. Errors arrive as `event: error` mid-stream.
+- Stream events: `message_start` → `content_block_start` (text or tool_use) → `content_block_delta` (`text_delta` / `input_json_delta` / thinking deltas — thinking blocks and their signatures are parsed and replayed on the next request) → `content_block_stop` → `message_delta` (carries `stop_reason`) → `message_stop`. Errors arrive as `event: error` mid-stream.
 - Tool-use blocks accumulate `input_json_delta` chunks per content-block index and are emitted as `tool_call` events once `stop_reason: tool_use` is seen.
-- **Prompt caching:** `capabilities.promptCache = true`. The adapter places a single `cache_control: { type: "ephemeral" }` marker on the system block — the system body is the largest stable prefix in any turn. Pipeline-side cache markers (memory blocks, tool defs) are a follow-up.
+- **Prompt caching:** `capabilities.promptCache = true`. The adapter places `cache_control: { type: "ephemeral" }` markers on the last system block, the last tool definition, and the newest non-empty block of the last message.
 - **Sampling params (handled in `adapt.ts`):** `temperature` is rejected — a 400, not a silent ignore — from Opus 4.7 onward and across the whole 5 family, so `rejectsSampling()` drops it for `claude-opus-4-7*`, `claude-opus-4-8*`, `claude-opus-5*`, `claude-sonnet-5*` and `claude-fable-5*`. The 4.6 line still accepts it. `top_p`/`top_k` are not currently emitted by Ye.
 - **Message conversion:** Ye's canonical OpenAI-style messages → Anthropic shape. Adjacent `tool` results merge into a single `user` message with multiple `tool_result` blocks (Anthropic's required shape). Assistant turns with tool calls become content arrays of `[text?, tool_use, ...]`. `system` messages are pulled out and concatenated into the top-level `system` field.
 
@@ -163,9 +172,9 @@ New capabilities are added as boolean flags rather than `if (provider.id === ...
 - **Tool-call wire format differs from OpenAI's:** `function.arguments` arrives as an already-parsed JSON object, not a string. The adapter `JSON.parse`s our canonical string form when serializing assistant turns, and `JSON.stringify`s on the way back is unnecessary. Tool replies use `{ role: "tool", tool_name, content }` (note: `tool_name`, NOT `tool_call_id`) — matching is positional, so synthesized `id`s on the inbound side are kept private to Ye.
 - **Reasoning ("thinking") is opt-in.** When `providerOptions.think === true`, the request sets `think: true` and the stream emits `message.thinking` chunks → `reasoning.delta` events. Default is off so non-thinking models don't 400.
 - **Stop reason inference:** Ollama's `done_reason` is `stop` even when tool calls were emitted. The stream parser overrides to `tool_use` when any tool calls accumulated during the stream.
-- **Capabilities:** `promptCache: false`, `toolUse: true`, `vision: true`, `serverSideWebSearch: false`.
+- **Capabilities:** `promptCache: false`, `toolUse: true`, `vision: false`, `serverSideWebSearch: false`.
 - **Provider options:** `think` (boolean, default false), `numCtx` (override `options.num_ctx`), `keepAlive` (string or number — passed verbatim), `format` (string `"json"` or a JSON Schema object).
-- **Model picker is dynamic.** Unlike the other providers, the registered static list is just three popular tool-capable defaults (`qwen3`, `llama3.2`, `gpt-oss:20b`). When `/model` opens with the active provider as `ollama`, it calls `GET /api/tags` and lists locally pulled models under "installed locally", with the static defaults under "popular (pull to use)". Transport failure (server not running) surfaces a friendly message and falls back to the defaults.
+- **Model picker is dynamic.** Unlike the other providers, the registered static list is just three popular tool-capable defaults (`qwen4:35b-a3b`, `qwen3.8:27b`, `gpt-oss:20b`). When `/model` opens with the active provider as `ollama`, it calls `GET /api/tags` and lists locally pulled models under "installed locally", with the static defaults under "popular (pull to use)". Transport failure (server not running) surfaces a friendly message and falls back to the defaults.
 
 ## Anthropic (Subscription) via dario (shipped)
 
@@ -199,8 +208,8 @@ Provider id `dario-openai`, labelled "ChatGPT (Subscription)" in `/provider`.
 
 Local Ollama models (typically 7B–30B params) have weaker instruction-following and tighter context budgets than frontier hosted models. The full system prompt (~11k tokens — skills/hooks blocks, deep tool docs, tone philosophy) overwhelms them.
 
-`buildSystemPrompt(env)` in `src/pipeline/systemPrompt.ts` dispatches on `env.providerId`:
-- `"ollama"` → `buildSmallSystemPrompt(env)` (~1.9k tokens, ~5.8× smaller). Drops the skills/hooks blocks and the verbose tool-docs prose; keeps the PLAN-mode template intact, output-format rules, permission semantics, and one-line tool schemas with key constraints.
+`buildSystemPrompt(env)` in `src/pipeline/systemPrompt.ts` dispatches on `env.providerId` and `env.model`:
+- `"ollama"`, or any model whose id has a `mini` / `nano` segment (`isSmallModel()` in `providers/modelTier.ts`, e.g. `gpt-5.4-mini`) → `buildSmallSystemPrompt(env)` (~1.9k tokens, ~5.8× smaller). Drops the skills/hooks blocks and the verbose tool-docs prose; keeps the PLAN-mode template intact, output-format rules, permission semantics, and one-line tool schemas with key constraints.
 - anything else → the full prompt.
 
 `providerId` is threaded through `assemble({ state, model, providerId })` and forwarded by every caller (`turn.ts`, `recovery.ts`, `shapers/index.ts`). Adding another local provider with the same characteristics is a one-line change in the dispatcher.
@@ -218,26 +227,28 @@ Current entries (full list lives in `src/providers/models.ts`):
 | Provider | id | Label |
 |---|---|---|
 | openrouter | `~google/gemini-flash-latest` | Gemini Flash (latest) |
-| openrouter | `google/gemini-3.1-pro-preview` | Gemini 3.1 Pro Preview |
+| openrouter | `google/gemini-4-carbon`, `google/gemini-4-hydrogen`, `google/gemini-3.5-flash-lite` | Gemini 4 Carbon / 4 Hydrogen / 3.5 Flash Lite |
+| openrouter | `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.4`, `qwen/qwen4-max` | Kimi K3.1 Pro / GLM 5.4 / Qwen4 Max |
 | openrouter | `deepseek/deepseek-v4-pro` | DeepSeek v4 Pro (OpenRouter) |
+| openrouter | `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5`, `anthropic/claude-haiku-5.5` | Opus / Sonnet / Haiku 5.5 (OpenRouter) |
+| openrouter | `anthropic/claude-fable-5.2`, `anthropic/claude-fable-5.1` | Fable 5.2 / 5.1 (OpenRouter) |
+| openrouter | `anthropic/claude-opus-5`, `anthropic/claude-sonnet-5`, `anthropic/claude-fable-5` | Opus / Sonnet / Fable 5 (OpenRouter) |
+| openrouter | `anthropic/claude-opus-4.8`, `anthropic/claude-opus-4.7`, `anthropic/claude-sonnet-4.6`, `anthropic/claude-haiku-4.5` | Opus 4.8 / 4.7, Sonnet 4.6, Haiku 4.5 (OpenRouter) |
+| openrouter | `google/gemini-3.1-pro-preview`, `google/gemini-2.5-flash-lite` | Gemini 3.1 Pro Preview / 2.5 Flash Lite |
 | deepseek | `deepseek-v4-pro` | DeepSeek V4 Pro |
-| deepseek | `deepseek-v4-flash` | DeepSeek V4 Flash |
-| openrouter | `anthropic/claude-opus-4.8`, `anthropic/claude-opus-5`, `anthropic/claude-opus-4.7` | Opus 4.8 / 5 / 4.7 (OpenRouter) |
-| openrouter | `anthropic/claude-sonnet-5`, `anthropic/claude-sonnet-4.6` | Sonnet 5 / 4.6 (OpenRouter) |
-| openrouter | `anthropic/claude-fable-5` | Fable 5 (OpenRouter) |
-| openrouter | `anthropic/claude-haiku-4.5` | Haiku 4.5 (OpenRouter) |
-| anthropic | `claude-opus-4-8`, `claude-opus-5`, `claude-opus-4-7` | Opus 4.8 / 5 / 4.7 |
-| anthropic | `claude-sonnet-5`, `claude-sonnet-4-6` | Sonnet 5 / 4.6 |
-| anthropic | `claude-fable-5` | Fable 5 |
-| anthropic | `claude-haiku-4-5` | Haiku 4.5 |
+| deepseek | `deepseek-flash` | DeepSeek Flash |
+| anthropic | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` | Opus / Sonnet / Haiku 5.5 |
+| anthropic | `claude-fable-5-2`, `claude-fable-5-1` | Fable 5.2 / 5.1 |
+| anthropic | `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5` | Opus / Sonnet / Fable 5 |
+| anthropic | `claude-opus-4-8`, `claude-opus-4-7`, `claude-sonnet-4-6`, `claude-haiku-4-5` | Opus 4.8 / 4.7, Sonnet 4.6, Haiku 4.5 |
 | dario | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5`, `claude-opus-4-8` (each also as `…[1m]`) | … (Subscription) — fallback for dario's live `/v1/models` |
 | dario | `claude-haiku-5-5`, `claude-haiku-4-5` | Haiku (Subscription) |
+| openai | `gpt-6.2-sol`, `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna` | GPT-6.x family |
+| openai | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | GPT-5.6 Sol / Terra / Luna |
+| openai | `gpt-5.5-pro`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.2-pro`, `gpt-5.2` | GPT-5.5 / 5.4 / 5.2 |
+| openai | `gpt-5.3-codex`, `gpt-5.1`, `gpt-4.1` | Deprecated but still served |
 | dario-openai | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` | … (Subscription) — fallback for the seat's discovered list |
-| openai | `gpt-5.5-pro`, `gpt-5.5`, `gpt-5.4`, `gpt-5.3-codex` | GPT-5.5 / 5.4 / 5.3-codex |
-| openai | `gpt-5.2-pro`, `gpt-5.2-codex`, `gpt-5.2`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.1` | GPT-5.2 / 5.1 family |
-| openai | `gpt-5-codex-mini`, `gpt-5`, `gpt-5-mini`, `codex-mini-latest` | GPT-5 family + codex-mini |
-| openai | `gpt-4.1`, `gpt-4.1-mini` | GPT-4.1 / 4.1 Mini |
-| ollama | `qwen3`, `llama3.2`, `gpt-oss:20b` | Tool-capable local defaults — actual list comes from `/api/tags` |
+| ollama | `qwen4:35b-a3b`, `qwen3.8:27b`, `gpt-oss:20b` | Tool-capable local defaults — actual list comes from `/api/tags` |
 
 The first OpenRouter entry (`~google/gemini-flash-latest`) is also the configured `defaultModel`. `defaultModelFor(providerId)` returns the first entry for a provider — used by `/provider` to pick a sensible model when switching providers (don't carry a model across providers). For Ollama, the static entries are placeholders so `defaultModelFor("ollama")` returns something usable post-switch; the live `/api/tags` listing in `/model` shows what's actually pulled.
 
@@ -322,12 +333,12 @@ src/providers/
 ### Phase 3 — Anthropic
 - [x] `anthropic/adapt.ts` — system param split out, content blocks, tool_use/tool_result blocks, adjacent-tool-result merge, drop `temperature` on Opus 4.7
 - [x] `anthropic/stream.ts` — `event:` + `data:` SSE framing; `content_block_start/_delta/_stop` + `message_delta` + `error`; `input_json_delta` accumulator per content-block index
-- [x] `anthropic/models.ts` — per-model context-size table + `isOpus47` guard
-- [x] Prompt cache marker placed on the system block (single `cache_control: ephemeral` on the system body)
+- [x] `anthropic/models.ts` — per-model context-size table + `rejectsSampling` guard
+- [x] Prompt cache markers (`cache_control: ephemeral`) on the last system block, the last tool, and the last message
 - [x] `capabilities.promptCache = true`
 - [x] `MissingAnthropicKeyError` + `isMissingKeyError` discriminator surfaced from `providers/index.ts`
 - [x] Default-provider auto-merge in `loader.ts` so existing user configs gain the Anthropic entry without manual edits
-- [ ] Pipeline-side cache markers on additional static prefixes (notes hierarchy, tool defs) — follow-up
+- [x] Cache markers beyond the system block (last tool definition, last message)
 - [ ] Cache-hit assertion in conformance suite
 
 ### Phase 3 — OpenAI

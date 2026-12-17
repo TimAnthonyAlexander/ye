@@ -8,7 +8,7 @@ Permissions decide whether to run a tool the model asked for. v1 ships with **th
 |------|----------|
 | `AUTO` | Auto-allows non-Bash tools. Bash commands run through a deterministic risk heuristic — destructive patterns (rm -rf, git push --force, curl|sh, etc.) elevate to a prompt with the matched reason shown. Configurable via `permissions.heuristicGating` (default on). Non-Bash state-modifying tools still auto-allow. |
 | `NORMAL` | Default. State-modifying tools fire a y/n prompt. Read-only tools (`readOnlyHint: true`) auto-allow. |
-| `PLAN` | Read-only mode for proposing plans. Read, Glob, Grep, and `ExitPlanMode` are allowed. **Every other tool is denied with a specific message** (see Denial-message contract). The model cannot escape PLAN mode by chat text — it must call `ExitPlanMode` with a proposed plan, which triggers a y/n prompt to flip mode. |
+| `PLAN` | Read-only mode for proposing plans. Read, Glob, Grep, the LSP navigation tools, read-only MCP tools, and `ExitPlanMode` are allowed (full list below). **Every other tool is denied with a specific message** (see Denial-message contract). The model cannot escape PLAN mode by chat text — it must call `ExitPlanMode` with a proposed plan, which triggers a y/n prompt to flip mode. |
 
 Default mode (`NORMAL`) is set in `src/config/defaults.ts`. Override per-session via `--mode <NAME>`. In-session via Shift+Tab.
 
@@ -16,12 +16,12 @@ Default mode (`NORMAL`) is set in `src/config/defaults.ts`. Override per-session
 
 PLAN exists to make planning the default workflow for non-trivial work, without trusting the model to "just plan first" via prose. The mode itself is the constraint.
 
-- **Allowed tools:** Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, ExitPlanMode, Skill. (Skill is metadata-load and read-only — invoking a skill in PLAN is fine; the skill body still has to obey PLAN constraints when it tells the model to call other tools.)
+- **Allowed tools:** Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, ExitPlanMode, Skill, Definition, References, SymbolSearch, plus any MCP tool (`mcp__*`) its server marks read-only. (Skill is metadata-load and read-only — invoking a skill in PLAN is fine; the skill body still has to obey PLAN constraints when it tells the model to call other tools. The LSP navigation tools only query the language server; Diagnostics is deliberately absent because it runs a user-configured command.)
 - **Denied tools:** Everything else — Edit, Write, Bash, TodoWrite, SaveMemory, Task, EnterPlanMode, and anything else state-modifying.
 - **Denial message** (constant; from `src/permissions/messages.ts`):
-  > Tool blocked: PLAN mode allows Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, ExitPlanMode only. Either call ExitPlanMode with a proposed plan, or stop and ask the user to switch modes via Shift+Tab.
+  > Tool blocked: PLAN mode allows Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, Skill, ExitPlanMode only. Either call ExitPlanMode with a proposed plan, or stop and ask the user to switch modes via Shift+Tab.
 
-  (The constant lags the allow-list by one entry — Skill was added later and the message wasn't updated. Cosmetic; the model still receives the `kind: "deny"` correctly.)
+  (The message names the core tools only; the LSP navigation tools and read-only MCP tools are allowed too but not listed in it.)
 - **ExitPlanMode flow:** the tool writes the proposed plan to `getProjectPlansDir(projectId)/<word>-<word>.md` and then fires a permission prompt asking the user to accept the plan and flip to NORMAL (or AUTO). On accept: mode flips, the loop continues with the new mode. On deny: mode stays PLAN, the plan file remains on disk (orphan plans are intentional; they persist for later reuse).
 - **Loop guard.** The pipeline tracks consecutive denials of the same tool in PLAN mode. **Two in a row → terminate the turn** with a stop reason of `plan_loop_guard` and a message asking the user to switch modes. (Without this, a model that doesn't take the denial message seriously will spin trying to call Edit until max turns.)
 
@@ -31,13 +31,12 @@ A would-prompt decision becomes a deny in `executeToolCalls` when no human can a
 
 ## NORMAL mode prompt options
 
-When NORMAL prompts on a state-modifying tool, the UI offers three choices:
+When NORMAL prompts on a state-modifying tool, the UI offers up to four choices:
 
-- **Allow once** — this call only.
-- **Allow for the session** — appends a session-scoped allow rule (in memory; not written to disk).
-- **Deny** — returns a `ToolResult` with `error: "user denied"`. The loop continues; the model sees the denial and decides what to do.
-
-No "always allow" written to disk in v1. Session-scoped allow rules die with the process. (Layer 6 from the Claude Code design — non-restoration on resume — is automatic in v1 for the same reason: there's nothing to restore.)
+- **Allow once** (`y`) — this call only.
+- **Allow for the session** (`s`) — appends a session-scoped allow rule for the tool. It is also recorded in the session JSONL (`permission.sessionRule` event, `src/permissions/persist.ts`) and restored when that session is resumed. Gated on `permissions.persistSessionRules` (default on); set it to `false` to get the old in-memory-only behavior.
+- **Always allow** (`a`) — offered only when `src/permissions/derive.ts` can derive a narrow rule from the call (e.g. `Bash(git *)` or `Edit(/abs/dir/**)`; wrappers like `sudo`, chained commands, substitutions, and too-broad directories refuse). The rule is appended to `permissions.rules` in `~/.ye/config.json` and the current call runs as allow-once. If no rule can be derived, it falls back to a session grant.
+- **Deny** (`n` / Esc) — returns a `ToolResult` with `error: "User denied this action."` (`USER_DENIED`). The loop continues; the model sees the denial and decides what to do.
 
 ## AUTO mode
 
@@ -64,12 +63,15 @@ type Rule = {
 };
 ```
 
-Rules live in `~/.ye/config.json` under `permissions.rules`. Pattern syntax is a minimal glob — documented in this doc, parsed in `rules.ts`, **invented nowhere else**:
+Rules live in `~/.ye/config.json` under `permissions.rules`. Pattern syntax is documented in this doc, parsed in `match.ts` (applied by `rules.ts`), **invented nowhere else**:
 
 - `Tool` — matches any call to `Tool` (no pattern) → blanket rule.
-- `Tool(prefix:*)` — matches tool calls whose first argument string starts with `prefix:`.
-
-Richer matching is Phase 2.
+- `Tool(<pattern>)` — matches `<pattern>` against the tool's subject argument, chosen per tool: `path` for Read/Edit/Write/Glob/Grep (Glob/Grep use the cwd when `path` is omitted), `command` for Bash, `url` for WebFetch, `query` for WebSearch, `command` for Skill, `kind` for Task. Other tools fall back to their first string argument.
+  - Path subjects match as globs (`**`, `*`, `?`) after `~` expansion and absolute-path normalization of both sides; a pattern with no glob characters is an exact match.
+  - Command and text subjects use `*` / `?` wildcards over the whole value.
+  - Bash commands are split on chaining operators (`&&`, `||`, `|`, `;`, newline; quote-aware). An allow must match **every** segment (and a segment containing `$(…)` or backticks never matches an allow that doesn't mention one); a deny fires if **any** segment matches.
+- `Tool(prefix:*)` — legacy v1 form, kept so old configs keep their meaning: a pattern ending in `:*` matches subjects starting with `prefix` (e.g. `Bash(rm:*)`).
+- `mcp__server` or `mcp__server__*` — names every tool of that MCP server; any other tool name is an exact match.
 
 ## Evaluation order
 
@@ -104,7 +106,7 @@ The 7 safety layers are mostly orthogonal — each is a middleware step. v1 ship
 4. Deterministic Bash heuristic gate ✓ (shipped — not in the original Claude Code design; Ye-native)
 5. Auto-mode ML classifier (Phase 5)
 6. Shell sandboxing (Phase 5)
-7. Non-restoration on resume — automatic in v1 (no resume yet); becomes a real layer in Phase 4
+7. Non-restoration on resume — not enforced: session allows are restored on resume by default; set `permissions.persistSessionRules: false` to re-prompt instead
 8. Hook-based interception ✓ (shipped)
 
 ## Files
@@ -113,7 +115,10 @@ The 7 safety layers are mostly orthogonal — each is a middleware step. v1 ship
 src/permissions/
 ├── index.ts            # public API: decide()
 ├── modes.ts            # per-mode default behavior (AUTO / NORMAL / PLAN)
-├── rules.ts            # rule eval (deny-first, pattern matching)
+├── rules.ts            # rule eval (deny-first, tool-name + MCP server matching)
+├── match.ts            # pattern language: subject selection, globs, chained-command split
+├── derive.ts           # narrowest "always allow" rule for an approved call
+├── persist.ts          # session-rule JSONL event + restore-on-resume gate
 ├── heuristics.ts       # deterministic Bash risk classifier (AUTO safety floor)
 ├── messages.ts         # denial-message constants — single source of truth
 ├── prompt.ts           # prompt event payload + decision response shape
@@ -126,18 +131,18 @@ src/permissions/
 - **Denial messages are constants in `messages.ts`.** No inlined strings. The PLAN-mode denial message is specific enough that the model can recover (call ExitPlanMode or stop and ask the user).
 - **Loop guard on consecutive same-tool PLAN denials.** Two strikes → terminate the turn. Without this, max-turns is the only backstop; that's too late.
 - **`ExitPlanMode` writes before it prompts.** Plan files persist by design — orphan plans on denial are a feature, not a bug. (See TOOLS.md for the full reasoning.)
-- **Permissions are not restored on resume** (Phase 4). Re-prompt always.
+- **Session allows are restored on resume** by default (`permissions.persistSessionRules`); turn the key off to re-prompt always. "Always allow" rules live in the config and apply everywhere.
 - **`decide()` is the single decision function.** No mode logic anywhere else.
 - **Heuristic gate is a safety floor, not a permission layer.** It only tightens (allow → prompt), never loosens. Runs after user-defined rules so explicit allows always win. Deterministic regex classification — no LLM, no I/O.
-- **Rule pattern syntax is documented in one place** — this doc — and parsed in `rules.ts`. Patterns never get reinvented in tool implementations.
+- **Rule pattern syntax is documented in one place** — this doc — and parsed in `match.ts`. Patterns never get reinvented in tool implementations.
 
 ## Checklist
 
 ### Phase 1 — Three-mode permissions
 - [x] `types.ts` — Mode (`"AUTO" | "NORMAL" | "PLAN"`), Rule, Decision (`allow` / `deny` / `prompt`), ToolCall (canonical shape)
 - [x] `messages.ts` — denial-message constants (user-denied, PLAN-mode-blocked); no other file emits denial strings
-- [x] `modes.ts` — AUTO + NORMAL + PLAN handlers; PLAN's allow-list (Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, ExitPlanMode, Skill) is data, not branches
-- [x] `rules.ts` — deny-first evaluator with v1 pattern matching (`Tool` and `Tool(prefix:*)`)
+- [x] `modes.ts` — AUTO + NORMAL + PLAN handlers; PLAN's allow-list (Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch, ExitPlanMode, Skill, later Definition, References, SymbolSearch and read-only MCP tools) is data, not branches
+- [x] `rules.ts` — deny-first evaluator with v1 pattern matching (`Tool` and `Tool(prefix:*)`); later extended via `match.ts` to per-tool subject globs, chained-command semantics, and MCP server rules
 - [x] `index.ts` — `decide(toolCall, ctx)` entrypoint
 - [x] `prompt.ts` — declares the prompt event payload + `respond(decision)` response shape; UI implements rendering
 - [x] Pipeline step 7 wired to `decide()`
@@ -153,7 +158,8 @@ src/permissions/
 
 ### Phase 2 — Slash command + session-scoped allows + EnterPlanMode
 - [x] `/mode [<name>]` slash command (NORMAL ↔ AUTO ↔ PLAN). Argless opens the interactive picker (filter-as-you-type, ↑↓, Enter, Esc) via `SlashCommandContext.pick`.
-- [x] "Allow for session" appends an in-memory rule that lives until process exit
+- [x] "Allow for session" appends a session rule (originally in-memory until process exit; now also written to the session JSONL and restored on resume unless `permissions.persistSessionRules` is false)
+- [x] "Always allow" writes a derived narrow rule to `~/.ye/config.json` (`derive.ts`)
 - [x] `EnterPlanMode` tool (model-initiated; symmetric to user's Shift+Tab into PLAN)
 
 ### Phase 4.5 — AUTO heuristics (shipped ahead of Phase 5 Bash sandbox)
