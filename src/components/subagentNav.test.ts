@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { moveSelection } from "./subagentTabBar.tsx";
-import { windowFromBottom } from "./subagentTranscript.tsx";
 
 const TABS = ["main", "a1", "a2"];
 
@@ -32,25 +31,5 @@ describe("moveSelection", () => {
     test("a selection that no longer exists is treated as the top row", () => {
         expect(moveSelection(TABS, "gone", "down")).toBe("a1");
         expect(moveSelection(TABS, "gone", "up")).toBeNull();
-    });
-});
-
-describe("windowFromBottom", () => {
-    // The transcript no longer scrolls, so it is only ever called at offset 0:
-    // the newest items that fit, never a scrolled-back slice.
-    test("takes the newest items that fit the line budget", () => {
-        expect(windowFromBottom([5, 5, 5, 5], 0, 12)).toEqual({ start: 2, end: 4 });
-    });
-
-    test("shows everything when it all fits", () => {
-        expect(windowFromBottom([2, 2, 2], 0, 100)).toEqual({ start: 0, end: 3 });
-    });
-
-    test("one item taller than the viewport still renders", () => {
-        expect(windowFromBottom([500], 0, 10)).toEqual({ start: 0, end: 1 });
-    });
-
-    test("an empty transcript yields an empty window", () => {
-        expect(windowFromBottom([], 0, 40)).toEqual({ start: 0, end: 0 });
     });
 });

@@ -3,43 +3,31 @@ import { subagentBudgetFor, type SpawnContext } from "./index.ts";
 import { runInProcess } from "./isolate/inProcess.ts";
 import { SubagentMailbox } from "./mailbox.ts";
 import type { SubagentKind, SubagentResult, SubagentSpec } from "./types.ts";
+import { newChatItemId } from "../components/chatItems.ts";
+import { retryLimits } from "../components/notices.ts";
+import {
+    formatElapsed,
+    TranscriptBuilder,
+    TranscriptStore,
+} from "../components/transcriptBuilder.ts";
 import type { Event } from "../pipeline/events.ts";
 import type { Message } from "../providers/index.ts";
 import { replaySessionFile } from "../storage/index.ts";
 
-export interface SubagentToolItem {
-    readonly kind: "tool";
-    readonly id: string;
-    readonly name: string;
-    readonly args: unknown;
-    status: "running" | "done" | "error";
-    progress?: readonly string[];
-}
+// Fired on anything the agent list shows: a task starting, settling, being
+// delivered or resumed, a steer queued or delivered. Module-level so the UI
+// subscribes once and follows session rotation without re-subscribing.
+const changeListeners = new Set<() => void>();
 
-export interface SubagentTextItem {
-    readonly kind: "text";
-    readonly id: string;
-    readonly content: string;
-}
+export const onSubagentsChanged = (listener: () => void): (() => void) => {
+    changeListeners.add(listener);
+    return () => {
+        changeListeners.delete(listener);
+    };
+};
 
-// A steer the user typed in the transcript view, recorded at the point it was
-// handed to the subagent so the transcript reads in delivery order.
-export interface SubagentUserItem {
-    readonly kind: "user";
-    readonly id: string;
-    readonly content: string;
-}
-
-export type SubagentItem = SubagentToolItem | SubagentTextItem | SubagentUserItem;
-
-let itemSeq = 0;
-const nextItemId = (): string => `sa-${++itemSeq}`;
-
-const MAX_ITEMS = 200;
-
-const pushItem = (items: SubagentItem[], item: SubagentItem): void => {
-    items.push(item);
-    if (items.length > MAX_ITEMS) items.shift();
+const notifyChanged = (): void => {
+    for (const listener of changeListeners) listener();
 };
 
 interface RunInput {
@@ -79,11 +67,15 @@ export interface BackgroundSubagentTask {
     error: string;
     delivered: boolean;
     readonly startedAt: number;
+    // Start of the current run; a resume starts a new one.
+    runStartedAt: number;
     // Updated on every child event; the watchdog fails a task whose activity
     // has gone silent past SUBAGENT_STALL_TIMEOUT_MS.
     lastActivityAt: number;
     abortController: AbortController | null;
-    readonly items: SubagentItem[];
+    // Built from the child's events by the same builder the main chat uses, so
+    // opening an agent shows its whole run, drawn exactly like the main chat.
+    readonly transcript: TranscriptStore;
     // Steering inbox. Closed the moment the task leaves "running", so a message
     // typed at an agent that already finished is refused rather than sitting in
     // a queue nothing will ever read; a resume reopens it.
@@ -102,7 +94,7 @@ const CLOSE_REASON: Readonly<Record<TerminalStatus, string>> = {
 
 class BackgroundSubagentManager {
     private readonly tasks = new Map<string, BackgroundSubagentTask>();
-    private readonly flushers = new Map<string, () => void>();
+    private readonly builders = new Map<string, TranscriptBuilder>();
     private counter = 0;
     private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -110,13 +102,17 @@ class BackgroundSubagentManager {
         const id = `subagent-${++this.counter}`;
         const resolved = resolveAgent(spec, ctx.parentProjectRoot, subagentBudgetFor(ctx.config));
 
-        const items: SubagentItem[] = [];
+        const transcript = new TranscriptStore();
+        const builder = new TranscriptBuilder(transcript, retryLimits(ctx.config));
+        this.builders.set(id, builder);
         const mailbox = new SubagentMailbox({
             onDelivered: (message) => {
-                this.flushers.get(id)?.();
-                pushItem(items, { kind: "user", id: message.id, content: message.text });
+                builder.finish();
+                builder.append(userItem(message.text));
+                notifyChanged();
             },
         });
+        builder.append(userItem(spec.prompt));
 
         const task: BackgroundSubagentTask = {
             id,
@@ -129,9 +125,10 @@ class BackgroundSubagentManager {
             error: "",
             delivered: false,
             startedAt: Date.now(),
+            runStartedAt: Date.now(),
             lastActivityAt: Date.now(),
             abortController: null,
-            items,
+            transcript,
             mailbox,
             resolved,
         };
@@ -142,71 +139,27 @@ class BackgroundSubagentManager {
             seedHistory: resolved.seedHistory,
             maxTurns: resolved.maxTurns,
         });
+        notifyChanged();
         return id;
     }
 
     private run(task: BackgroundSubagentTask, ctx: SpawnContext, run: RunInput): void {
-        const { items, resolved } = task;
+        const { resolved, transcript } = task;
+        const builder = this.builders.get(task.id)!;
         const abort = new AbortController();
         task.abortController = abort;
-
-        let textBuf = "";
-        const flushText = (): void => {
-            if (textBuf.length === 0) return;
-            pushItem(items, { kind: "text", id: nextItemId(), content: textBuf });
-            textBuf = "";
-        };
-        this.flushers.set(task.id, flushText);
+        task.runStartedAt = Date.now();
 
         const onChildEvent = (evt: Event): void => {
+            // A stopped run unwinds for a while after the kill; its last events
+            // would land below the "(stopped)" line.
+            if (task.status !== "running") return;
             task.lastActivityAt = Date.now();
-            switch (evt.type) {
-                case "model.text":
-                    textBuf += evt.delta;
-                    return;
-                case "tool.start":
-                    flushText();
-                    pushItem(items, {
-                        kind: "tool",
-                        id: evt.id,
-                        name: evt.name,
-                        args: evt.args,
-                        status: "running",
-                    });
-                    return;
-                case "tool.end": {
-                    flushText();
-                    for (let i = items.length - 1; i >= 0; i--) {
-                        const item = items[i];
-                        if (item?.kind === "tool" && item.id === evt.id) {
-                            item.status = evt.result.ok ? "done" : "error";
-                            return;
-                        }
-                    }
-                    pushItem(items, {
-                        kind: "tool",
-                        id: evt.id,
-                        name: evt.name,
-                        args: {},
-                        status: evt.result.ok ? "done" : "error",
-                    });
-                    return;
-                }
-                case "tool.progress":
-                    for (let i = items.length - 1; i >= 0; i--) {
-                        const item = items[i];
-                        if (item?.kind === "tool" && item.id === evt.id) {
-                            item.progress = evt.lines;
-                            return;
-                        }
-                    }
-                    return;
-                case "turn.start":
-                    flushText();
-                    return;
-                default:
-                    return;
-            }
+            // Nobody can answer a subagent's prompt (inProcess denies it), so
+            // its row must not read as one the user was asked about.
+            if (evt.type !== "permission.prompt") builder.handle(evt);
+            if (evt.type === "turn.start") transcript.setStreaming(true);
+            if (evt.type === "turn.end") transcript.setStreaming(false);
         };
 
         const execute = async (): Promise<SubagentResult> => {
@@ -241,7 +194,6 @@ class BackgroundSubagentManager {
         // stopped agent would read as resumable.
         void execute()
             .then((result: SubagentResult) => {
-                flushText();
                 if (task.status !== "running") return;
                 task.summary = result.summary;
                 task.transcriptPath = result.transcriptPath;
@@ -249,7 +201,6 @@ class BackgroundSubagentManager {
                 this.settle(task, "completed");
             })
             .catch((err: unknown) => {
-                flushText();
                 if (task.status !== "running") return;
                 task.error = err instanceof Error ? err.message : String(err);
                 this.settle(task, "failed");
@@ -288,7 +239,9 @@ class BackgroundSubagentManager {
         switch (task.status) {
             case "running": {
                 const queued = task.mailbox.enqueue(text);
-                return queued.ok ? { ok: true, kind: "queued", task } : queued;
+                if (!queued.ok) return queued;
+                notifyChanged();
+                return { ok: true, kind: "queued", task };
             }
             case "failed":
                 return {
@@ -323,13 +276,14 @@ class BackgroundSubagentManager {
         task.error = "";
         task.lastActivityAt = Date.now();
         task.mailbox.reopen();
-        pushItem(task.items, { kind: "user", id: nextItemId(), content: text });
+        this.builders.get(task.id)?.append(userItem(text));
         this.ensureSweep();
         this.run(task, ctx, {
             prompt: text,
             replayPath: task.transcriptPath,
             maxTurns: task.resolved.maxTurns,
         });
+        notifyChanged();
         return { ok: true, kind: "resumed", task };
     }
 
@@ -339,6 +293,13 @@ class BackgroundSubagentManager {
     private settle(task: BackgroundSubagentTask, status: TerminalStatus): void {
         task.status = status;
         task.mailbox.close(CLOSE_REASON[status]);
+        const builder = this.builders.get(task.id);
+        if (builder) {
+            builder.finish();
+            builder.addSystem(endLine(task, status));
+        }
+        task.transcript.setStreaming(false);
+        notifyChanged();
     }
 
     poll(id: string): BackgroundSubagentTask | undefined {
@@ -361,6 +322,7 @@ class BackgroundSubagentManager {
                 task.delivered = true;
             }
         }
+        if (completed.length > 0) notifyChanged();
         return completed;
     }
 
@@ -458,9 +420,24 @@ class BackgroundSubagentManager {
             }
         }
         this.tasks.clear();
-        this.flushers.clear();
+        this.builders.clear();
+        notifyChanged();
     }
 }
+
+const userItem = (content: string) =>
+    ({ kind: "message", id: newChatItemId(), role: "user", content }) as const;
+
+const endLine = (task: BackgroundSubagentTask, status: TerminalStatus): string => {
+    switch (status) {
+        case "completed":
+            return `Worked for ${formatElapsed(Math.round((Date.now() - task.runStartedAt) / 1000))}`;
+        case "failed":
+            return `error: ${task.error || "the subagent failed"}`;
+        case "killed":
+            return "(stopped)";
+    }
+};
 
 const managers = new Map<string, BackgroundSubagentManager>();
 

@@ -2,7 +2,7 @@ import { Box, Text, useApp, useInput, useStdin, useStdout } from "ink";
 import { existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import pkg from "../../package.json" with { type: "json" };
 import {
     completeCommand,
@@ -131,15 +131,14 @@ import { permissionStatusLine, replyStatusLine } from "./statusLines.ts";
 import { refreshUpdateStatus, type UpdateStatus } from "../update/check.ts";
 import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
 import { Chat, type ChatItem, computeDynamicStart, newChatItemId } from "./chat.tsx";
+import { formatIdleCompactNotice, retryLimits } from "./notices.ts";
 import {
-    flushNotices,
-    formatIdleCompactNotice,
-    formatShaperNotice,
-    NO_NOTICES,
-    reduceRetryNotice,
-    retryLimits,
-    type NoticeState,
-} from "./notices.ts";
+    EMPTY_TRANSCRIPT,
+    formatElapsed,
+    TranscriptBuilder,
+    type TranscriptSnapshot,
+    type TranscriptStore,
+} from "./transcriptBuilder.ts";
 import { ChatInput, type ChatInputHandle } from "./input.tsx";
 import { runBangCommand } from "./bangCommand.ts";
 import { runEventHooks } from "../hooks/index.ts";
@@ -147,9 +146,10 @@ import { destroyBackgroundManager, getBackgroundManager } from "../tools/bash/ba
 import {
     destroyBackgroundSubagentManager,
     getBackgroundSubagentManager,
+    onSubagentsChanged,
     type BackgroundSubagentTask,
-    type SubagentItem,
 } from "../subagents/background.ts";
+import type { MailboxDrain } from "../subagents/mailbox.ts";
 import { destroyMonitorManager, getMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
@@ -162,15 +162,11 @@ import { PermissionPrompt } from "./permissionPrompt.tsx";
 import { Picker } from "./picker.tsx";
 import { ConfigEditor } from "./configEditor.tsx";
 import { SubagentTabBar } from "./subagentTabBar.tsx";
-import { planUsageBlock } from "./planUsageLayout.ts";
-import { SubagentTranscript } from "./subagentTranscript.tsx";
-import { dropLeadingBlankLines, splitFinished } from "./streamBlocks.ts";
 import { LiveRegion } from "./liveRegion.tsx";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
 import { type PlanReading, StatusBar } from "./statusBar.tsx";
 import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from "./statusLayout.ts";
-import type { ToolCallEntry } from "./toolCall.tsx";
 import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
 import { theme } from "../ui/theme.ts";
@@ -246,13 +242,6 @@ const getUsername = (): string | null => {
     } catch {
         return null;
     }
-};
-
-const formatElapsed = (totalSec: number): string => {
-    if (totalSec < 60) return `${totalSec}s`;
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
-    return s === 0 ? `${m}m` : `${m}m ${s}s`;
 };
 
 const safeParseArgs = (raw: string): unknown => {
@@ -334,24 +323,15 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
     return items;
 };
 
-const NO_CHAT_ITEMS: readonly ChatItem[] = [];
+const KEPT_FINISHED_AGENTS = 3;
 
-const toChatItem = (item: SubagentItem): ChatItem => {
-    if (item.kind === "text") {
-        return { kind: "message", id: item.id, role: "assistant", content: item.content };
-    }
-    if (item.kind === "user") {
-        return { kind: "message", id: item.id, role: "user", content: item.content };
-    }
-    const entry: ToolCallEntry = {
-        id: item.id,
-        name: item.name,
-        args: item.args,
-        status: item.status,
-        ...(item.progress ? { progress: item.progress } : {}),
-    };
-    return { kind: "toolCall", entry };
-};
+const noSubscription = (): (() => void) => () => {};
+const emptyTranscript = (): TranscriptSnapshot => EMPTY_TRANSCRIPT;
+
+// The open subagent's transcript, live. Nothing is subscribed while the main
+// chat is on screen.
+const useTranscript = (store: TranscriptStore | null): TranscriptSnapshot =>
+    useSyncExternalStore(store?.subscribe ?? noSubscription, store?.get ?? emptyTranscript);
 
 export const App = ({
     config,
@@ -446,9 +426,6 @@ export const App = ({
     // an updated cfg when a key is persisted; we write it here so subsequent
     // builds and queryLoop calls see the new key without a stale closure.
     const cfgRef = useRef<Config>(initialCfg);
-    // Retry/shaper notices coalesce per turn; reset on turn.start, summarised
-    // on turn.end.
-    const noticesRef = useRef<NoticeState>(NO_NOTICES);
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -477,14 +454,40 @@ export const App = ({
     // with force so the numbers land with the reply that produced them.
     const refreshPlanRef = useRef<(force: boolean) => void>(() => {});
     const [gitInfo, setGitInfo] = useState<GitInfo | null>(null);
-    // null = normal chat view, "main" = tabs visible, task id = inside subagent
-    const [subagentView, setSubagentView] = useState<string | null>(null);
-    const [subagentTasks, setSubagentTasks] = useState<readonly BackgroundSubagentTask[]>([]);
-    // Lives here rather than in the tab list because the steer composer runs
-    // alongside it and must not eat the confirm keystroke.
+    // Which conversation the screen shows: "main", or a subagent's id. Both
+    // are drawn by the same Chat, input and status bar; only the transcript
+    // and where a typed message goes differ.
+    const [selectedAgent, setSelectedAgent] = useState("main");
+    // True while ↑↓, Enter and Ctrl+K belong to the agent list.
+    const [listFocused, setListFocused] = useState(false);
+    // The list's cursor: ↑↓ move it, Enter opens what it is on.
+    const [highlightedAgent, setHighlightedAgent] = useState("main");
+    // Lives here rather than in the list because the input stays live
+    // alongside it and must not take the confirm keystroke as text.
     const [pendingKill, setPendingKill] = useState<string | null>(null);
-    // When true, arrow keys go to the tab bar instead of history.
-    const [tabBarFocused, setTabBarFocused] = useState(false);
+    // Bumped whenever the subagent manager reports a change; the list itself is
+    // read from the manager during render.
+    const [agentsVersion, setAgentsVersion] = useState(0);
+    const agentTasks = useMemo<readonly BackgroundSubagentTask[]>(() => {
+        const s = stateRef.current;
+        if (!s) return [];
+        // Every live agent, plus the last few finished ones so a result read
+        // while you were elsewhere can still be opened; older ones drop off so
+        // a long session does not grow the list forever.
+        const all = [...getBackgroundSubagentManager(s.sessionId).allTasks()];
+        const settled = all.filter((t) => t.status !== "running" && t.delivered);
+        const recent = new Set(settled.slice(-KEPT_FINISHED_AGENTS));
+        return all.filter(
+            (t) =>
+                t.status === "running" || !t.delivered || recent.has(t) || t.id === selectedAgent,
+        );
+    }, [agentsVersion, selectedAgent]);
+    const viewed =
+        selectedAgent === "main" ? undefined : agentTasks.find((t) => t.id === selectedAgent);
+    const viewedTranscript = useTranscript(viewed?.transcript ?? null);
+    const shownItems = viewed ? viewedTranscript.items : items;
+    const shownStreaming = viewed ? viewedTranscript.streaming : streaming;
+    const shownActive = viewed ? viewed.status === "running" : chainActive;
     const [sessionCost, setSessionCost] = useState<SessionCost>(NO_COST);
     const [history, setHistory] = useState<readonly string[]>([]);
     // Mirror of `history` so send() can dedup against the most-recent entry
@@ -497,16 +500,20 @@ export const App = ({
     // tool call inside the live region before promoting it to <Static> on
     // the next frame — exactly the kind of one-frame artifact we're trying
     // to eliminate. Math.max enforces monotonicity since <Static> is
-    // append-only; the boundary is reset to 0 explicitly in rotateSession.
+    // append-only; the boundary is reset to 0 explicitly in rotateSession
+    // and on every switch between conversations.
     //
     // `streaming` drops between the turns of one chain, so on its own it would
     // commit a run of routine calls at every model call and a run could never
-    // span two of them. `chainActive` holds the boundary until the chain ends.
+    // span two of them. `chainActive` holds the boundary until the chain ends;
+    // for a subagent, its running status does.
     useLayoutEffect(() => {
         const target =
-            streaming || chainActive ? computeDynamicStart(items, verbose) : items.length;
+            shownStreaming || shownActive
+                ? computeDynamicStart(shownItems, verbose)
+                : shownItems.length;
         setCommittedCount((prev) => (target > prev ? target : prev));
-    }, [items, streaming, chainActive, verbose]);
+    }, [shownItems, shownStreaming, shownActive, verbose]);
 
     // dario's per-seat plan usage for the block under the status bar, and its
     // model list for the title pick. Read at startup, forced at every turn.end,
@@ -661,52 +668,35 @@ export const App = ({
         refreshBgCount();
     };
 
-    // Poll the background subagent manager when tabs are visible so items and
-    // statuses update live.
-    useEffect(() => {
-        if (subagentView === null) return;
-        const id = setInterval(() => {
-            const s = stateRef.current;
-            if (!s) return;
-            const mgr = getBackgroundSubagentManager(s.sessionId);
-            const tasks: BackgroundSubagentTask[] = [];
-            for (const t of mgr.allTasks()) {
-                if (t.status === "running" || !t.delivered) tasks.push(t);
-            }
-            // Auto-hide tabs when no tasks remain.
-            if (tasks.length === 0) {
-                setSubagentView(null);
-                setTabBarFocused(false);
-            } else {
-                setSubagentTasks(tasks);
-                // Stay in a finished subagent's transcript until the parent drains
-                // it — that is when its final output is worth reading, and when a
-                // steer typed at it has to be refused to the user's face.
-                if (subagentView !== "main" && !tasks.some((t) => t.id === subagentView)) {
-                    setSubagentView("main");
-                    setTabBarFocused(true);
-                }
-            }
-        }, 500);
-        return () => clearInterval(id);
-    }, [subagentView]);
+    useEffect(
+        () =>
+            onSubagentsChanged(() => {
+                setAgentsVersion((v) => v + 1);
+                refreshBgCount();
+            }),
+        [],
+    );
 
-    // <Static> writes committed items into the terminal's own scrollback, so
-    // blanking Chat's props cannot unprint them: without this the whole main
-    // conversation stayed on screen and the subagent transcript drew *under*
-    // it. Clear on the way in; on the way out repaint exactly the way resize
-    // and Ctrl+O do, so <Static> re-emits the conversation at full length.
-    const viewingTranscript = subagentView !== null && subagentView !== "main";
-    const wasViewingTranscript = useRef(false);
-    useEffect(() => {
-        if (viewingTranscript === wasViewingTranscript.current) return;
-        wasViewingTranscript.current = viewingTranscript;
+    // The conversation on screen lives in the terminal's own scrollback, where
+    // <Static> wrote it, and nothing can unprint it. So a switch repaints the
+    // way a resize and Ctrl+O do: clear, drop the commit boundary, remount Chat
+    // so the other conversation is written out whole. In one batched update,
+    // so no frame ever mixes the two.
+    const switchAgent = (next: string): void => {
+        setPendingKill(null);
+        if (next === selectedAgent) return;
         process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
-        if (!viewingTranscript) {
-            setCommittedCount(0);
-            bumpChatKey();
-        }
-    }, [viewingTranscript]);
+        setCommittedCount(0);
+        bumpChatKey();
+        setSelectedAgent(next);
+    };
+
+    // The open agent can vanish under the view (/clear destroys the manager),
+    // and the list can empty out while it holds the keys.
+    useEffect(() => {
+        if (selectedAgent !== "main" && viewed === undefined) switchAgent("main");
+        if (agentTasks.length === 0 && listFocused) setListFocused(false);
+    });
 
     const recordHistory = (text: string): void => {
         if (historyRef.current[0] === text) return;
@@ -860,6 +850,35 @@ export const App = ({
         queueRef.current = queueRef.current.filter((q) => q.kind !== "user");
         syncQueueDisplay();
         return typed.map((q) => q.text).join("\n");
+    };
+
+    // Typed messages join the running chain at its next turn — after the call in
+    // flight finishes, never by interrupting it — instead of waiting for the
+    // whole chain to end. Hidden prompts (commands, skills) still wait. A queue
+    // left when the chain ends is sent by drainQueue as a prompt of its own, so
+    // hasQueued never revives the chain.
+    const mainMailbox: MailboxDrain = {
+        drain: () => {
+            const typed = queueRef.current.filter(
+                (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
+            );
+            if (typed.length === 0) return [];
+            queueRef.current = queueRef.current.filter((q) => q.kind !== "user");
+            syncQueueDisplay();
+            return typed.map((q) => {
+                appendUserToChat(q.text, q.attachments);
+                return {
+                    id: q.id,
+                    text: q.expanded,
+                    images: q.images,
+                    queuedAt: Date.now(),
+                    status: "delivered",
+                    rejection: "",
+                };
+            });
+        },
+        hasQueued: () => false,
+        rejectQueued: () => {},
     };
 
     const appendUserToChat = (text: string, attachments: readonly ExpandedAttachment[]): void => {
@@ -1024,6 +1043,8 @@ export const App = ({
         const oldSession = sessionRef.current;
         sessionRef.current = newSession;
         state.sessionId = newSession.sessionId;
+        // The agent list reads the manager of the current session id.
+        setAgentsVersion((v) => v + 1);
         if (oldSession) await oldSession.close().catch(() => {});
 
         state.history = [...(replayed.history as Message[])];
@@ -1754,17 +1775,30 @@ export const App = ({
             // <Static> never re-renders them. Same repaint the resize handler
             // uses: clear, drop the commit boundary, remount Chat so every item
             // is re-emitted at the new setting.
-            if (items.length > 0) {
+            if (shownItems.length > 0) {
                 process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
                 setCommittedCount(0);
                 bumpChatKey();
             }
             return;
         }
-        if (key.downArrow && subagentView === null && bgTaskCount > 0) {
-            setSubagentView("main");
-            setTabBarFocused(true);
-            return;
+        // Typing or editing the draft puts the keys back in the input. The list
+        // keeps ↑↓, Enter and Ctrl+K; a stop confirm takes the next key whole.
+        if (
+            listFocused &&
+            pendingKill === null &&
+            !key.upArrow &&
+            !key.downArrow &&
+            !key.return &&
+            !key.tab &&
+            !key.escape &&
+            ((input.length > 0 && !key.ctrl && !key.meta) ||
+                key.backspace ||
+                key.delete ||
+                key.leftArrow ||
+                key.rightArrow)
+        ) {
+            setListFocused(false);
         }
         if (
             key.tab &&
@@ -1799,123 +1833,16 @@ export const App = ({
         setStreamingText("");
         reportStatus({ state: "working" });
 
-        let currentText = "";
-        // The start of the newest text block, for the done status.
-        let lastReply = "";
-        let pendingFlush: ReturnType<typeof setTimeout> | null = null;
-
-        // Coalesce token deltas to one render per frame (~16ms). Prevents the
-        // render storm where every streamed token re-rendered the whole tree.
-        const scheduleStreamFlush = (): void => {
-            if (pendingFlush !== null) return;
-            pendingFlush = setTimeout(() => {
-                pendingFlush = null;
-                setStreamingText(currentText);
-            }, 16);
-        };
-
-        const cancelPendingFlush = (): void => {
-            if (pendingFlush !== null) {
-                clearTimeout(pendingFlush);
-                pendingFlush = null;
-            }
-        };
-
-        // True once a paragraph of the current text block is in scrollback.
-        let blockCommitted = false;
-
-        const pushAssistantText = (content: string, continues: boolean): void => {
-            if (!continues) lastReply = content;
-            setItems((prev) => [
-                ...prev,
-                {
-                    kind: "message",
-                    id: newChatItemId(),
-                    role: "assistant",
-                    content,
-                    ...(continues ? { continues: true as const } : {}),
+        const transcript = new TranscriptBuilder(
+            {
+                updateItems: setItems,
+                setStreamingText: (text, continues) => {
+                    setStreamingText(text);
+                    setStreamingContinues(continues);
                 },
-            ]);
-        };
-
-        // Promote streaming text to a scrollback message item at the genuine
-        // end of a text block — model.toolCall or turn.end — never on a
-        // mid-stream timer. computeDynamicStart treats assistant messages as
-        // committed-eligible the instant they appear in items, and Ink's
-        // <Static> is append-only, so a commit before the text is done would
-        // freeze a half-written row in scrollback.
-        const commitText = (): void => {
-            cancelPendingFlush();
-            if (currentText.length === 0 && !blockCommitted) return;
-            const committed = currentText.replace(/\s+$/, "");
-            const continues = blockCommitted;
-            currentText = "";
-            blockCommitted = false;
-            setStreamingText("");
-            setStreamingContinues(false);
-            if (committed.length === 0) return;
-            pushAssistantText(committed, continues);
-        };
-
-        // Paragraphs above the last blank line can no longer change, so they
-        // go to scrollback as they finish. Held back until the block ends, a
-        // long reply grew the live region past the terminal height, and Ink's
-        // fallback for that case left a stale copy of it above the real one.
-        const commitFinishedParagraphs = (): void => {
-            const { done, rest } = splitFinished(currentText);
-            if (done.length === 0) return;
-            const continues = blockCommitted;
-            currentText = rest;
-            blockCommitted = true;
-            cancelPendingFlush();
-            setStreamingText(rest);
-            setStreamingContinues(true);
-            pushAssistantText(done, continues);
-        };
-
-        // Reasoning ("thinking") accumulator. Mirrors the text accumulator but
-        // owns a live ChatItem that we mutate in place via setItems map. When
-        // the model starts emitting visible text or a tool_call we finalize
-        // the item to status "done" so it collapses to a one-liner above the
-        // streaming text.
-        let liveThinking: { id: string; content: string; startedAt: number } | null = null;
-        let pendingThinkingFlush: ReturnType<typeof setTimeout> | null = null;
-
-        const scheduleThinkingFlush = (): void => {
-            if (pendingThinkingFlush !== null) return;
-            pendingThinkingFlush = setTimeout(() => {
-                pendingThinkingFlush = null;
-                if (!liveThinking) return;
-                const { id, content } = liveThinking;
-                setItems((prev) =>
-                    prev.map((item) =>
-                        item.kind === "thinking" && item.id === id ? { ...item, content } : item,
-                    ),
-                );
-            }, 16);
-        };
-
-        const cancelThinkingFlush = (): void => {
-            if (pendingThinkingFlush !== null) {
-                clearTimeout(pendingThinkingFlush);
-                pendingThinkingFlush = null;
-            }
-        };
-
-        const finalizeThinking = (): void => {
-            cancelThinkingFlush();
-            if (!liveThinking) return;
-            const { id, content, startedAt } = liveThinking;
-            const elapsedMs = Date.now() - startedAt;
-            liveThinking = null;
-            setItems((prev) =>
-                prev.map((item) =>
-                    item.kind === "thinking" && item.id === id
-                        ? { ...item, content, status: "done", elapsedMs }
-                        : item,
-                ),
-            );
-        };
+            },
+            retryLimits(cfgRef.current),
+        );
 
         try {
             const stream = queryLoop({
@@ -1926,108 +1853,20 @@ export const App = ({
                 userPrompt: text,
                 images,
                 signal: abortRef.current.signal,
+                mailbox: mainMailbox,
             });
 
             for await (const evt of stream) {
+                transcript.handle(evt);
                 switch (evt.type) {
                     case "turn.start": {
-                        noticesRef.current = NO_NOTICES;
                         streamingRef.current = true;
                         setStreaming(true);
                         reportStatus({ state: "working" });
                         break;
                     }
-                    case "shaper.applied": {
-                        addSystemMessage(formatShaperNotice(evt));
-                        break;
-                    }
-                    case "recovery.retry": {
-                        const step = reduceRetryNotice(
-                            noticesRef.current,
-                            evt,
-                            retryLimits(cfgRef.current),
-                        );
-                        noticesRef.current = step.state;
-                        if (step.line !== null) addSystemMessage(step.line);
-                        if (evt.kind === "refusal" || evt.kind === "output_limit") {
-                            // Half-streamed tool calls from a declining or cut-off
-                            // reply never run; drop their placeholder rows.
-                            setItems((prev) =>
-                                prev.filter(
-                                    (it) =>
-                                        !(
-                                            it.kind === "toolCall" &&
-                                            it.entry.status === "running" &&
-                                            typeof it.entry.args === "object" &&
-                                            it.entry.args !== null &&
-                                            Object.keys(it.entry.args).length === 0
-                                        ),
-                                ),
-                            );
-                        }
-                        break;
-                    }
-                    case "model.reasoning": {
-                        if (!liveThinking) {
-                            const id = newChatItemId();
-                            const startedAt = Date.now();
-                            liveThinking = { id, content: "", startedAt };
-                            setItems((prev) => [
-                                ...prev,
-                                {
-                                    kind: "thinking",
-                                    id,
-                                    content: "",
-                                    status: "live",
-                                    startedAt,
-                                },
-                            ]);
-                        }
-                        liveThinking.content += evt.delta;
-                        scheduleThinkingFlush();
-                        break;
-                    }
-                    case "model.text": {
-                        finalizeThinking();
-                        currentText += evt.delta;
-                        if (blockCommitted) currentText = dropLeadingBlankLines(currentText);
-                        if (evt.delta.includes("\n")) commitFinishedParagraphs();
-                        scheduleStreamFlush();
-                        break;
-                    }
-                    case "model.toolCall.starting": {
-                        finalizeThinking();
-                        commitText();
-                        const entry: ToolCallEntry = {
-                            id: evt.id,
-                            name: evt.name,
-                            args: {},
-                            status: "running",
-                        };
-                        setItems((prev) => [...prev, { kind: "toolCall", entry }]);
-                        break;
-                    }
                     case "model.toolCall": {
-                        finalizeThinking();
-                        commitText();
-                        const entry: ToolCallEntry = {
-                            id: evt.id,
-                            name: evt.name,
-                            args: evt.args,
-                            status: "running",
-                        };
                         reportStatus({ state: "working", msg: toolStatusLine(evt.name, evt.args) });
-                        setItems((prev) => {
-                            const existingIdx = prev.findIndex(
-                                (item) => item.kind === "toolCall" && item.entry.id === evt.id,
-                            );
-                            if (existingIdx >= 0) {
-                                const copy = [...prev];
-                                copy[existingIdx] = { kind: "toolCall", entry };
-                                return copy;
-                            }
-                            return [...prev, { kind: "toolCall", entry }];
-                        });
                         break;
                     }
                     case "model.usage": {
@@ -2038,48 +1877,7 @@ export const App = ({
                         }));
                         break;
                     }
-                    case "tool.end": {
-                        setItems((prev) =>
-                            prev.map((item) => {
-                                if (item.kind !== "toolCall") return item;
-                                if (item.entry.id !== evt.id) return item;
-                                return {
-                                    kind: "toolCall",
-                                    entry: {
-                                        ...item.entry,
-                                        status: evt.result.ok ? "done" : "error",
-                                        result: evt.result,
-                                        ...(evt.refusal !== undefined
-                                            ? { refusal: evt.refusal }
-                                            : {}),
-                                    },
-                                };
-                            }),
-                        );
-                        break;
-                    }
-                    case "tool.progress": {
-                        setItems((prev) =>
-                            prev.map((item) => {
-                                if (item.kind !== "toolCall") return item;
-                                if (item.entry.id !== evt.id) return item;
-                                return {
-                                    kind: "toolCall",
-                                    entry: { ...item.entry, progress: evt.lines },
-                                };
-                            }),
-                        );
-                        break;
-                    }
                     case "permission.prompt": {
-                        const promptedId = evt.payload.toolCall.id;
-                        setItems((prev) =>
-                            prev.map((item) =>
-                                item.kind === "toolCall" && item.entry.id === promptedId
-                                    ? { kind: "toolCall", entry: { ...item.entry, prompted: true } }
-                                    : item,
-                            ),
-                        );
                         reportStatus({
                             state: "blocked",
                             kind: "permission",
@@ -2122,32 +1920,17 @@ export const App = ({
                         break;
                     }
                     case "turn.end": {
-                        finalizeThinking();
-                        commitText();
                         // Clear streaming between turns so the generic Thinking
                         // spinner doesn't render during inter-turn gaps (especially
                         // during ghost-wait suppression, which can take 15-30s).
                         streamingRef.current = false;
                         setStreaming(false);
-                        const summary = flushNotices(noticesRef.current);
-                        noticesRef.current = NO_NOTICES;
-                        if (summary.length > 0) addSystemMessage(summary.join("\n"));
                         if (evt.error || evt.stopReason === "user_cancel") {
                             if (evt.error) {
                                 setError(evt.error.message);
                                 chainErrorRef.current = evt.error.message;
                             }
                             chainFailedRef.current = true;
-                        }
-                        if (evt.message) {
-                            setItems((prev) => [
-                                ...prev,
-                                {
-                                    kind: "system",
-                                    id: newChatItemId(),
-                                    content: evt.message ?? "",
-                                },
-                            ]);
                         }
                         // Usage records use SessionState.sessionId; read the
                         // same identifier here so a session switch can never
@@ -2179,8 +1962,7 @@ export const App = ({
             }
             chainFailedRef.current = true;
         } finally {
-            finalizeThinking();
-            commitText();
+            transcript.finish();
             streamingRef.current = false;
             abortRef.current = null;
             setStreaming(false);
@@ -2214,7 +1996,7 @@ export const App = ({
         else if (failed) reportStatus({ state: "idle" });
         else if (sessionId !== undefined && anyBackgroundRunning(sessionId)) {
             reportStatus({ state: "working", msg: "Waiting on background work" });
-        } else reportStatus({ state: "done", msg: replyStatusLine(lastReply) });
+        } else reportStatus({ state: "done", msg: replyStatusLine(transcript.lastReply) });
 
         // Stop hook: fire-and-forget after the agent finishes responding.
         if (!failed) {
@@ -2376,6 +2158,29 @@ export const App = ({
 
         appendUserToChat(text, attachments);
         await sendNow(expanded, pasted.images);
+    };
+
+    const openAgent = (tab: string): void => {
+        // An agent keeps the list's keys with the cursor on it; back in main,
+        // ↑↓ are history again.
+        setListFocused(tab !== "main");
+        setHighlightedAgent(tab);
+        switchAgent(tab);
+    };
+
+    // With an agent open, a typed message is for that agent: it joins at its
+    // next step, or resumes it when it has finished. Slash and `!` commands are
+    // the app's, so they switch back to the main chat first: their output lands
+    // there, and /resume or /rewind replace what it shows.
+    const submit = (text: string): void => {
+        if (viewed && (parseSlash(text) || text.trimStart().startsWith("!"))) openAgent("main");
+        else if (viewed) {
+            recordHistory(text);
+            const error = steerSubagent(viewed.id, text);
+            setError(error.length > 0 ? error : null);
+            return;
+        }
+        void send(text);
     };
 
     const sendHiddenPrompt = (prompt: string): void => {
@@ -2596,12 +2401,12 @@ export const App = ({
         );
     }
 
-    const viewedSubagent =
-        subagentView !== null && subagentView !== "main"
-            ? subagentTasks.find((t) => t.id === subagentView)
-            : undefined;
+    const shownQueue: readonly QueuedDisplayItem[] = viewed
+        ? viewed.mailbox.queued().map((m) => ({ id: m.id, text: m.text }))
+        : queuedDisplay;
 
     const showHome =
+        viewed === undefined &&
         items.length === 0 &&
         !pendingPrompt &&
         !pendingUserQuestion &&
@@ -2644,141 +2449,139 @@ export const App = ({
                     }}
                 />
             )}
-            {/* Chat stays mounted in the transcript view with no items: <Static>
-                is append-only and its internal cursor is what stops committed
-                scrollback re-emitting, so unmounting it would duplicate the
-                whole conversation on the way back. */}
             <Chat
                 key={chatKey}
-                items={viewedSubagent ? NO_CHAT_ITEMS : items}
-                streamingText={viewedSubagent ? "" : streamingText}
-                streamingContinues={streamingContinues}
+                items={shownItems}
+                streamingText={viewed ? viewedTranscript.streamingText : streamingText}
+                streamingContinues={
+                    viewed ? viewedTranscript.streamingContinues : streamingContinues
+                }
                 streaming={
-                    !viewedSubagent &&
-                    streaming &&
+                    shownStreaming &&
                     !pendingPrompt &&
                     !pendingUserQuestion &&
                     !pendingPicker &&
                     !pendingConfigEditor &&
                     !pendingKeyPrompt
                 }
-                committedCount={viewedSubagent ? 0 : committedCount}
+                committedCount={committedCount}
                 verbose={verbose}
             />
-            {viewedSubagent && (
-                <SubagentTranscript
-                    title={`${viewedSubagent.kind} · ${viewedSubagent.id}`}
-                    status={viewedSubagent.status}
-                    items={viewedSubagent.items.map(toChatItem)}
-                    queued={viewedSubagent.mailbox.queued()}
-                    rejected={viewedSubagent.mailbox.rejected()}
-                    onSend={(text) => steerSubagent(viewedSubagent.id, text)}
-                    listRows={subagentTasks.length + 2}
-                    planRows={
-                        plan === null
-                            ? 0
-                            : planUsageBlock(plan.usage, plan.provider, termCols, Date.now()).length
-                    }
-                    composerDisabled={pendingKill !== null}
-                    verbose={verbose}
-                />
-            )}
-            {!viewedSubagent && (
-                <>
-                    {error !== null && (
-                        <Box marginBottom={1}>
-                            <Text color={theme.danger}>error: {error}</Text>
-                        </Box>
-                    )}
-                    {queuedDisplay.length > 0 && (
-                        <Box flexDirection="column" marginBottom={1}>
-                            {queuedDisplay.map((q) => (
-                                <Text key={q.id} color={theme.accent}>
-                                    <Text dimColor>↳ queued </Text>
-                                    {q.text}
-                                </Text>
-                            ))}
-                            <Text dimColor>↑ to edit</Text>
-                        </Box>
-                    )}
-                    {showLspOffer && lspOffer !== null && (
-                        <LspOffer
-                            offer={lspOffer}
-                            onOpen={() => {
-                                void openLspOffer(lspOffer);
-                            }}
+            <>
+                {error !== null && (
+                    <Box marginBottom={1}>
+                        <Text color={theme.danger}>error: {error}</Text>
+                    </Box>
+                )}
+                {viewed && viewed.mailbox.rejected().length > 0 && (
+                    <Box flexDirection="column" marginBottom={1}>
+                        {viewed.mailbox.rejected().map((m) => (
+                            <Text key={m.id} color={theme.danger}>
+                                ↳ {m.text} — {m.rejection}
+                            </Text>
+                        ))}
+                    </Box>
+                )}
+                {shownQueue.length > 0 && (
+                    <Box flexDirection="column" marginBottom={1}>
+                        {shownQueue.map((q) => (
+                            <Text key={q.id} color={theme.accent}>
+                                <Text dimColor>↳ queued </Text>
+                                {q.text}
+                            </Text>
+                        ))}
+                        <Text dimColor>
+                            {viewed ? "sent at its next step" : "sent at the next step · ↑ to edit"}
+                        </Text>
+                    </Box>
+                )}
+                {showLspOffer && lspOffer !== null && (
+                    <LspOffer
+                        offer={lspOffer}
+                        onOpen={() => {
+                            void openLspOffer(lspOffer);
+                        }}
+                    />
+                )}
+                {pendingPrompt ? (
+                    <PermissionPrompt
+                        payload={pendingPrompt.payload}
+                        onRespond={pendingPrompt.respond}
+                    />
+                ) : pendingUserQuestion ? (
+                    <UserQuestion
+                        payload={pendingUserQuestion.payload}
+                        onRespond={pendingUserQuestion.respond}
+                    />
+                ) : pendingPicker ? (
+                    <Picker payload={pendingPicker.payload} onRespond={pendingPicker.respond} />
+                ) : pendingKeyPrompt ? (
+                    <KeyPrompt
+                        payload={pendingKeyPrompt.payload}
+                        onRespond={pendingKeyPrompt.respond}
+                    />
+                ) : pendingConfigEditor ? (
+                    <ConfigEditor
+                        rows={pendingConfigEditor.rows}
+                        onClose={pendingConfigEditor.respond}
+                    />
+                ) : (
+                    <>
+                        {slashOpen && (
+                            <SlashPicker matches={slashMatches} activeIndex={slashActive} />
+                        )}
+                        {mentionOpen && (
+                            <MentionPicker matches={mentionMatches} activeIndex={mentionActive} />
+                        )}
+                        {emojiOpen && (
+                            <EmojiPicker matches={emojiMatches} activeIndex={emojiActive} />
+                        )}
+                        <ChatInput
+                            ref={chatInputRef}
+                            onSubmit={submit}
+                            // A stop confirm takes a bare `y`; it must not
+                            // also land in the draft.
+                            disabled={pendingKill !== null}
+                            killLineDisabled={listFocused}
+                            submitDisabled={listFocused}
+                            onValueChange={handleValueChange}
+                            getCompletion={completeCommand}
+                            history={history}
+                            mentionOpen={mentionOpen}
+                            onMentionMove={handleMentionMove}
+                            onMentionAccept={handleMentionAccept}
+                            onMentionDismiss={handleMentionDismiss}
+                            slashOpen={slashOpen}
+                            onSlashMove={handleSlashMove}
+                            onSlashAccept={handleSlashAccept}
+                            onSlashDismiss={handleSlashDismiss}
+                            emojiOpen={emojiOpen}
+                            onEmojiMove={handleEmojiMove}
+                            onEmojiAccept={handleEmojiAccept}
+                            onEmojiDismiss={handleEmojiDismiss}
+                            historyDisabled={showHome || listFocused}
+                            // ↓ with no newer history to step to moves into
+                            // the agent list, at its top row.
+                            {...(agentTasks.length > 0
+                                ? {
+                                      onDownPastEnd: () => {
+                                          setHighlightedAgent("main");
+                                          setListFocused(true);
+                                      },
+                                  }
+                                : {})}
+                            // The queue on screen is the open agent's; ↑ must
+                            // not pull the main chat's into its input.
+                            {...(viewed ? {} : { onUnqueue: popQueuedForEdit })}
+                            suggestion={viewed ? null : suggestion.text}
+                            onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
+                            onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
+                            onPasteText={pasteText}
+                            onClipboardPaste={pasteClipboardImage}
                         />
-                    )}
-                    {pendingPrompt ? (
-                        <PermissionPrompt
-                            payload={pendingPrompt.payload}
-                            onRespond={pendingPrompt.respond}
-                        />
-                    ) : pendingUserQuestion ? (
-                        <UserQuestion
-                            payload={pendingUserQuestion.payload}
-                            onRespond={pendingUserQuestion.respond}
-                        />
-                    ) : pendingPicker ? (
-                        <Picker payload={pendingPicker.payload} onRespond={pendingPicker.respond} />
-                    ) : pendingKeyPrompt ? (
-                        <KeyPrompt
-                            payload={pendingKeyPrompt.payload}
-                            onRespond={pendingKeyPrompt.respond}
-                        />
-                    ) : pendingConfigEditor ? (
-                        <ConfigEditor
-                            rows={pendingConfigEditor.rows}
-                            onClose={pendingConfigEditor.respond}
-                        />
-                    ) : (
-                        <>
-                            {slashOpen && (
-                                <SlashPicker matches={slashMatches} activeIndex={slashActive} />
-                            )}
-                            {mentionOpen && (
-                                <MentionPicker
-                                    matches={mentionMatches}
-                                    activeIndex={mentionActive}
-                                />
-                            )}
-                            {emojiOpen && (
-                                <EmojiPicker matches={emojiMatches} activeIndex={emojiActive} />
-                            )}
-                            <ChatInput
-                                ref={chatInputRef}
-                                onSubmit={send}
-                                // Focus is exclusive: while the tab bar has the
-                                // keys, a typed "k" must open the stop confirm
-                                // and not also land in the buffer.
-                                disabled={tabBarFocused}
-                                onValueChange={handleValueChange}
-                                getCompletion={completeCommand}
-                                history={history}
-                                mentionOpen={mentionOpen}
-                                onMentionMove={handleMentionMove}
-                                onMentionAccept={handleMentionAccept}
-                                onMentionDismiss={handleMentionDismiss}
-                                slashOpen={slashOpen}
-                                onSlashMove={handleSlashMove}
-                                onSlashAccept={handleSlashAccept}
-                                onSlashDismiss={handleSlashDismiss}
-                                emojiOpen={emojiOpen}
-                                onEmojiMove={handleEmojiMove}
-                                onEmojiAccept={handleEmojiAccept}
-                                onEmojiDismiss={handleEmojiDismiss}
-                                historyDisabled={showHome || tabBarFocused}
-                                onUnqueue={popQueuedForEdit}
-                                suggestion={suggestion.text}
-                                onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
-                                onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
-                                onPasteText={pasteText}
-                                onClipboardPaste={pasteClipboardImage}
-                            />
-                        </>
-                    )}
-                </>
-            )}
+                    </>
+                )}
+            </>
             <StatusBar
                 columns={termCols}
                 mode={mode}
@@ -2800,26 +2603,19 @@ export const App = ({
                 monitorCount={monitorCount}
                 plan={plan}
             />
-            {subagentView !== null && (
+            {agentTasks.length > 0 && (
                 <SubagentTabBar
-                    tasks={subagentTasks}
-                    selectedTab={subagentView}
-                    onSelectTab={(tab) => {
-                        setSubagentView(tab);
-                        setTabBarFocused(true);
-                    }}
+                    tasks={agentTasks}
+                    openTab={selectedAgent}
+                    highlighted={highlightedAgent}
+                    onHighlight={setHighlightedAgent}
+                    onOpen={openAgent}
                     onKill={killSubagent}
                     pendingKill={pendingKill}
                     onPendingKill={setPendingKill}
-                    // The list keeps the arrows even while a transcript is
-                    // open: selecting a row is what opens it, so ↑↓ move
-                    // between agents from anywhere in the panel. The
-                    // transcript takes only the keys the composer needs.
-                    focused={tabBarFocused}
-                    onFocusBack={() => {
-                        setTabBarFocused(false);
-                        setSubagentView(null);
-                    }}
+                    // A picker open in the input owns the arrows.
+                    focused={listFocused && !mentionOpen && !slashOpen && !emojiOpen}
+                    onFocusBack={() => setListFocused(false)}
                 />
             )}
         </LiveRegion>

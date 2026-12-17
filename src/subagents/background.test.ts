@@ -75,13 +75,15 @@ describe("BackgroundSubagentManager", () => {
             expect(id2).toBe("subagent-2");
         });
 
-        test("task carries the correct kind, prompt, and empty items", () => {
+        test("task carries the kind and prompt, and its transcript opens with the prompt", () => {
             const mgr = getBackgroundSubagentManager(sessionId);
             const id = mgr.start({ kind: "verification", prompt: "verify this" }, ctx);
             const task = mgr.poll(id)!;
             expect(task.kind).toBe("verification");
             expect(task.prompt).toBe("verify this");
-            expect(task.items).toEqual([]);
+            expect(task.transcript.get().items).toEqual([
+                expect.objectContaining({ kind: "message", role: "user", content: "verify this" }),
+            ]);
         });
 
         test("task has a non-null abortController", () => {
@@ -538,7 +540,11 @@ describe("message", () => {
         expect(task.status as string).toBe("running");
         expect(task.delivered).toBe(false);
         expect(task.mailbox.isClosed()).toBe(false);
-        expect(task.items.at(-1)).toMatchObject({ kind: "user", content: "now fix it" });
+        expect(task.transcript.get().items.at(-1)).toMatchObject({
+            kind: "message",
+            role: "user",
+            content: "now fix it",
+        });
         await rm(dir, { recursive: true, force: true });
     });
 

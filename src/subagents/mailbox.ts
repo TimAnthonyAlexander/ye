@@ -1,8 +1,11 @@
+import type { ImageRef } from "../images/types.ts";
+
 export type MailboxStatus = "queued" | "delivered" | "rejected";
 
 export interface MailboxMessage {
     readonly id: string;
     readonly text: string;
+    readonly images?: readonly ImageRef[];
     readonly queuedAt: number;
     status: MailboxStatus;
     rejection: string;

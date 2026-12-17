@@ -115,6 +115,14 @@ interface ChatInputProps {
     // can claim them. Mention picker takes precedence — its arrow handling
     // remains active even when historyDisabled is set.
     readonly historyDisabled?: boolean;
+    // Ctrl+K belongs to the agent list (stop the selected agent) while it has
+    // the keys, instead of killing to the end of the line.
+    readonly killLineDisabled?: boolean;
+    // Enter opens the highlighted agent while the list has the keys, so it must
+    // not also send the draft.
+    readonly submitDisabled?: boolean;
+    // ↓ when there is no newer history entry to step to.
+    readonly onDownPastEnd?: () => void;
 
     // Emoji picker integration. Same shape as mention/slash pickers. When
     // `emojiOpen` is true, ↑/↓ drive the picker, Enter/Tab insert the active
@@ -192,6 +200,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onSlashAccept,
         onSlashDismiss,
         historyDisabled,
+        killLineDisabled,
+        submitDisabled,
+        onDownPastEnd,
         onUnqueue,
         suggestion,
         onSuggestionAccept,
@@ -476,6 +487,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             }
             if (mentionOpen && acceptMention()) return;
             if (emojiOpen && acceptEmoji()) return;
+            if (submitDisabled) return;
             // Enter on a highlighted command runs it — completing and waiting
             // for a second Enter is a keystroke nobody wants. Tab still just
             // completes, which is the way to reach a command's arguments.
@@ -524,6 +536,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             return;
         }
         if (key.ctrl && input === "k") {
+            if (killLineDisabled) return;
             const kill = killToLineEnd(valueRef.current, cursorRef.current);
             killLine(kill.value, kill.cursor, kill.killed);
             return;
@@ -671,7 +684,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 return;
             }
             if (historyDisabled) return;
-            if (historyIndex === null) return;
+            if (historyIndex === null) {
+                onDownPastEnd?.();
+                return;
+            }
             if (historyIndex === 0) {
                 apply(liveBuffer, liveBuffer.length);
                 setHistoryIndex(null);

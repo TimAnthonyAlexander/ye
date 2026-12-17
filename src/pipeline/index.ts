@@ -71,9 +71,9 @@ export interface QueryLoopInput {
     readonly signal?: AbortSignal;
     // Override the per-loop turn budget (subagents pass their own narrower limit).
     readonly maxTurnsOverride?: number;
-    // UI-driven steering for a background subagent. Drained at a turn boundary
-    // only — never mid-turn, which would splice a user message between an
-    // assistant tool call and its result.
+    // Messages the user typed while the chain runs, for a subagent or the main
+    // chain. Drained at a turn boundary only — never mid-turn, which would
+    // splice a user message between an assistant tool call and its result.
     readonly mailbox?: MailboxDrain;
 }
 
@@ -125,8 +125,20 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         // a message pushed into history is only "delivered" once a turn actually
         // reads it, and only this position guarantees one follows.
         for (const steer of input.mailbox?.drain() ?? []) {
-            input.state.history.push({ role: "user", content: steer.text });
-            await input.session.appendEvent({ type: "user.message", content: steer.text });
+            const steerImages =
+                steer.images && steer.images.length > 0 ? { images: steer.images } : {};
+            input.state.history.push({ role: "user", content: steer.text, ...steerImages });
+            await input.session.appendEvent({
+                type: "user.message",
+                content: steer.text,
+                ...steerImages,
+            });
+            // A rewind point of its own, like a prompt that started a chain.
+            await input.session.appendEvent({
+                type: "prompt.start",
+                firstTurnGlobalIdx: input.state.globalTurnIndex + 1,
+                preview: steer.text.slice(0, 80),
+            });
         }
 
         // A subagent that hits its ceiling mid-investigation would otherwise hand

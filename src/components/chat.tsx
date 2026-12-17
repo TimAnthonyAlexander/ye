@@ -1,7 +1,7 @@
 import { Box, Static, Text, useStdout } from "ink";
 import { memo, useMemo, useRef } from "react";
-import type { ContextSnapshot } from "../context/snapshot.ts";
-import { ChatBanner, type ChatHeaderInfo } from "./chatBanner.tsx";
+import { ChatBanner } from "./chatBanner.tsx";
+import type { ChatItem } from "./chatItems.ts";
 import { ContextPanel } from "./contextPanel.tsx";
 import { AssistantLine, MessageView } from "./message.tsx";
 import { Thinking } from "./thinking.tsx";
@@ -22,28 +22,7 @@ import {
 import { theme } from "../ui/theme.ts";
 
 export { computeDynamicStart, itemKey } from "./transcriptLayout.ts";
-
-export type ChatItem =
-    | {
-          readonly kind: "message";
-          readonly id: string;
-          readonly role: "user" | "assistant";
-          readonly content: string;
-          // A later paragraph of the assistant reply in the item before it.
-          readonly continues?: true;
-      }
-    | { readonly kind: "system"; readonly id: string; readonly content: string }
-    | { readonly kind: "toolCall"; readonly entry: ToolCallEntry }
-    | {
-          readonly kind: "thinking";
-          readonly id: string;
-          readonly content: string;
-          readonly status: "live" | "done";
-          readonly startedAt: number;
-          readonly elapsedMs?: number;
-      }
-    | ({ readonly kind: "banner"; readonly id: string } & ChatHeaderInfo)
-    | { readonly kind: "context"; readonly id: string; readonly snapshot: ContextSnapshot };
+export { type ChatItem, newChatItemId } from "./chatItems.ts";
 
 interface ChatProps {
     readonly items: readonly ChatItem[];
@@ -60,12 +39,6 @@ interface ChatProps {
     // App repaints scrollback when it flips, so committed items honour it too.
     readonly verbose: boolean;
 }
-
-// Sequence-based IDs for messages/system items. Module-level is fine because
-// these are minted at creation time (in setItems handlers), never during a
-// render — the previous bug was a counter that bumped every itemKey() call.
-let idSeq = 0;
-export const newChatItemId = (): string => `c${++idSeq}`;
 
 interface RenderItemProps {
     readonly item: ChatItem;
@@ -187,7 +160,7 @@ interface RenderUnitProps {
     readonly expanded: boolean;
 }
 
-export const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
+const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
     <Box flexDirection="column" marginTop={blankBefore(prev, unit) ? 1 : 0}>
         {unit.kind === "single" ? (
             <RenderItem

@@ -1,11 +1,20 @@
 import { Box, Text, useInput } from "ink";
+import { useEffect, useState } from "react";
 import type { BackgroundSubagentTask } from "../subagents/background.ts";
 import { theme } from "../ui/theme.ts";
+import { formatElapsed } from "./transcriptBuilder.ts";
+
+const elapsedSec = (since: number): number => Math.round((Date.now() - since) / 1000);
 
 interface SubagentTabBarProps {
     readonly tasks: readonly BackgroundSubagentTask[];
-    readonly selectedTab: string; // "main" or task id
-    readonly onSelectTab: (tab: string) => void;
+    // The conversation on screen: "main" or a task id.
+    readonly openTab: string;
+    // Where the cursor sits while the list has the keys. ↑↓ move it; Enter
+    // opens what it is on.
+    readonly highlighted: string;
+    readonly onHighlight: (tab: string) => void;
+    readonly onOpen: (tab: string) => void;
     readonly onKill: (taskId: string) => void;
     readonly focused: boolean;
     readonly onFocusBack: () => void;
@@ -58,14 +67,16 @@ export const moveSelection = (
     return index < tabs.length - 1 ? (tabs[index + 1] ?? selected) : selected;
 };
 
-// One row per agent, so ↑ and ↓ move the way the list looks. Selecting a row
-// *is* opening it — the transcript below always shows the selected agent, and
-// "main" is the row that shows the ordinary chat. That removes the separate
-// browse/open modes, and with them the Esc that used to be the only way back.
+// Shown under the status bar whenever a subagent exists, one row per agent, so
+// ↑ and ↓ move the cursor the way the list looks. Enter opens the row under it:
+// the screen above then shows that agent's conversation in place of the main
+// one, and "main" is the row that brings the main chat back.
 export const SubagentTabBar = ({
     tasks,
-    selectedTab,
-    onSelectTab,
+    openTab,
+    highlighted,
+    onHighlight,
+    onOpen,
     onKill,
     focused,
     onFocusBack,
@@ -87,47 +98,77 @@ export const SubagentTabBar = ({
             return;
         }
         if (key.upArrow || key.downArrow) {
-            const next = moveSelection(tabs, selectedTab, key.upArrow ? "up" : "down");
-            // Past the top row there is nothing left to look at, so the panel
-            // closes and the keys go back to the prompt.
+            const next = moveSelection(tabs, highlighted, key.upArrow ? "up" : "down");
+            // ↑ off the top row is the input, which sits above the list.
             if (next === null) onFocusBack();
-            else if (next !== selectedTab) onSelectTab(next);
+            else if (next !== highlighted) onHighlight(next);
+            return;
+        }
+        if (key.return && !key.shift && !key.meta) {
+            onOpen(tabs.includes(highlighted) ? highlighted : "main");
             return;
         }
         if (key.ctrl && (input === "k" || input === "\v")) {
-            const task = tasks.find((t) => t.id === selectedTab);
+            const task = tasks.find((t) => t.id === highlighted);
             if (task && task.status === "running") onPendingKill(task.id);
             return;
         }
     });
 
+    // Elapsed times tick once a second while anything runs; nothing else here
+    // changes on its own.
+    const anyRunning = tasks.some((t) => t.status === "running");
+    const [, setTick] = useState(0);
+    useEffect(() => {
+        if (!anyRunning) return;
+        const timer = setInterval(() => setTick((n) => n + 1), 1000);
+        return () => clearInterval(timer);
+    }, [anyRunning]);
+
     return (
         <Box flexDirection="column">
-            {focused && <Text dimColor>↑↓ switch agent · ctrl+k stop · ↑ past main exits</Text>}
+            {focused && <Text dimColor>↑↓ select · enter open · ctrl+k stop · ↑ to input</Text>}
             {tabs.map((tab) => {
-                const selected = tab === selectedTab;
-                const marker = selected ? "(•)" : "( )";
+                // `›` is the cursor, drawn only while the list has the keys; the
+                // accent colour marks the conversation that is open.
+                const cursor = focused && tab === highlighted;
+                const open = tab === openTab;
+                const marker = cursor ? (
+                    <Text color={theme.accent}>{"› "}</Text>
+                ) : (
+                    <Text>{"  "}</Text>
+                );
+                const name = (label: string) => (
+                    <Text
+                        color={open ? theme.accent : undefined}
+                        bold={cursor}
+                        dimColor={!cursor && !open}
+                    >
+                        {label}
+                    </Text>
+                );
                 if (tab === "main") {
                     return (
                         <Box key="main">
-                            <Text dimColor={!selected}>{marker} main</Text>
+                            {marker}
+                            {name("main")}
                         </Box>
                     );
                 }
                 const task = tasks.find((t) => t.id === tab);
                 if (!task) return null;
-                const color = statusColor(task.status);
-                const elapsed = Math.round((Date.now() - task.startedAt) / 1000);
-                const elapsedStr =
-                    elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m${elapsed % 60}s`;
                 const queued = task.mailbox.queued().length;
                 return (
                     <Box key={tab}>
-                        <Text dimColor={!selected}>{marker} </Text>
-                        <Text color={color}>
-                            {kindLabel(task.kind)} {elapsedStr}
+                        {marker}
+                        {name(kindLabel(task.kind))}
+                        {task.status === "running" && (
+                            <Text dimColor> · {formatElapsed(elapsedSec(task.startedAt))}</Text>
+                        )}
+                        <Text dimColor> · </Text>
+                        <Text color={statusColor(task.status)} dimColor={!cursor}>
+                            {task.status}
                         </Text>
-                        <Text dimColor> · {task.status}</Text>
                         {queued > 0 && <Text color={theme.accent}> +{queued}</Text>}
                     </Box>
                 );
