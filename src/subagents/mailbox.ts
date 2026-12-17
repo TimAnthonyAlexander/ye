@@ -57,6 +57,8 @@ export class SubagentMailbox implements MailboxDrain {
         return { ok: true, message };
     }
 
+    // Everything queued goes out as one message, the way it was shown while it
+    // waited.
     drain(): readonly MailboxMessage[] {
         const out: MailboxMessage[] = [];
         for (const message of this.log) {
@@ -64,10 +66,21 @@ export class SubagentMailbox implements MailboxDrain {
             message.status = "delivered";
             out.push(message);
         }
+        const first = out[0];
+        if (first === undefined) return [];
+        const images = out.flatMap((m) => m.images ?? []);
+        const merged: MailboxMessage =
+            out.length === 1
+                ? first
+                : {
+                      ...first,
+                      text: out.map((m) => m.text).join("\n"),
+                      ...(images.length > 0 ? { images } : {}),
+                  };
         // Notify only after every message has flipped, so a callback that reads
         // the mailbox back sees one consistent state rather than a half-drain.
-        for (const message of out) this.onDelivered?.(message);
-        return out;
+        this.onDelivered?.(merged);
+        return [merged];
     }
 
     hasQueued(): boolean {

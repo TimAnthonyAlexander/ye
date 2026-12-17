@@ -47,13 +47,13 @@ describe("SubagentMailbox", () => {
     });
 
     describe("drain", () => {
-        test("returns queued messages and marks them delivered", () => {
+        test("returns everything queued as one message and marks it all delivered", () => {
             const mailbox = new SubagentMailbox();
             mailbox.enqueue("first");
             mailbox.enqueue("second");
             const drained = mailbox.drain();
-            expect(drained.map((m) => m.text)).toEqual(["first", "second"]);
-            expect(drained.every((m) => m.status === "delivered")).toBe(true);
+            expect(drained.map((m) => m.text)).toEqual(["first\nsecond"]);
+            expect(mailbox.messages().every((m) => m.status === "delivered")).toBe(true);
             expect(mailbox.queued()).toHaveLength(0);
         });
 
@@ -70,7 +70,7 @@ describe("SubagentMailbox", () => {
             expect(mailbox.hasQueued()).toBe(false);
         });
 
-        test("fires onDelivered once per message, after every status has flipped", () => {
+        test("fires onDelivered once for the merged message, after every status has flipped", () => {
             const seen: string[] = [];
             const mailbox: SubagentMailbox = new SubagentMailbox({
                 onDelivered: (message: MailboxMessage) => {
@@ -81,7 +81,7 @@ describe("SubagentMailbox", () => {
             mailbox.enqueue("a");
             mailbox.enqueue("b");
             mailbox.drain();
-            expect(seen).toEqual(["a", "b"]);
+            expect(seen).toEqual(["a\nb"]);
         });
 
         test("a message queued after a drain is picked up by the next one", () => {

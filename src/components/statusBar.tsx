@@ -39,6 +39,9 @@ interface StatusBarProps {
     readonly monitorCount?: number;
     readonly plan?: PlanReading | null;
     readonly now?: number;
+    // The home screen shows mode, model and folder itself; only the plan
+    // block is drawn there.
+    readonly planOnly?: boolean;
 }
 
 const LineView = ({ line }: { readonly line: Line }) => (
@@ -74,6 +77,7 @@ export const StatusBar = ({
     monitorCount = 0,
     plan = null,
     now = Date.now(),
+    planOnly = false,
 }: StatusBarProps) => {
     const parts = buildStatusParts({
         mode,
@@ -94,7 +98,7 @@ export const StatusBar = ({
                 ? { current: updateStatus.current, latest: updateStatus.latest }
                 : null,
     });
-    const lines = layoutStatus(parts, columns);
+    const lines = planOnly ? [] : layoutStatus(parts, columns);
     const planLines = plan === null ? [] : planUsageBlock(plan.usage, plan.provider, columns, now);
     return (
         <Box flexDirection="column">

@@ -1,5 +1,52 @@
 import { describe, expect, test } from "bun:test";
-import { moveSelection } from "./subagentTabBar.tsx";
+import {
+    COMPLETED_LINGER_MS,
+    FAILED_LINGER_MS,
+    moveSelection,
+    nextAgentExpiry,
+    shownAgents,
+} from "./subagentTabBar.tsx";
+
+type Status = "running" | "completed" | "failed" | "killed";
+const agent = (id: string, status: Status, endedAt: number | null = null) => ({
+    id,
+    status,
+    endedAt,
+});
+
+describe("shownAgents", () => {
+    const all = [
+        ...Array.from({ length: 6 }, (_, i) => agent(`r${i}`, "running")),
+        agent("done", "completed", 1_000),
+        agent("failed", "failed", 1_000),
+        agent("stopped", "killed", 1_000),
+    ];
+    const ids = (now: number, open = "main") => shownAgents(all, now, open).map((t) => t.id);
+
+    test("every running agent is listed, however many", () => {
+        expect(ids(1_000).filter((id) => id.startsWith("r"))).toHaveLength(6);
+    });
+
+    test("a clean finish leaves after 10s, a failure or a stop after 60s", () => {
+        expect(ids(1_000 + COMPLETED_LINGER_MS - 1)).toContain("done");
+        expect(ids(1_000 + COMPLETED_LINGER_MS)).not.toContain("done");
+        expect(ids(1_000 + COMPLETED_LINGER_MS)).toEqual(
+            expect.arrayContaining(["failed", "stopped"]),
+        );
+        expect(ids(1_000 + FAILED_LINGER_MS)).not.toContain("failed");
+        expect(ids(1_000 + FAILED_LINGER_MS)).not.toContain("stopped");
+    });
+
+    test("the agent on screen stays whatever its age", () => {
+        expect(ids(1_000_000, "done")).toContain("done");
+    });
+
+    test("the next expiry is the soonest one still ahead", () => {
+        expect(nextAgentExpiry(all, 1_000)).toBe(1_000 + COMPLETED_LINGER_MS);
+        expect(nextAgentExpiry(all, 1_000 + COMPLETED_LINGER_MS)).toBe(1_000 + FAILED_LINGER_MS);
+        expect(nextAgentExpiry(all, 1_000 + FAILED_LINGER_MS)).toBeNull();
+    });
+});
 
 const TABS = ["main", "a1", "a2"];
 

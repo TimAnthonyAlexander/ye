@@ -19,30 +19,37 @@ const UserBubble = ({ content }: { content: string }) => (
     </Panel>
 );
 
-// A reply hangs off the gutter its bullet sits in, so wrapped lines keep the
-// left edge the text in a message panel has.
+// Messages typed while the model works, waiting for its next step: drawn as the
+// one message they will be sent as, dimmed and with a muted bar so it reads as
+// not sent yet.
+export const QueuedMessage = ({ text, hint }: { text: string; hint: string }) => (
+    <Panel bar={theme.muted} marginBottom={1}>
+        <Text dimColor>{text}</Text>
+        <Box marginTop={1}>
+            <Text dimColor italic>
+                {hint}
+            </Text>
+        </Box>
+    </Panel>
+);
+
+// A reply starts at the column the text in a message panel does, so the page
+// has one left edge. The panel marks who spoke; a reply needs no marker.
 export const REPLY_INDENT = 2;
 
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.
-// A reply becomes items a paragraph at a time; every piece after the
-// first `continues` it and draws no bullet, so the pieces read as one reply.
 export const AssistantLine = ({
     content,
-    continues = false,
     footer,
 }: {
     content: string;
-    continues?: boolean;
     footer?: string | undefined;
 }) => {
     const { stdout } = useStdout();
     const width = columnsOf(stdout) - REPLY_INDENT;
     return (
-        <Box marginBottom={1}>
-            <Box width={REPLY_INDENT} flexShrink={0}>
-                {!continues && <Text color={theme.success}>●</Text>}
-            </Box>
+        <Box marginBottom={1} paddingLeft={REPLY_INDENT}>
             <Box flexDirection="column" width={width}>
                 {splitBlocks(content).map((block, i) =>
                     block.kind === "text" ? (

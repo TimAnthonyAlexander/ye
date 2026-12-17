@@ -69,6 +69,8 @@ export interface BackgroundSubagentTask {
     readonly startedAt: number;
     // Start of the current run; a resume starts a new one.
     runStartedAt: number;
+    // When the current run settled; null while it runs.
+    endedAt: number | null;
     // Updated on every child event; the watchdog fails a task whose activity
     // has gone silent past SUBAGENT_STALL_TIMEOUT_MS.
     lastActivityAt: number;
@@ -126,6 +128,7 @@ class BackgroundSubagentManager {
             delivered: false,
             startedAt: Date.now(),
             runStartedAt: Date.now(),
+            endedAt: null,
             lastActivityAt: Date.now(),
             abortController: null,
             transcript,
@@ -271,6 +274,7 @@ class BackgroundSubagentManager {
             return { ok: false, error: `${task.id} has no transcript to resume from.` };
         }
         task.status = "running";
+        task.endedAt = null;
         task.delivered = false;
         task.summary = "";
         task.error = "";
@@ -292,6 +296,7 @@ class BackgroundSubagentManager {
     // one of them would eventually be missed.
     private settle(task: BackgroundSubagentTask, status: TerminalStatus): void {
         task.status = status;
+        task.endedAt = Date.now();
         task.mailbox.close(CLOSE_REASON[status]);
         const builder = this.builders.get(task.id);
         if (builder) {

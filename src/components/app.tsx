@@ -164,7 +164,16 @@ import type { MailboxDrain } from "../subagents/mailbox.ts";
 import { destroyMonitorManager, getMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
-import { Home, HOME_MIN_COLS, HOME_MIN_ROWS } from "./home.tsx";
+import { GenerationSpeed } from "./genSpeed.ts";
+import { QueuedMessage } from "./message.tsx";
+import {
+    HeroInputFooter,
+    HomeBelow,
+    HomeHero,
+    HOME_MIN_COLS,
+    HOME_MIN_ROWS,
+    heroWidth,
+} from "./home.tsx";
 import { LspOffer } from "./lspOffer.tsx";
 import { pickTip } from "./homeTips.ts";
 import { KeyPrompt } from "./keyPrompt.tsx";
@@ -172,7 +181,7 @@ import { MentionPicker } from "./mentionPicker.tsx";
 import { PermissionPrompt } from "./permissionPrompt.tsx";
 import { Picker } from "./picker.tsx";
 import { ConfigEditor } from "./configEditor.tsx";
-import { SubagentTabBar } from "./subagentTabBar.tsx";
+import { nextAgentExpiry, shownAgents, SubagentTabBar } from "./subagentTabBar.tsx";
 import { Screen } from "./screen.tsx";
 import { onMainScreen, redrawScreen } from "../ui/screen.ts";
 import { SlashPicker } from "./slashPicker.tsx";
@@ -200,6 +209,15 @@ interface QueuedDisplayItem {
     readonly id: string;
     readonly text: string;
 }
+
+// Messages typed while the model works are one message to the user: they are
+// pulled back for editing as one, so they go out as one bubble and one prompt.
+const mergeTyped = (typed: readonly Extract<QueuedSend, { kind: "user" }>[]) => ({
+    text: typed.map((q) => q.text).join("\n"),
+    expanded: typed.map((q) => q.expanded).join("\n\n"),
+    attachments: typed.flatMap((q) => q.attachments),
+    images: typed.flatMap((q) => q.images),
+});
 
 interface AppProps {
     readonly config: LoadResult;
@@ -248,15 +266,6 @@ const prettyCwd = (): string => {
 
 const projectHasNotes = (cwd: string): boolean =>
     existsSync(join(cwd, "CLAUDE.md")) || existsSync(join(cwd, "YE.md"));
-
-const getUsername = (): string | null => {
-    try {
-        const u = userInfo().username;
-        return u.length > 0 ? u : null;
-    } catch {
-        return null;
-    }
-};
 
 const safeParseArgs = (raw: string): unknown => {
     try {
@@ -337,9 +346,7 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
     return items;
 };
 
-const KEPT_FINISHED_AGENTS = 3;
-
-const NO_TRANSCRIPT: LiveTranscript = { items: [], streamingText: "", streamingContinues: false };
+const NO_TRANSCRIPT: LiveTranscript = { items: [], streamingText: "" };
 
 const noSubscription = (): (() => void) => () => {};
 const emptyTranscript = (): TranscriptSnapshot => EMPTY_TRANSCRIPT;
@@ -369,21 +376,16 @@ export const App = ({
     // Items and the streaming text are one state so a paragraph moving from one
     // to the other is one render (see TranscriptChange).
     const [live, setLive] = useState<LiveTranscript>(NO_TRANSCRIPT);
-    const { items, streamingText, streamingContinues } = live;
+    const { items, streamingText } = live;
     const setItems = (update: ChatItem[] | ((prev: ChatItem[]) => ChatItem[])): void =>
         setLive((l) => ({ ...l, items: typeof update === "function" ? update(l.items) : update }));
     const setStreamingText = (text: string): void =>
-        setLive((l) =>
-            l.streamingText === text && !l.streamingContinues
-                ? l
-                : { ...l, streamingText: text, streamingContinues: false },
-        );
+        setLive((l) => (l.streamingText === text ? l : { ...l, streamingText: text }));
     const applyTranscript = (change: TranscriptChange): void =>
         setLive((l) => applyChange(l, change));
     const [homeRecents, setHomeRecents] = useState<readonly SessionSummary[]>([]);
     const [homeRecentsLoaded, setHomeRecentsLoaded] = useState(false);
     const [homeTip, setHomeTip] = useState<string>(() => pickTip(projectHasNotes(process.cwd())));
-    const homeUsername = useMemo<string | null>(() => getUsername(), []);
     const [streaming, setStreaming] = useState(false);
     const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
     const [pendingUserQuestion, setPendingUserQuestion] = useState<PendingUserQuestion | null>(
@@ -453,6 +455,7 @@ export const App = ({
     // under the reply reflects the full hand-off duration, not just the final
     // turn.
     const chainStartRef = useRef<number | null>(null);
+    const chainSpeedRef = useRef(new GenerationSpeed());
     const chainFailedRef = useRef(false);
     // The error that ended the chain, if one did, as opposed to a Ctrl+C.
     const chainErrorRef = useRef<string | null>(null);
@@ -484,20 +487,22 @@ export const App = ({
     // Bumped whenever the subagent manager reports a change; the list itself is
     // read from the manager during render.
     const [agentsVersion, setAgentsVersion] = useState(0);
-    const agentTasks = useMemo<readonly BackgroundSubagentTask[]>(() => {
+    const allAgents = useMemo<readonly BackgroundSubagentTask[]>(() => {
         const s = stateRef.current;
-        if (!s) return [];
-        // Every live agent, plus the last few finished ones so a result read
-        // while you were elsewhere can still be opened; older ones drop off so
-        // a long session does not grow the list forever.
-        const all = [...getBackgroundSubagentManager(s.sessionId).allTasks()];
-        const settled = all.filter((t) => t.status !== "running" && t.delivered);
-        const recent = new Set(settled.slice(-KEPT_FINISHED_AGENTS));
-        return all.filter(
-            (t) =>
-                t.status === "running" || !t.delivered || recent.has(t) || t.id === selectedAgent,
-        );
-    }, [agentsVersion, selectedAgent]);
+        return s ? [...getBackgroundSubagentManager(s.sessionId).allTasks()] : [];
+    }, [agentsVersion]);
+    const agentTasks = useMemo(
+        () => shownAgents(allAgents, Date.now(), selectedAgent),
+        [allAgents, selectedAgent],
+    );
+    // A finished agent leaves the list when its linger runs out; nothing else
+    // would redraw the list at that moment.
+    useEffect(() => {
+        const next = nextAgentExpiry(allAgents, Date.now());
+        if (next === null) return;
+        const timer = setTimeout(() => setAgentsVersion((v) => v + 1), next - Date.now() + 50);
+        return () => clearTimeout(timer);
+    }, [allAgents]);
     const viewed =
         selectedAgent === "main" ? undefined : agentTasks.find((t) => t.id === selectedAgent);
     const viewedTranscript = useTranscript(viewed?.transcript ?? null);
@@ -853,17 +858,18 @@ export const App = ({
                 (q) => q.kind !== "user" || !typed.includes(q),
             );
             syncQueueDisplay();
-            return typed.map((q) => {
-                appendUserToChat(q.text, q.attachments);
-                return {
-                    id: q.id,
-                    text: q.expanded,
-                    images: q.images,
+            const merged = mergeTyped(typed);
+            appendUserToChat(merged.text, merged.attachments);
+            return [
+                {
+                    id: typed[0]!.id,
+                    text: merged.expanded,
+                    images: merged.images,
                     queuedAt: Date.now(),
                     status: "delivered",
                     rejection: "",
-                };
-            });
+                },
+            ];
         },
         hasQueued: () => false,
         rejectQueued: () => {},
@@ -1376,7 +1382,7 @@ export const App = ({
                             content: "(off the record — not added to conversation history)",
                         },
                     ],
-                    streaming: { text: "", continues: false },
+                    streaming: "",
                 });
             }
         } catch (e) {
@@ -1531,18 +1537,18 @@ export const App = ({
         queueRef.current = cut === -1 ? [] : queueRef.current.slice(cut);
         syncQueueDisplay();
         if (queued.length === 0 && lead === undefined) return false;
+        const typed = queued.filter(
+            (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
+        );
+        const merged = typed.length > 0 ? mergeTyped(typed) : null;
+        if (merged) appendUserToChat(merged.text, merged.attachments);
+        // In queue order, the typed text where the first typed message stood.
         const parts: string[] = lead !== undefined ? [lead] : [];
-        const images: ImageRef[] = [];
         for (const q of queued) {
-            if (q.kind === "user") {
-                appendUserToChat(q.text, q.attachments);
-                parts.push(q.expanded);
-                images.push(...q.images);
-            } else if (q.kind === "hidden") {
-                parts.push(q.prompt);
-            }
+            if (q.kind === "hidden") parts.push(q.prompt);
+            else if (q === typed[0] && merged) parts.push(merged.expanded);
         }
-        await sendNow(parts.join("\n\n"), images);
+        await sendNow(parts.join("\n\n"), merged?.images ?? []);
         return true;
     };
 
@@ -1807,6 +1813,7 @@ export const App = ({
         dispatchSuggestion({ type: "send" });
         if (chainStartRef.current === null) {
             chainStartRef.current = Date.now();
+            chainSpeedRef.current = new GenerationSpeed();
             chainFailedRef.current = false;
             chainErrorRef.current = null;
         }
@@ -1835,6 +1842,7 @@ export const App = ({
 
             for await (const evt of stream) {
                 transcript.handle(evt);
+                chainSpeedRef.current.observe(evt);
                 switch (evt.type) {
                     case "turn.start": {
                         streamingRef.current = true;
@@ -1987,7 +1995,12 @@ export const App = ({
         if (!failed && startedAt !== null) {
             const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
             if (elapsedSec >= 1) {
-                const footer = `${displayModel(modelLabel)} · ${formatElapsed(elapsedSec)}`;
+                const speed = chainSpeedRef.current.perSecond();
+                const footer = [
+                    displayModel(modelLabel),
+                    formatElapsed(elapsedSec),
+                    ...(speed !== null ? [`${speed} tok/s`] : []),
+                ].join(" · ");
                 setItems((prev) => {
                     const last = prev[prev.length - 1];
                     if (last?.kind === "message" && last.role === "assistant") {
@@ -2420,26 +2433,78 @@ export const App = ({
         <Screen
             rows={Math.max(1, termRows - 1)}
             paneRef={paneRef}
+            hero={
+                showHome
+                    ? {
+                          width: heroWidth(termCols),
+                          below: (
+                              <HomeBelow
+                                  cwd={prettyCwd()}
+                                  branch={gitInfo?.branch ?? null}
+                                  recents={homeRecents}
+                                  recentsLoaded={homeRecentsLoaded}
+                                  tip={homeTip}
+                                  inputEmpty={currentInput.length === 0}
+                                  onResume={(id) => {
+                                      void loadSession(id).catch((e) => {
+                                          setError(
+                                              `resume failed: ${e instanceof Error ? e.message : String(e)}`,
+                                          );
+                                      });
+                                  }}
+                              />
+                          ),
+                      }
+                    : undefined
+            }
+            footer={
+                <>
+                    <StatusBar
+                        columns={termCols}
+                        mode={mode}
+                        providerId={providerId}
+                        modelLabel={modelLabel}
+                        cwd={prettyCwd()}
+                        streaming={streaming}
+                        queuedCount={queuedCount}
+                        contextPct={contextPct(
+                            usedTokens,
+                            contextWindow,
+                            cfgRef.current.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD,
+                        )}
+                        {...statusCost(
+                            providerId,
+                            sessionCost,
+                            cfgRef.current.ui?.showApiEquivalentCost,
+                        )}
+                        branch={gitInfo?.branch ?? null}
+                        dirty={gitInfo?.dirty ?? false}
+                        updateStatus={updateStatus}
+                        bgTaskCount={bgTaskCount}
+                        monitorCount={monitorCount}
+                        plan={plan}
+                        planOnly={showHome}
+                    />
+                    {agentTasks.length > 0 && (
+                        <SubagentTabBar
+                            tasks={agentTasks}
+                            openTab={selectedAgent}
+                            highlighted={highlightedAgent}
+                            onHighlight={setHighlightedAgent}
+                            onOpen={openAgent}
+                            onKill={killSubagent}
+                            pendingKill={pendingKill}
+                            onPendingKill={setPendingKill}
+                            // A picker open in the input owns the arrows.
+                            focused={listFocused && !mentionOpen && !slashOpen && !emojiOpen}
+                            onFocusBack={() => setListFocused(false)}
+                        />
+                    )}
+                </>
+            }
             pane={
                 showHome ? (
-                    <Home
-                        version={pkg.version}
-                        username={homeUsername}
-                        cwd={prettyCwd()}
-                        providerId={providerId}
-                        model={modelLabel}
-                        recents={homeRecents}
-                        recentsLoaded={homeRecentsLoaded}
-                        tip={homeTip}
-                        inputEmpty={currentInput.length === 0}
-                        onResume={(id) => {
-                            void loadSession(id).catch((e) => {
-                                setError(
-                                    `resume failed: ${e instanceof Error ? e.message : String(e)}`,
-                                );
-                            });
-                        }}
-                    />
+                    <HomeHero version={pkg.version} />
                 ) : (
                     <Chat
                         // Lines cut to the width read it while rendering, so a
@@ -2449,9 +2514,6 @@ export const App = ({
                         paneRows={paneRows}
                         items={shownItems}
                         streamingText={viewed ? viewedTranscript.streamingText : streamingText}
-                        streamingContinues={
-                            viewed ? viewedTranscript.streamingContinues : streamingContinues
-                        }
                         streaming={
                             shownStreaming &&
                             !pendingPrompt &&
@@ -2482,17 +2544,12 @@ export const App = ({
                     </Box>
                 )}
                 {shownQueue.length > 0 && (
-                    <Box flexDirection="column" marginBottom={1}>
-                        {shownQueue.map((q) => (
-                            <Text key={q.id} color={theme.accent}>
-                                <Text dimColor>↳ queued </Text>
-                                {q.text}
-                            </Text>
-                        ))}
-                        <Text dimColor>
-                            {viewed ? "sent at its next step" : "sent at the next step · ↑ to edit"}
-                        </Text>
-                    </Box>
+                    <QueuedMessage
+                        text={shownQueue.map((q) => q.text).join("\n")}
+                        hint={
+                            viewed ? "sent at its next step" : "sent at the next step · ↑ to edit"
+                        }
+                    />
                 )}
                 {showLspOffer && lspOffer !== null && (
                     <LspOffer
@@ -2578,46 +2635,22 @@ export const App = ({
                             onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
                             onPasteText={pasteText}
                             onClipboardPaste={pasteClipboardImage}
+                            {...(showHome
+                                ? {
+                                      width: heroWidth(termCols),
+                                      footer: (
+                                          <HeroInputFooter
+                                              mode={mode}
+                                              modelLabel={modelLabel}
+                                              providerId={providerId}
+                                          />
+                                      ),
+                                  }
+                                : {})}
                         />
                     </>
                 )}
             </>
-            <StatusBar
-                columns={termCols}
-                mode={mode}
-                providerId={providerId}
-                modelLabel={modelLabel}
-                cwd={prettyCwd()}
-                streaming={streaming}
-                queuedCount={queuedCount}
-                contextPct={contextPct(
-                    usedTokens,
-                    contextWindow,
-                    cfgRef.current.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD,
-                )}
-                {...statusCost(providerId, sessionCost, cfgRef.current.ui?.showApiEquivalentCost)}
-                branch={gitInfo?.branch ?? null}
-                dirty={gitInfo?.dirty ?? false}
-                updateStatus={updateStatus}
-                bgTaskCount={bgTaskCount}
-                monitorCount={monitorCount}
-                plan={plan}
-            />
-            {agentTasks.length > 0 && (
-                <SubagentTabBar
-                    tasks={agentTasks}
-                    openTab={selectedAgent}
-                    highlighted={highlightedAgent}
-                    onHighlight={setHighlightedAgent}
-                    onOpen={openAgent}
-                    onKill={killSubagent}
-                    pendingKill={pendingKill}
-                    onPendingKill={setPendingKill}
-                    // A picker open in the input owns the arrows.
-                    focused={listFocused && !mentionOpen && !slashOpen && !emojiOpen}
-                    onFocusBack={() => setListFocused(false)}
-                />
-            )}
         </Screen>
     );
 };

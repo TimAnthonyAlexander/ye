@@ -30,9 +30,6 @@ export { type ChatItem, newChatItemId } from "./chatItems.ts";
 interface ChatProps {
     readonly items: readonly ChatItem[];
     readonly streamingText: string;
-    // True once an earlier paragraph of the reply being streamed is an item,
-    // so the rest continues it without a second bullet.
-    readonly streamingContinues: boolean;
     readonly streaming: boolean;
     // Toggled with Ctrl+O: expands runs into their calls and shows full tool results.
     readonly verbose: boolean;
@@ -57,13 +54,7 @@ interface RenderItemProps {
 export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) => {
     if (item.kind === "message") {
         if (item.role === "assistant") {
-            return (
-                <AssistantLine
-                    content={item.content}
-                    continues={item.continues === true}
-                    footer={item.footer}
-                />
-            );
+            return <AssistantLine content={item.content} footer={item.footer} />;
         }
         return <MessageView message={{ role: item.role, content: item.content }} />;
     }
@@ -206,7 +197,6 @@ const WHEEL_ROWS = 3;
 const ChatInner = ({
     items,
     streamingText,
-    streamingContinues,
     streaming,
     verbose,
     jumpToken,
@@ -280,7 +270,9 @@ const ChatInner = ({
                 flexGrow={1}
                 flexShrink={1}
                 overflowY="hidden"
-                justifyContent="flex-end"
+                // A conversation shorter than the pane reads from the top like a
+                // page; once it overflows, the newest output stays at the bottom.
+                justifyContent={total > paneRows ? "flex-end" : "flex-start"}
             >
                 <Box flexDirection="column" flexShrink={0} marginBottom={-shift}>
                     {visible.map((unit, i) => (
@@ -294,10 +286,7 @@ const ChatInner = ({
                     {showTail &&
                         (showStreamingText ? (
                             <Box marginTop={afterTool ? 1 : 0}>
-                                <AssistantLine
-                                    content={streamingText}
-                                    continues={streamingContinues}
-                                />
+                                <AssistantLine content={streamingText} />
                             </Box>
                         ) : showThinking ? (
                             <Thinking />

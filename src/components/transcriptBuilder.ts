@@ -18,23 +18,18 @@ import type { ToolCallEntry } from "./toolCall.tsx";
 // a frame and the transcript jumped down by its height and back.
 export interface TranscriptChange {
     readonly items?: (prev: ChatItem[]) => ChatItem[];
-    // `continues`: an earlier paragraph of this reply is already an item, so
-    // the rest draws without a second bullet.
-    readonly streaming?: { readonly text: string; readonly continues: boolean };
+    readonly streaming?: string;
 }
 
 export interface LiveTranscript {
     readonly items: ChatItem[];
     readonly streamingText: string;
-    readonly streamingContinues: boolean;
 }
 
 export const applyChange = <T extends LiveTranscript>(state: T, change: TranscriptChange): T => ({
     ...state,
     ...(change.items ? { items: change.items(state.items) } : {}),
-    ...(change.streaming
-        ? { streamingText: change.streaming.text, streamingContinues: change.streaming.continues }
-        : {}),
+    ...(change.streaming !== undefined ? { streamingText: change.streaming } : {}),
 });
 
 export interface TranscriptSink {
@@ -204,18 +199,17 @@ export class TranscriptBuilder {
 
     // The streaming text set to `text`, and `done` (if any) appended as a reply
     // item, in one change: see TranscriptChange.
-    private moveText(done: string, continues: boolean, text: string, textContinues: boolean): void {
+    private moveText(done: string, continues: boolean, text: string): void {
         if (done.length > 0 && !continues) this.lastReply = done;
         const item: ChatItem = {
             kind: "message",
             id: newChatItemId(),
             role: "assistant",
             content: done,
-            ...(continues ? { continues: true as const } : {}),
         };
         this.sink.apply({
             ...(done.length > 0 ? { items: (prev: ChatItem[]) => [...prev, item] } : {}),
-            streaming: { text, continues: textContinues },
+            streaming: text,
         });
     }
 
@@ -229,7 +223,7 @@ export class TranscriptBuilder {
         const continues = this.blockCommitted;
         this.text = "";
         this.blockCommitted = false;
-        this.moveText(committed, continues, "", false);
+        this.moveText(committed, continues, "");
     }
 
     // Paragraphs above the last blank line can no longer change, so they become
@@ -242,14 +236,14 @@ export class TranscriptBuilder {
         this.text = rest;
         this.blockCommitted = true;
         this.cancelTextFlush();
-        this.moveText(done, continues, rest, true);
+        this.moveText(done, continues, rest);
     }
 
     private scheduleTextFlush(): void {
         if (this.textTimer !== null) return;
         this.textTimer = setTimeout(() => {
             this.textTimer = null;
-            this.sink.apply({ streaming: { text: this.text, continues: this.blockCommitted } });
+            this.sink.apply({ streaming: this.text });
         }, FLUSH_MS);
     }
 
@@ -304,7 +298,6 @@ export interface TranscriptSnapshot extends LiveTranscript {
 export const EMPTY_TRANSCRIPT: TranscriptSnapshot = {
     items: [],
     streamingText: "",
-    streamingContinues: false,
     streaming: false,
 };
 

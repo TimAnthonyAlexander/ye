@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Box } from "ink";
 import { advanceClock, AnimationClockProvider } from "../ui/clock.ts";
 import { mountFrame, renderFrame } from "../ui/renderFrame.ts";
 import { Chat, type ChatItem } from "./chat.tsx";
@@ -13,7 +14,6 @@ const chat = (items: readonly ChatItem[], columns = 80, verbose = false): string
             <Chat
                 items={items}
                 streamingText=""
-                streamingContinues={false}
                 streaming={false}
                 verbose={verbose}
                 jumpToken={0}
@@ -55,11 +55,11 @@ describe("Chat spacing", () => {
         ]);
         const pieces = chat([
             { kind: "message", id: "a1", role: "assistant", content: "First." },
-            { kind: "message", id: "a2", role: "assistant", content: "Second.", continues: true },
-            { kind: "message", id: "a3", role: "assistant", content: "Third.", continues: true },
+            { kind: "message", id: "a2", role: "assistant", content: "Second." },
+            { kind: "message", id: "a3", role: "assistant", content: "Third." },
         ]);
         expect(pieces).toEqual(whole);
-        expect(pieces.filter((l) => l.includes("●"))).toHaveLength(1);
+        expect(pieces.filter((l) => l.length > 0)).toEqual(["  First.", "  Second.", "  Third."]);
     });
 
     test("a short think folds into the next tool line", () => {
@@ -109,6 +109,48 @@ const think = (id: string, elapsedMs: number): ChatItem => ({
     elapsedMs,
 });
 
+describe("Chat alignment", () => {
+    // The pane is a fixed-height box, as Screen gives it.
+    const pane = (items: readonly ChatItem[], paneRows: number): string[] =>
+        plain(
+            renderFrame(
+                <Box height={paneRows} flexDirection="column">
+                    <Chat
+                        items={items}
+                        streamingText=""
+                        streaming={false}
+                        verbose={false}
+                        jumpToken={0}
+                        columns={60}
+                        paneRows={paneRows}
+                    />
+                </Box>,
+                60,
+            ),
+        )
+            .split("\n")
+            .map((l) => l.trimEnd());
+
+    const reply = (id: string, content: string): ChatItem => ({
+        kind: "message",
+        id,
+        role: "assistant",
+        content,
+    });
+
+    test("a conversation shorter than the pane starts at the top", () => {
+        const lines = pane([reply("a", "hello")], 10);
+        expect(lines[0]).toBe("  hello");
+    });
+
+    test("one taller than the pane keeps the newest output at the bottom", () => {
+        const items = Array.from({ length: 12 }, (_, i) => reply(`a${i}`, `line ${i}`));
+        const lines = pane(items, 10);
+        expect(lines.filter((l) => l.length > 0).at(-1)).toBe("  line 11");
+        expect(lines.some((l) => l.includes("line 0"))).toBe(false);
+    });
+});
+
 describe("Chat runs", () => {
     const run: ChatItem[] = [
         { kind: "message", id: "u", role: "user", content: "go" },
@@ -145,7 +187,6 @@ describe("Chat runs", () => {
                 <Chat
                     items={items}
                     streamingText=""
-                    streamingContinues={false}
                     streaming={true}
                     verbose={false}
                     jumpToken={0}

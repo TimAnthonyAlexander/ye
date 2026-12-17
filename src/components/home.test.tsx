@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { Box, Text } from "ink";
 import type { SessionSummary } from "../storage/index.ts";
 import { renderFrame } from "../ui/renderFrame.ts";
-import { Home, RecentList } from "./home.tsx";
+import { HeroInputFooter, HomeBelow, HomeHero, heroWidth, RecentList } from "./home.tsx";
+import { Panel } from "./panel.tsx";
+import { Screen } from "./screen.tsx";
+import { WORDMARK_WIDTH } from "./wordmark.ts";
 
 const ANSI = new RegExp("\\u001b\\[[0-9;]*m", "g");
 const plain = (s: string): string => s.replace(ANSI, "");
@@ -63,38 +67,74 @@ describe("RecentList", () => {
     });
 });
 
-describe("Home", () => {
-    const frame = (columns: number): readonly string[] =>
+describe("the hero", () => {
+    // Laid out as App lays it out: the mark above the input, the rest below it.
+    const frame = (columns: number, rows: number): readonly string[] =>
         plain(
             renderFrame(
-                <Home
-                    version="3.9.0"
-                    username="tim"
-                    cwd="~/ye"
-                    providerId="dario"
-                    model="Opus 5.5"
-                    recents={["a", "b", "c", "d", "e", "f"].map((id) => session(id, LONG, "x"))}
-                    recentsLoaded
-                    tip="Type @ to mention a file."
-                    inputEmpty={false}
-                    onResume={() => {}}
-                />,
+                <Screen
+                    rows={rows - 1}
+                    pane={<HomeHero version="5.0.0" />}
+                    footer={null}
+                    hero={{
+                        width: heroWidth(columns),
+                        below: (
+                            <HomeBelow
+                                cwd="~/ye"
+                                branch="main"
+                                recents={["a", "b", "c", "d", "e", "f"].map((id) =>
+                                    session(id, LONG, "x"),
+                                )}
+                                recentsLoaded
+                                tip="Type @ to mention a file."
+                                inputEmpty={false}
+                                onResume={() => {}}
+                            />
+                        ),
+                    }}
+                >
+                    <Panel bar={undefined} marginBottom={1}>
+                        <Text>draft</Text>
+                        <Box marginTop={1}>
+                            <HeroInputFooter mode="AUTO" modelLabel="Opus 5.5" providerId="dario" />
+                        </Box>
+                    </Panel>
+                </Screen>,
                 columns,
             ),
         ).split("\n");
 
-    test.each([60, 100, 200])("left-aligned, borderless and short at %i columns", (columns) => {
-        const lines = frame(columns);
-        expect(lines.length).toBeLessThanOrEqual(16);
-        for (const line of lines) {
-            expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
-            expect(line).not.toMatch(/[╭╮╰╯│]/);
-        }
-        const logo = lines.find((l) => l.includes("▙   ▟"));
-        expect(logo).toStartWith("▙   ▟");
-        expect(logo).toContain("Ye v3.9.0");
-        expect(lines.some((l) => l.includes("dario · Opus 5.5"))).toBe(true);
-        expect(lines.some((l) => l.startsWith("Tip: "))).toBe(true);
-        expect(lines.some((l) => l.startsWith("Start typing"))).toBe(true);
+    test.each([
+        [60, 24],
+        [100, 30],
+        [200, 50],
+    ])("one centred column at %i×%i", (columns, rows) => {
+        const lines = frame(columns, rows);
+        if (process.env.SHOW_FRAME) console.log(lines.join("\n"));
+        expect(lines.length).toBe(rows - 1);
+        for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+
+        const width = heroWidth(columns);
+        const left = Math.floor((columns - width) / 2);
+        const draft = lines.findIndex((l) => l.includes("draft"));
+        expect(lines[draft]!.indexOf("draft")).toBe(left + 2);
+        expect(lines[draft + 2]).toContain("AUTO · Opus 5.5 · dario");
+
+        const mark = lines.findIndex((l) => l.includes("██  ██"));
+        expect(mark).toBeGreaterThan(0);
+        expect(mark).toBeLessThan(draft);
+        const markLeft = lines[mark]!.indexOf("█");
+        expect(Math.abs(markLeft - (left + (width - WORDMARK_WIDTH) / 2))).toBeLessThanOrEqual(1);
+
+        const hints = lines.find((l) => l.includes("~/ye · main"))!;
+        expect(hints.indexOf("~/ye")).toBe(left);
+        expect(hints.trimEnd().endsWith("/ commands")).toBe(true);
+        expect(hints.trimEnd().length).toBe(left + width);
+    });
+
+    test("a short screen keeps the input and the mark and clips the recents", () => {
+        const lines = frame(60, 24);
+        expect(lines.some((l) => l.includes("draft"))).toBe(true);
+        expect(lines.some((l) => l.includes("██  ██"))).toBe(true);
     });
 });

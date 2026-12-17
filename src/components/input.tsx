@@ -1,5 +1,12 @@
-import { Text, useInput, useStdin, useWindowSize, type Key } from "ink";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Box, Text, useInput, useStdin, useWindowSize, type Key } from "ink";
+import {
+    forwardRef,
+    useEffect,
+    useImperativeHandle,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
 import { findActiveMention } from "../mentions/index.ts";
 import { findActiveEmoji } from "../emoji/index.ts";
 import { tagStartBefore } from "../images/paste.ts";
@@ -160,6 +167,12 @@ interface ChatInputProps {
     readonly onPasteText?: (text: string) => string;
     // Ctrl+V: App reads an image off the clipboard and inserts its tag.
     readonly onClipboardPaste?: () => void;
+
+    // The panel's width when it is not the terminal's (the home screen's
+    // centred column); the draft wraps to it.
+    readonly width?: number;
+    // Drawn inside the panel under the draft.
+    readonly footer?: ReactNode;
 }
 
 export interface ChatInputHandle {
@@ -225,6 +238,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onEmojiDismiss,
         onPasteText,
         onClipboardPaste,
+        width,
+        footer,
     },
     ref,
 ) {
@@ -747,7 +762,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         }
     });
 
-    const { columns } = useWindowSize();
+    const { columns: terminalColumns } = useWindowSize();
+    const columns = width ?? terminalColumns;
     if (search) {
         const matches = searchHistory(history ?? [], search.query);
         return (
@@ -781,6 +797,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                       inner,
                       bang ? theme.warning : undefined,
                   )}
+            {footer !== undefined && <Box marginTop={1}>{footer}</Box>}
         </Panel>
     );
 });

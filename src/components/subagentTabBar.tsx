@@ -54,6 +54,40 @@ const statusColor = (status: string): string | undefined => {
     }
 };
 
+// How long a finished agent stays in the list: a clean finish only needs a
+// glance, a failure or a stop is worth a minute to open and read.
+export const COMPLETED_LINGER_MS = 10_000;
+export const FAILED_LINGER_MS = 60_000;
+
+type Listed = Pick<BackgroundSubagentTask, "id" | "status" | "endedAt">;
+
+const expiresAt = (t: Listed): number | null =>
+    t.status === "running" || t.endedAt === null
+        ? null
+        : t.endedAt + (t.status === "completed" ? COMPLETED_LINGER_MS : FAILED_LINGER_MS);
+
+// Every running agent, every finished one still inside its linger window, and
+// the one on screen whatever its age, so it is never pulled out from under you.
+export const shownAgents = <T extends Listed>(
+    all: readonly T[],
+    now: number,
+    open: string,
+): readonly T[] =>
+    all.filter((t) => {
+        const until = expiresAt(t);
+        return until === null || now < until || t.id === open;
+    });
+
+// When the list next changes on its own, for the timer that redraws it.
+export const nextAgentExpiry = (all: readonly Listed[], now: number): number | null => {
+    let next: number | null = null;
+    for (const t of all) {
+        const until = expiresAt(t);
+        if (until !== null && until > now && (next === null || until < next)) next = until;
+    }
+    return next;
+};
+
 // Where ↑/↓ land. `null` means the list is done with the keys: ↑ off the top
 // row closes the panel. ↓ off the bottom stays put rather than wrapping — a
 // wrap would jump from the newest agent back to the main chat, which reads as

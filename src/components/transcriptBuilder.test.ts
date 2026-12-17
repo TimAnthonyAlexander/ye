@@ -37,7 +37,7 @@ describe("TranscriptBuilder", () => {
         feed({ type: "model.text", delta: "first paragraph\n\nsecond" });
         expect(store.get().items).toMatchObject([{ kind: "message", content: "first paragraph" }]);
         feed({ type: "turn.end", stopReason: "end_turn" } as Event);
-        expect(store.get().items[1]).toMatchObject({ content: "second", continues: true });
+        expect(store.get().items[1]).toMatchObject({ content: "second" });
     });
 
     test("a tool call ends the text block and its result updates the same row", () => {

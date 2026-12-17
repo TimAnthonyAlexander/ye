@@ -1,27 +1,58 @@
-import { Box, Text, useInput, useWindowSize } from "ink";
+import { Box, Text, useInput } from "ink";
 import { memo, useEffect, useState } from "react";
+import type { PermissionMode } from "../config/index.ts";
 import { resolveTitle, type SessionSummary } from "../storage/index.ts";
 import { formatRelativeTime, RELATIVE_TIME_WIDTH } from "../ui/relativeTime.ts";
-import { HomeBanner } from "./homeBanner.tsx";
 import { theme } from "../ui/theme.ts";
+import { Wordmark } from "./homeBanner.tsx";
+import { displayModel, MODE_ROLE } from "./statusLayout.ts";
 
 const VISIBLE_INITIAL = 5;
 const VISIBLE_EXPANDED = 20;
-// Recent titles stop spreading here; past it the eye has to travel too far
-// from the date to the title.
-const MAX_WIDTH = 100;
+// The hero column: wide enough for a long prompt, narrow enough that the eye
+// takes in the mark, the input and the recents as one block.
+const HERO_MAX_WIDTH = 80;
 
-// Below these terminal sizes the home block would either crowd out the input
-// or truncate its own content. App reads these to gate the Home render.
+// Below these terminal sizes the hero would crowd out its own content. App
+// reads these to gate the Home render.
 export const HOME_MIN_COLS = 44;
 export const HOME_MIN_ROWS = 24;
 
-interface HomeProps {
-    readonly version: string;
-    readonly username: string | null;
-    readonly cwd: string;
+export const heroWidth = (columns: number): number => Math.min(HERO_MAX_WIDTH, columns - 4);
+
+// Above the input: the mark and the version under it.
+export const HomeHero = memo(({ version }: { readonly version: string }) => (
+    <Box flexDirection="column" alignItems="center" marginBottom={1}>
+        <Wordmark />
+        <Text dimColor>v{version}</Text>
+    </Box>
+));
+HomeHero.displayName = "HomeHero";
+
+// Inside the hero's input panel, under the draft: what the prompt will be sent
+// with. The status bar that says the same is hidden until the chat begins.
+export const HeroInputFooter = ({
+    mode,
+    modelLabel,
+    providerId,
+}: {
+    readonly mode: PermissionMode;
+    readonly modelLabel: string;
     readonly providerId: string;
-    readonly model: string;
+}) => (
+    <Text wrap="truncate-end">
+        <Text color={theme[MODE_ROLE[mode]]} bold>
+            {mode}
+        </Text>
+        <Text dimColor> · </Text>
+        <Text>{displayModel(modelLabel)}</Text>
+        <Text dimColor> · {providerId}</Text>
+    </Text>
+);
+
+interface HomeBelowProps {
+    readonly cwd: string;
+    readonly branch: string | null;
     readonly recents: readonly SessionSummary[];
     readonly recentsLoaded: boolean;
     readonly tip: string;
@@ -29,30 +60,19 @@ interface HomeProps {
     readonly onResume: (sessionId: string) => void;
 }
 
-const MARKER_WIDTH = 3;
+const Hint = ({ k, action }: { readonly k: string; readonly action: string }) => (
+    <Text>
+        {"  "}
+        {k}
+        <Text dimColor> {action}</Text>
+    </Text>
+);
 
-const headlineFor = (s: SessionSummary): string => {
-    const title = resolveTitle(s.title, s.preview);
-    return title.length > 0 ? title : `${s.userMessageCount} msg`;
-};
-
-export const Home = memo(
-    ({
-        version,
-        username,
-        cwd,
-        providerId,
-        model,
-        recents,
-        recentsLoaded,
-        tip,
-        inputEmpty,
-        onResume,
-    }: HomeProps) => {
+// Under the input: where you are and the keys on one line, then the recents.
+export const HomeBelow = memo(
+    ({ cwd, branch, recents, recentsLoaded, tip, inputEmpty, onResume }: HomeBelowProps) => {
         const [selectedIndex, setSelectedIndex] = useState(-1);
         const [showMore, setShowMore] = useState(false);
-
-        const { columns } = useWindowSize();
 
         const visibleCount = Math.min(
             recents.length,
@@ -92,33 +112,21 @@ export const Home = memo(
             { isActive: inputEmpty },
         );
 
-        const greeting = username ? `Welcome back, ${username}.` : "Welcome to Ye.";
-
         return (
-            <Box flexDirection="column" paddingY={1} width={Math.min(columns, MAX_WIDTH)}>
-                <Box>
-                    <HomeBanner />
-                    <Box flexDirection="column" marginLeft={3} flexShrink={1} minWidth={0}>
-                        <Text wrap="truncate-end">
-                            <Text bold>Ye</Text>
-                            <Text dimColor>
-                                {" "}
-                                v{version} · {greeting}
-                            </Text>
-                        </Text>
+            <Box flexDirection="column" width="100%">
+                <Box justifyContent="space-between">
+                    <Box flexShrink={1} minWidth={0}>
                         <Text dimColor wrap="truncate-end">
-                            {providerId} · {model}
-                        </Text>
-                        <Text dimColor wrap="truncate-end">
-                            {cwd}
+                            {branch !== null ? `${cwd} · ${branch}` : cwd}
                         </Text>
                     </Box>
+                    <Box flexShrink={0}>
+                        {recents.length > 0 && <Hint k="↑↓" action="recent" />}
+                        <Hint k="shift+tab" action="mode" />
+                        <Hint k="/" action="commands" />
+                    </Box>
                 </Box>
-
                 <Box marginTop={1} flexDirection="column">
-                    <Text bold dimColor>
-                        Recent
-                    </Text>
                     <RecentList
                         recentsLoaded={recentsLoaded}
                         visible={visible}
@@ -127,23 +135,23 @@ export const Home = memo(
                         totalCount={recents.length}
                     />
                 </Box>
-
                 <Box marginTop={1}>
                     <Text dimColor wrap="truncate-end">
                         Tip: {tip}
                     </Text>
                 </Box>
-
-                <Text dimColor wrap="truncate-end">
-                    Start typing · <Text color={theme.accent}>↑↓</Text> pick ·{" "}
-                    <Text color={theme.accent}>↵</Text> resume ·{" "}
-                    <Text color={theme.accent}>/help</Text>
-                </Text>
             </Box>
         );
     },
 );
-Home.displayName = "Home";
+HomeBelow.displayName = "HomeBelow";
+
+const MARKER_WIDTH = 3;
+
+const headlineFor = (s: SessionSummary): string => {
+    const title = resolveTitle(s.title, s.preview);
+    return title.length > 0 ? title : `${s.userMessageCount} msg`;
+};
 
 export interface RecentListProps {
     readonly recentsLoaded: boolean;
@@ -159,7 +167,7 @@ export const RecentList = memo(
             return <Text dimColor> loading…</Text>;
         }
         if (visible.length === 0) {
-            return <Text dimColor> no sessions yet — type below to start one.</Text>;
+            return <Text dimColor> no sessions yet</Text>;
         }
         return (
             <Box flexDirection="column">
@@ -181,12 +189,12 @@ export const RecentList = memo(
                                 </Text>
                             </Box>
                             <Box width={RELATIVE_TIME_WIDTH + 1} flexShrink={0}>
-                                <Text dimColor={!selected}>{stamp}</Text>
+                                <Text dimColor>{stamp}</Text>
                             </Box>
                             <Box flexGrow={1} flexShrink={1} minWidth={0}>
                                 <Text
+                                    dimColor={!selected}
                                     color={selected && !tinted ? theme.accent : undefined}
-                                    bold={selected}
                                     wrap="truncate-end"
                                 >
                                     {headline}

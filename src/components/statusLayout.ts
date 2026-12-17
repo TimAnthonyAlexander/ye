@@ -215,7 +215,7 @@ export const statusCost = (
     };
 };
 
-const MODE_ROLE: Readonly<Record<PermissionMode, Role>> = {
+export const MODE_ROLE: Readonly<Record<PermissionMode, Role>> = {
     NORMAL: "modeNormal",
     AUTO: "modeAuto",
     PLAN: "modePlan",

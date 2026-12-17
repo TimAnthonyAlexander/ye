@@ -46,7 +46,6 @@ const View = ({ store }: { store: TranscriptStore }) => {
         <Chat
             items={snap.items}
             streamingText={snap.streamingText}
-            streamingContinues={snap.streamingContinues}
             streaming={true}
             verbose={false}
             jumpToken={0}
