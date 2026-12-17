@@ -1,4 +1,5 @@
 import type { PermissionMode, PermissionRule } from "../config/index.ts";
+import { isMcpToolName } from "../mcp/tools.ts";
 import { isBlanketDeny, planAllows, toolNameMatches } from "../permissions/index.ts";
 import type { ToolDefinition } from "../providers/index.ts";
 import { listTools } from "./registry.ts";
@@ -22,6 +23,9 @@ export interface PoolContext {
     // When true, drop interactive-only tools (AskUserQuestion, EnterPlanMode).
     // Headless has no user to answer questions.
     readonly headless?: boolean;
+    // Small-prompt runs (local providers, small windows): MCP schemas often
+    // outweigh the whole built-in set, so they are left out.
+    readonly omitMcp?: boolean;
 }
 
 // Combine two allowlists into one. Every caller-supplied allowlist is a
@@ -41,7 +45,8 @@ export const narrowAllowedTools = (
 // mode-filter (PLAN allowlist) → blanket-deny pre-filter → dedup.
 // MCP tools arrive through listTools() and take the same path.
 export const assembleToolPool = (ctx: PoolContext): readonly ToolDefinition[] => {
-    const base: readonly Tool[] = listTools();
+    const base: readonly Tool[] =
+        ctx.omitMcp === true ? listTools().filter((t) => !isMcpToolName(t.name)) : listTools();
 
     const narrowed = ctx.allowedTools
         ? base.filter((t) => ctx.allowedTools!.includes(t.name))

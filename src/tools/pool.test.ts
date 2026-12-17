@@ -34,6 +34,13 @@ describe("assembleToolPool", () => {
         }
     });
 
+    test("omitMcp keeps every built-in tool", () => {
+        const all = names(assembleToolPool({ mode: "NORMAL", rules: [] }));
+        const lean = names(assembleToolPool({ mode: "NORMAL", rules: [], omitMcp: true }));
+        expect(lean.some((n) => n.startsWith("mcp__"))).toBe(false);
+        expect(sorted(lean)).toEqual(sorted(all.filter((n) => !n.startsWith("mcp__"))));
+    });
+
     test("P3 blanket-deny rule on Bash removes Bash from the pool", () => {
         const rules: PermissionRule[] = [{ effect: "deny", tool: "Bash" }];
         const pool = assembleToolPool({ mode: "NORMAL", rules });

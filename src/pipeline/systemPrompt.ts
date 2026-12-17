@@ -11,8 +11,9 @@ export interface SystemPromptEnv {
     // The shell Bash commands run in: zsh, bash or sh.
     readonly shell?: string;
     // Selects the small prompt variant when the provider or the model itself
-    // benefits from a tighter prompt. Currently triggered for:
-    //   - "ollama" provider (any model);
+    // benefits from a tighter prompt (usesSmallPrompt). Currently triggered for:
+    //   - local providers, "ollama" and "llama" (any model, any window: they
+    //     read the prompt at CPU speed, so every token costs wall time);
     //   - a context window under SMALL_CONTEXT_WINDOW, which the full prompt
     //     plus the tools would nearly fill;
     //   - any model whose name contains a "mini" or "nano" segment
@@ -1023,7 +1024,7 @@ Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.m
 Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Prompted in NORMAL.`;
 
 const SMALL_PROJECT_NOTES_BLOCK = `# Project notes
-If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it.`;
+If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest.`;
 
 // OpenAI-only persistence addendum for the small prompt. Compressed twin of
 // PERSISTENCE_BLOCK_OPENAI for the small-prompt token budget. Lifted from
@@ -1094,20 +1095,19 @@ Persist until the task is fully handled end-to-end within the current turn whene
 
 export const SMALL_CONTEXT_WINDOW = 64_000;
 
+// The full prompt overwhelms small models (instruction salience drops) and does
+// not fit a small window. The same rule also caps the project notes and drops
+// MCP tools, since those outweigh the prompt itself.
+export const usesSmallPrompt = (
+    env: Pick<SystemPromptEnv, "providerId" | "model" | "contextWindow">,
+): boolean =>
+    env.providerId === "ollama" ||
+    env.providerId === "llama" ||
+    isSmallModel(env.model) ||
+    (env.contextWindow !== undefined && env.contextWindow < SMALL_CONTEXT_WINDOW);
+
 export const buildSystemPrompt = (env: SystemPromptEnv): string => {
-    // Route to the small prompt for Ollama and for any "mini"/"nano" model
-    // (e.g. gpt-5.1-codex-mini, gpt-5.4-nano). The full ~11k-token prompt
-    // overwhelms small models — instruction salience drops, and the
-    // OpenAI-only persistence directive in particular benefits from a less
-    // crowded context. buildSmallSystemPrompt appends that directive itself
-    // for openai and dario-openai.
-    if (
-        env.providerId === "ollama" ||
-        isSmallModel(env.model) ||
-        (env.contextWindow !== undefined && env.contextWindow < SMALL_CONTEXT_WINDOW)
-    ) {
-        return buildSmallSystemPrompt(env);
-    }
+    if (usesSmallPrompt(env)) return buildSmallSystemPrompt(env);
     const blocks = [
         HEADER,
         SYSTEM_BLOCK,

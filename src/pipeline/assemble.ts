@@ -6,7 +6,7 @@ import type { Message } from "../providers/index.ts";
 import { USER_PLAN_FILE } from "../storage/paths.ts";
 import { userShell } from "../tools/bash/shell.ts";
 import type { SelectedMemoryEntry, SessionState } from "./state.ts";
-import { buildSystemPrompt } from "./systemPrompt.ts";
+import { buildSystemPrompt, usesSmallPrompt } from "./systemPrompt.ts";
 
 const safeUsername = (): string | undefined => {
     try {
@@ -17,10 +17,30 @@ const safeUsername = (): string | undefined => {
     }
 };
 
-const buildNotesBlock = async (projectRoot: string): Promise<string | null> => {
+// ~3k tokens. A large notes file (this repo's is ~35k tokens) would otherwise
+// fill a small window on its own, and a local model reads it at ~50 tokens/s.
+export const SMALL_NOTES_MAX_CHARS = 12_000;
+
+// Cut at the last heading in the second half of the budget, else at the last
+// paragraph break, so the model gets whole sections.
+export const capNotes = (notes: string, maxChars: number): string => {
+    if (notes.length <= maxChars) return notes;
+    const head = notes.slice(0, maxChars);
+    const heading = head.lastIndexOf("\n#");
+    const paragraph = head.lastIndexOf("\n\n");
+    const at = heading > maxChars / 2 ? heading : paragraph > 0 ? paragraph : maxChars;
+    return `${head.slice(0, at).trimEnd()}\n\n[Project notes cut to fit a small context: ${at} of ${notes.length} characters shown. Read the notes file named above for the rest when it matters.]`;
+};
+
+export const loadProjectNotes = async (projectRoot: string, small: boolean): Promise<string> => {
     const hierarchy = await readNotesHierarchy(projectRoot);
-    if (hierarchy.length === 0) return null;
-    return `# Project notes\n\n${hierarchy}`;
+    return small ? capNotes(hierarchy, SMALL_NOTES_MAX_CHARS) : hierarchy;
+};
+
+const buildNotesBlock = async (projectRoot: string, small: boolean): Promise<string | null> => {
+    const notes = await loadProjectNotes(projectRoot, small);
+    if (notes.length === 0) return null;
+    return `# Project notes\n\n${notes}`;
 };
 
 const readPlanFile = async (path: string): Promise<string | null> => {
@@ -62,8 +82,9 @@ export interface AssembleInput {
 // gets exactly the role/tool framing its kind specifies. A custom agent also
 // gets the notes hierarchy unless its file opts out with `omitClaudeMd`.
 export const assemble = async ({ state, model, providerId }: AssembleInput): Promise<Message[]> => {
+    const small = usesSmallPrompt({ providerId, model, contextWindow: state.contextWindow });
     if (state.systemPromptOverride) {
-        const notes = state.includeNotes ? await buildNotesBlock(state.projectRoot) : null;
+        const notes = state.includeNotes ? await buildNotesBlock(state.projectRoot, small) : null;
         const content = notes
             ? `${state.systemPromptOverride}\n\n${notes}`
             : state.systemPromptOverride;
@@ -84,10 +105,10 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
         ...(process.platform !== "win32" ? { shell: userShell()?.kind ?? "sh" } : {}),
         ...(planOverride ? { planOverride } : {}),
     });
-    const notes = await buildNotesBlock(state.projectRoot);
+    const notes = await buildNotesBlock(state.projectRoot, small);
     const memory = buildMemoryBlock(state.selectedMemory);
 
-    const mcp = mcpInstructions();
+    const mcp = small ? null : mcpInstructions();
 
     const parts = [systemBody];
     if (notes) parts.push(notes);

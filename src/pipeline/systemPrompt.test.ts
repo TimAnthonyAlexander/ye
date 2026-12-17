@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { buildSmallSystemPrompt, buildSystemPrompt, type SystemPromptEnv } from "./systemPrompt.ts";
+import {
+    buildSmallSystemPrompt,
+    buildSystemPrompt,
+    usesSmallPrompt,
+    type SystemPromptEnv,
+} from "./systemPrompt.ts";
 
 const env = (overrides: Partial<SystemPromptEnv> = {}): SystemPromptEnv => ({
     cwd: "/tmp/proj",
@@ -45,10 +50,16 @@ describe("buildSystemPrompt — small-prompt routing", () => {
     });
 
     test("R6 a context window under 64k routes to small prompt, whatever the model", () => {
-        const e = env({ providerId: "llama", model: "Qwen3.6-35B", contextWindow: 16_384 });
+        const e = env({ providerId: "openrouter", model: "qwen/qwen3", contextWindow: 16_384 });
         expect(buildSystemPrompt(e)).toBe(buildSmallSystemPrompt(e));
-        const wide = env({ providerId: "llama", model: "Qwen3.6-35B", contextWindow: 131_072 });
+        const wide = env({ providerId: "openrouter", model: "qwen/qwen3", contextWindow: 131_072 });
         expect(buildSystemPrompt(wide)).not.toBe(buildSmallSystemPrompt(wide));
+    });
+
+    test("R7 llama-server always routes to small prompt, even with a large window", () => {
+        const e = env({ providerId: "llama", model: "Qwen3.6-35B", contextWindow: 131_072 });
+        expect(buildSystemPrompt(e)).toBe(buildSmallSystemPrompt(e));
+        expect(usesSmallPrompt(e)).toBe(true);
     });
 
     test("R5 non-mini OpenAI model gets the full prompt with persistence block", () => {

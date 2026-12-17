@@ -1,8 +1,9 @@
 import { DEFAULT_COMPACT_THRESHOLD, type Config } from "../config/index.ts";
-import { readNotesHierarchy } from "../memory/index.ts";
+import { isMcpToolName } from "../mcp/tools.ts";
+import { loadProjectNotes } from "../pipeline/assemble.ts";
 import type { SessionState } from "../pipeline/state.ts";
 import { estimateTokens } from "../pipeline/shapers/tokens.ts";
-import { buildSystemPrompt } from "../pipeline/systemPrompt.ts";
+import { buildSystemPrompt, usesSmallPrompt } from "../pipeline/systemPrompt.ts";
 import { findModelLabel } from "../providers/models.ts";
 import type { SkillRegistry, SkillTier } from "../skills/types.ts";
 import { listTools } from "../tools/registry.ts";
@@ -81,10 +82,13 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
     });
     const systemTokens = tokensOf(systemBody);
 
-    const toolDefs = listTools().map(toToolDefinition);
+    const small = usesSmallPrompt({ providerId, model, contextWindow: state.contextWindow });
+    const toolDefs = listTools()
+        .filter((t) => !small || !isMcpToolName(t.name))
+        .map(toToolDefinition);
     const toolsTokens = tokensOfJson(toolDefs);
 
-    const notes = await readNotesHierarchy(state.projectRoot);
+    const notes = await loadProjectNotes(state.projectRoot, small);
     const memoryFiles: MemoryFileEntry[] = [];
     let memoryTokens = 0;
     if (notes.length > 0) {

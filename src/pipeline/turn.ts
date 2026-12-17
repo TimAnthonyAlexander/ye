@@ -21,6 +21,7 @@ import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
 import { runShapers } from "./shapers/index.ts";
 import { resetShapingFlags, type SessionState } from "./state.ts";
+import { usesSmallPrompt } from "./systemPrompt.ts";
 import { executeToolCalls } from "./executeToolCalls.ts";
 import {
     evaluateBudgetStop,
@@ -282,6 +283,11 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         rules: [...(config.permissions?.rules ?? []), ...state.sessionRules],
         webSearchAvailable,
         headless: state.headless,
+        omitMcp: usesSmallPrompt({
+            providerId: provider.id,
+            model: activeModel,
+            contextWindow: state.contextWindow,
+        }),
         ...(allowedTools ? { allowedTools } : {}),
         ...(skillScope?.disallowedTools ? { disallowedTools: skillScope.disallowedTools } : {}),
     });

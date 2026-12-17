@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assemble } from "./assemble.ts";
+import { assemble, capNotes, SMALL_NOTES_MAX_CHARS } from "./assemble.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 
 let root: string;
@@ -56,5 +56,40 @@ describe("assemble with a systemPromptOverride", () => {
             providerId: "x",
         });
         expect(system?.content).toBe("You are a custom agent.");
+    });
+});
+
+describe("project notes under the small prompt", () => {
+    const longNotes = `# Notes\n\nFirst rule.\n\n## Later\n\n${"x".repeat(SMALL_NOTES_MAX_CHARS)}\n`;
+
+    test("capNotes leaves short notes alone", () => {
+        expect(capNotes("short", 100)).toBe("short");
+    });
+
+    test("capNotes cuts at a heading and says it was cut", () => {
+        const text = `# A\n\n${"a".repeat(60)}\n\n# B\n\n${"b".repeat(60)}`;
+        const out = capNotes(text, 100);
+        expect(out).toContain("a".repeat(60));
+        expect(out).not.toContain("# B");
+        expect(out).toContain("Project notes cut to fit");
+    });
+
+    test("llama gets the notes capped; a large-window provider gets them whole", async () => {
+        const dir = await mkdtemp(join(tmpdir(), "ye-assemble-long-"));
+        try {
+            await writeFile(join(dir, "CLAUDE.md"), longNotes);
+            const state: SessionState = {
+                ...subagentState(true),
+                projectRoot: dir,
+                contextWindow: 131_072,
+            };
+            const [small] = await assemble({ state, model: "qwen", providerId: "llama" });
+            const [full] = await assemble({ state, model: "m", providerId: "openrouter" });
+            expect(String(small?.content).length).toBeLessThan(SMALL_NOTES_MAX_CHARS + 1000);
+            expect(small?.content).toContain("Project notes cut to fit");
+            expect(full?.content).toContain("x".repeat(SMALL_NOTES_MAX_CHARS));
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
     });
 });
