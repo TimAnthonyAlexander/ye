@@ -13,6 +13,7 @@ import {
     killToLineStart,
     lineEnd,
     lineStart,
+    moveVertical,
     nextWordStart,
     normalizePaste,
     prevWordStart,
@@ -176,6 +177,43 @@ describe("killToLineStart", () => {
         expect(r.value).toBe("ab\ncd");
         expect(r.cursor).toBe(3);
         expect(r.killed).toBe("");
+    });
+});
+
+describe("moveVertical", () => {
+    // "abcdefghij" at width 4 draws as "abcd" / "efgh" / "ij".
+    test("up on a soft-wrapped row moves to the row above, same column", () => {
+        expect(moveVertical("abcdefghij", 6, 4, "up")).toBe(2);
+    });
+
+    test("down moves to the row below, clamped to its length", () => {
+        expect(moveVertical("abcdefghij", 7, 4, "down")).toBe(10);
+    });
+
+    test("the first row going up and the last going down are history's", () => {
+        expect(moveVertical("abcdefghij", 2, 4, "up")).toBeNull();
+        expect(moveVertical("abcdefghij", 9, 4, "down")).toBeNull();
+        expect(moveVertical("short", 3, 40, "up")).toBeNull();
+    });
+
+    test("real newlines move the same way", () => {
+        expect(moveVertical("one\ntwo", 6, 40, "up")).toBe(2);
+        expect(moveVertical("one\ntwo", 1, 40, "down")).toBe(5);
+    });
+
+    test("a column past a shorter line lands at its end", () => {
+        expect(moveVertical("a\nlonger", 7, 40, "up")).toBe(1);
+    });
+
+    // The end of a row a line wraps out of is the next row's start, which the
+    // input draws on the row below — so the cursor stops one short.
+    test("moving onto a wrapped row never lands on the row below it", () => {
+        expect(moveVertical("abcdefghij", 10, 4, "up")).toBe(6);
+        expect(moveVertical("abcdefghijkl\nxyzw", 12, 4, "up")).toBe(7);
+    });
+
+    test("a line that exactly fills its row keeps its end position", () => {
+        expect(moveVertical("abcdefgh\nxyzw", 13, 4, "up")).toBe(8);
     });
 });
 

@@ -121,6 +121,9 @@ interface ChatInputProps {
     // Enter opens the highlighted agent while the list has the keys, so it must
     // not also send the draft.
     readonly submitDisabled?: boolean;
+    // ↑↓ belong to the agent list: neither history nor moving between the
+    // draft's rows.
+    readonly arrowsDisabled?: boolean;
     // ↓ when there is no newer history entry to step to.
     readonly onDownPastEnd?: () => void;
 
@@ -202,6 +205,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         historyDisabled,
         killLineDisabled,
         submitDisabled,
+        arrowsDisabled,
         onDownPastEnd,
         onUnqueue,
         suggestion,
@@ -647,6 +651,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 onEmojiMove?.(-1);
                 return;
             }
+            if (arrowsDisabled) return;
+            const up = moveVertical(valueRef.current, cursorRef.current, innerWidth(columns), "up");
+            if (up !== null) {
+                apply(valueRef.current, up);
+                return;
+            }
             if (historyDisabled) return;
             // Editing a queued message wins over history recall, but only on an
             // empty buffer so ↑ can never clobber a draft the user is typing.
@@ -659,9 +669,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 }
             }
             if (!history || history.length === 0) return;
-            // Don't hijack up-arrow inside a multi-line draft unless we're
-            // already navigating history.
-            if (historyIndex === null && valueRef.current.includes("\n")) return;
+            // The draft is kept and comes back on ↓ past the newest entry.
             if (historyIndex === null) {
                 setLiveBuffer(valueRef.current);
                 recallEntry(0);
@@ -681,6 +689,17 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             }
             if (emojiOpen) {
                 onEmojiMove?.(1);
+                return;
+            }
+            if (arrowsDisabled) return;
+            const down = moveVertical(
+                valueRef.current,
+                cursorRef.current,
+                innerWidth(columns),
+                "down",
+            );
+            if (down !== null) {
+                apply(valueRef.current, down);
                 return;
             }
             if (historyDisabled) return;
@@ -756,13 +775,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         );
     }
 
-    // Inner content width = terminal cols − prefix "> " (2 cols) − 1 col held
-    // back for the block cursor, which renders one char PAST the row text when
-    // it sits at end-of-row. Without that slack a full row emits cols+1 chars,
-    // the terminal soft-wraps it, and Ink's erase (which counts unwrapped rows)
-    // comes up short — leaving a stale copy of the top border on every redraw.
-    // Floor at 8 to keep the math sane on absurdly narrow terminals.
-    const inner = Math.max(8, columns - 3);
+    // The column held back is for the block cursor, which renders one char PAST
+    // the row text when it sits at end-of-row. Without that slack a full row
+    // emits cols+1 chars, the terminal soft-wraps it, and Ink's erase (which
+    // counts unwrapped rows) comes up short — leaving a stale copy of the top
+    // border on every redraw.
+    const inner = innerWidth(columns);
     // `!<command>` runs in the shell — accent the whole input (border, marker,
     // text) the moment the buffer starts with "!" so command mode is obvious.
     const bang = !disabled && value.trimStart().startsWith("!");
@@ -879,6 +897,35 @@ export const findCursorRow = (rows: readonly VisualRow[], cursor: number): numbe
     }
     return 0;
 };
+
+// The cursor one visual row up or down, keeping its column where the row is
+// long enough; null on the first row going up or the last going down, where ↑↓
+// belong to history. Rows are the ones the input draws, so a soft-wrapped line
+// moves the same way a real newline does.
+export const moveVertical = (
+    value: string,
+    cursor: number,
+    width: number,
+    direction: "up" | "down",
+): number | null => {
+    const rows = buildVisualRows(value, width);
+    const at = findCursorRow(rows, cursor);
+    const targetIndex = direction === "up" ? at - 1 : at + 1;
+    const target = rows[targetIndex];
+    if (target === undefined) return null;
+    const column = cursor - rows[at]!.startInValue;
+    // On a row a long line wraps out of, its end is the next row's start: the
+    // cursor stops one short, or it would land on the row below.
+    const next = rows[targetIndex + 1];
+    const wraps =
+        next !== undefined && next.startInValue === target.startInValue + target.text.length;
+    const last = wraps ? target.text.length - 1 : target.text.length;
+    return target.startInValue + Math.max(0, Math.min(column, last));
+};
+
+// Columns the draft gets: terminal width minus the "> " prefix and one column
+// held back for the cursor block. Floored so the math stays sane.
+export const innerWidth = (columns: number): number => Math.max(8, columns - 3);
 
 const renderWithCursor = (
     value: string,

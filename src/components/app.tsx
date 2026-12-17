@@ -2544,6 +2544,7 @@ export const App = ({
                             disabled={pendingKill !== null}
                             killLineDisabled={listFocused}
                             submitDisabled={listFocused}
+                            arrowsDisabled={listFocused}
                             onValueChange={handleValueChange}
                             getCompletion={completeCommand}
                             history={history}
