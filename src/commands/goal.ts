@@ -6,6 +6,7 @@ export const GoalCommand: SlashCommand = {
     description:
         "Keep working until a condition holds: a separate model checks it each time the chain stops.",
     usage: "/goal [<condition>|clear]",
+    startsTurn: (args) => parseGoalArgs(args).kind === "set",
     execute: (args: string, ctx: SlashCommandContext): SlashCommandResult => {
         const cmd = parseGoalArgs(args);
         switch (cmd.kind) {

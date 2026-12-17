@@ -16,6 +16,7 @@ Work without asking clarifying questions — make reasonable judgment calls base
 export const InitCommand: SlashCommand = {
     name: "init",
     description: "Explore the project and create or refresh CLAUDE.md / YE.md.",
+    startsTurn: () => true,
     execute: (_args: string, ctx: SlashCommandContext): SlashCommandResult => {
         ctx.sendHiddenPrompt(INIT_PROMPT);
         return { kind: "ok" };

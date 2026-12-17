@@ -134,6 +134,9 @@ const buildRegistry = (): ReadonlyMap<string, SlashCommand> => {
 export const getCommand = (name: string): SlashCommand | undefined =>
     buildRegistry().get(name.toLowerCase());
 
+export const startsTurn = (parsed: ParsedSlash): boolean =>
+    getCommand(parsed.name)?.startsTurn?.(parsed.args) === true;
+
 export const listCommands = (): readonly SlashCommand[] => {
     const registry = buildRegistry();
     const seen = new Set<string>();

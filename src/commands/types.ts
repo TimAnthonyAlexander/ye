@@ -112,6 +112,9 @@ export interface SlashCommand {
     readonly aliases?: readonly string[];
     readonly description: string;
     readonly usage?: string;
+    // True when these args send the model a prompt: typed mid-chain, the
+    // command then waits in the queue like a message instead of running now.
+    startsTurn?(args: string): boolean;
     execute(
         args: string,
         ctx: SlashCommandContext,

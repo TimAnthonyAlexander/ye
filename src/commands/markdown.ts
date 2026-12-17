@@ -107,6 +107,7 @@ export const buildMarkdownCommand = (
     name: discovered.name,
     description: file.description ?? `Custom ${discovered.tier} command (${discovered.path}).`,
     ...(file.argumentHint ? { usage: `/${discovered.name} ${file.argumentHint}` } : {}),
+    startsTurn: () => true,
     execute: (args: string, ctx: SlashCommandContext): SlashCommandResult => {
         const prompt = substituteArgs(file.body, args.trim());
         if (prompt.trim().length === 0) {

@@ -13,6 +13,7 @@ export const skillToSlashCommand = (skill: Skill): SlashCommand => ({
     usage: `/${skill.manifest.name}${
         skill.manifest.argumentHint !== undefined ? ` ${skill.manifest.argumentHint}` : ""
     }`,
+    startsTurn: () => true,
     execute: (rawArgs: string, ctx: SlashCommandContext): SlashCommandResult => {
         ctx.sendHiddenPrompt(buildHiddenPrompt(skill.manifest.name, rawArgs));
         return { kind: "ok" };

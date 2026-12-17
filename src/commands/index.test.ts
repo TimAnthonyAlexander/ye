@@ -5,6 +5,7 @@ import {
     parseSlash,
     setExtraCommands,
     setMarkdownCommands,
+    startsTurn,
 } from "./index.ts";
 import type { SlashCommand } from "./types.ts";
 
@@ -17,6 +18,19 @@ const stub = (name: string, description: string): SlashCommand => ({
 afterEach(() => {
     setMarkdownCommands([]);
     setExtraCommands([]);
+});
+
+describe("startsTurn", () => {
+    const starts = (input: string): boolean => startsTurn(parseSlash(input)!);
+
+    it("is true only for the commands and args that send the model a prompt", () => {
+        expect(starts("/goal a running server")).toBe(true);
+        expect(starts("/goal")).toBe(false);
+        expect(starts("/goal clear")).toBe(false);
+        expect(starts("/init")).toBe(true);
+        expect(starts("/status")).toBe(false);
+        expect(starts("/nope")).toBe(false);
+    });
 });
 
 describe("parseSlash", () => {

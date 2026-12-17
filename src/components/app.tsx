@@ -21,6 +21,7 @@ import {
     parseSlash,
     setExtraCommands,
     setMarkdownCommands,
+    startsTurn,
     type OutputSink,
     type PickerPayload,
     type SlashCommand,
@@ -209,7 +210,12 @@ type QueuedSend =
           readonly images: readonly ImageRef[];
       }
     | { readonly kind: "bang"; readonly id: string; readonly text: string }
+    | { readonly kind: "slash"; readonly id: string; readonly text: string }
     | { readonly kind: "hidden"; readonly prompt: string };
+
+// A queued `!` or turn-starting slash command runs on its own; whatever was
+// typed after it waits for it.
+const runsAlone = (q: QueuedSend): boolean => q.kind === "bang" || q.kind === "slash";
 
 interface QueuedDisplayItem {
     readonly id: string;
@@ -860,8 +866,8 @@ export const App = ({
     // per line, so they go out again as one message — the queue sends as one
     // prompt anyway. Only the raw typed text is restored: mentions are
     // re-expanded (and their attachments rebuilt) when it's submitted again.
-    // Hidden prompts stay queued; they were never typed. So do `!` commands:
-    // joined with other lines, the shell would run those lines too.
+    // Hidden prompts stay queued; they were never typed. So do `!` and slash
+    // commands: joined with other lines, they would swallow those lines.
     const popQueuedForEdit = (): string | null => {
         const typed = queueRef.current.filter(
             (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
@@ -881,7 +887,7 @@ export const App = ({
     // reads the command's output first.
     const mainMailbox: MailboxDrain = {
         drain: () => {
-            const cut = queueRef.current.findIndex((q) => q.kind === "bang");
+            const cut = queueRef.current.findIndex(runsAlone);
             const ahead = cut === -1 ? queueRef.current : queueRef.current.slice(0, cut);
             const typed = ahead.filter(
                 (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
@@ -1638,7 +1644,15 @@ export const App = ({
             await runBang(first.text);
             return true;
         }
-        const cut = queueRef.current.findIndex((q) => q.kind === "bang");
+        if (lead === undefined && first?.kind === "slash") {
+            queueRef.current = queueRef.current.slice(1);
+            syncQueueDisplay();
+            await runSlash(first.text);
+            // A command that ended up sending nothing (bad args) must not
+            // strand what was queued behind it.
+            return streamingRef.current || (await drainQueue());
+        }
+        const cut = queueRef.current.findIndex(runsAlone);
         const queued = cut === -1 ? queueRef.current : queueRef.current.slice(0, cut);
         queueRef.current = cut === -1 ? [] : queueRef.current.slice(cut);
         syncQueueDisplay();
@@ -2234,7 +2248,13 @@ export const App = ({
         bgWakeupRef.current?.abort();
         bgWakeupRef.current = null;
 
-        if (parseSlash(text)) {
+        const slash = parseSlash(text);
+        if (slash) {
+            if (streamingRef.current && startsTurn(slash)) {
+                queueRef.current.push({ kind: "slash", id: newChatItemId(), text });
+                syncQueueDisplay();
+                return;
+            }
             await runSlash(text);
             // The abort above disarmed the waiter; a slash command must not end
             // a pending ScheduleWakeup or strand a running subagent's auto-wake.
