@@ -8,6 +8,7 @@ import { prettyPath } from "../ui/path.ts";
 import { cellWidth } from "../ui/textWidth.ts";
 import { theme } from "../ui/theme.ts";
 import { columnsOf, rowsOf } from "../ui/tty.ts";
+import { KeyHints, Panel } from "./panel.tsx";
 
 interface PermissionPromptProps {
     readonly payload: PermissionPromptPayload;
@@ -99,86 +100,76 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
             Math.max(3, rowsOf(stdout) - PLAN_CHROME_ROWS),
         );
         return (
-            <Box
-                flexDirection="column"
-                borderStyle="round"
-                borderColor={theme.highlight}
-                paddingX={1}
-                marginBottom={1}
-            >
-                <Text bold color={theme.highlight}>
-                    Plan ready — review and accept?
-                </Text>
+            <Panel bar={theme.highlight} raised marginBottom={1}>
+                <Text bold>Plan ready</Text>
                 {payload.planPath && <Text dimColor>saved to {prettyPath(payload.planPath)}</Text>}
                 {planDisplay.length > 0 && (
-                    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+                    <Box marginTop={1}>
                         <Text>{planDisplay}</Text>
                     </Box>
                 )}
-                <Text>
-                    <Text bold color={theme.success}>
-                        y
-                    </Text>{" "}
-                    accept &amp; switch to <Text bold>{payload.target ?? "NORMAL"}</Text>
-                    {"  ·  "}
-                    <Text bold color={theme.danger}>
-                        n
-                    </Text>{" "}
-                    deny (stay in PLAN)
-                </Text>
-            </Box>
+                <Box marginTop={1}>
+                    <KeyHints
+                        hints={[
+                            ["y", `accept and switch to ${payload.target ?? "NORMAL"}`],
+                            ["n", "keep planning"],
+                        ]}
+                    />
+                </Box>
+            </Panel>
         );
     }
 
     if (payload.reason === "enter_plan_mode") {
         const reasonText = (payload.toolCall.args as { reason?: string } | null)?.reason ?? "";
         return (
-            <Box
-                flexDirection="column"
-                borderStyle="round"
-                borderColor={theme.highlight}
-                paddingX={1}
-                marginBottom={1}
-            >
-                <Text bold color={theme.highlight}>
-                    Switch INTO PLAN mode?
-                </Text>
-                {reasonText && <Text dimColor>reason: {reasonText}</Text>}
-                <Text>
-                    PLAN restricts the agent to Read, Glob, Grep, ExitPlanMode.{" "}
-                    <Text dimColor>(y / n)</Text>
-                </Text>
-            </Box>
+            <Panel bar={theme.highlight} raised marginBottom={1}>
+                <Text bold>Switch to PLAN mode?</Text>
+                {reasonText && <Text dimColor>{reasonText}</Text>}
+                <Box marginTop={1}>
+                    <Text>The agent can only read and search until you accept a plan.</Text>
+                </Box>
+                <Box marginTop={1}>
+                    <KeyHints
+                        hints={[
+                            ["y", "switch"],
+                            ["n", "stay"],
+                        ]}
+                    />
+                </Box>
+            </Panel>
         );
     }
 
     return (
-        <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={theme.warning}
-            paddingX={1}
-            marginBottom={1}
-        >
-            <Text bold color={theme.warning}>
-                Allow {payload.toolCall.name}?
-            </Text>
-            {payload.promptReason && (
-                <Text dimColor>auto-flagged: {payload.promptReason.label}</Text>
-            )}
-            <Text>{truncate(renderArgs(payload.toolCall.name, payload.toolCall.args))}</Text>
+        <Panel bar={theme.warning} raised marginBottom={1}>
+            <Text bold>Allow {payload.toolCall.name}?</Text>
+            {payload.promptReason && <Text dimColor>flagged: {payload.promptReason.label}</Text>}
+            <Box marginTop={1}>
+                <Text>{truncate(renderArgs(payload.toolCall.name, payload.toolCall.args))}</Text>
+            </Box>
             {always?.kind === "rule" && (
-                <Text dimColor>
-                    a saves the rule <Text bold>{always.text}</Text> to your config
-                </Text>
+                <Box marginTop={1}>
+                    <Text dimColor>
+                        always saves <Text bold>{always.text}</Text> to your config
+                    </Text>
+                </Box>
             )}
             {always?.kind === "none" && (
-                <Text dimColor>no always-rule offered — {always.reason}</Text>
+                <Box marginTop={1}>
+                    <Text dimColor>no always-rule: {always.reason}</Text>
+                </Box>
             )}
-            <Text dimColor>
-                y allow once · s allow for session
-                {always?.kind === "rule" ? " · a always" : ""} · n deny
-            </Text>
-        </Box>
+            <Box marginTop={1}>
+                <KeyHints
+                    hints={[
+                        ["y", "allow once"],
+                        ["s", "this session"],
+                        ...(always?.kind === "rule" ? [["a", "always"] as const] : []),
+                        ["n", "deny"],
+                    ]}
+                />
+            </Box>
+        </Panel>
     );
 };

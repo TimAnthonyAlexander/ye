@@ -2,6 +2,7 @@ import { Box, Text, useInput } from "ink";
 import { useMemo, useState } from "react";
 import type { UserQuestionOption } from "../tools/index.ts";
 import { theme } from "../ui/theme.ts";
+import { type Hint, KeyHints, Panel, SelectRow } from "./panel.tsx";
 
 export interface UserQuestionPayload {
     readonly question: string;
@@ -123,13 +124,19 @@ export const UserQuestion = ({ payload, onRespond }: UserQuestionProps) => {
         }
     });
 
-    const helper = onTypeOption
-        ? text.length > 0
-            ? `Typing · Enter sends · ↑↓ moves to other options · Esc dismisses`
-            : `Type to compose · Enter sends · ↑↓ picks an option · Esc dismisses`
-        : payload.multiSelect
-          ? `↑↓ move · 1–${allOptions.length} picks · space toggles · Enter sends · Esc dismisses`
-          : `↑↓ move · 1–${allOptions.length} picks · Enter sends · Esc dismisses`;
+    const hints: readonly Hint[] = onTypeOption
+        ? [
+              ["enter", "send"],
+              ["↑↓", "options"],
+              ["esc", "dismiss"],
+          ]
+        : [
+              ["↑↓", "move"],
+              [`1–${allOptions.length}`, "pick"],
+              ...(payload.multiSelect ? [["space", "toggle"] as const] : []),
+              ["enter", "send"],
+              ["esc", "dismiss"],
+          ];
 
     const renderTypeBody = (isActive: boolean): React.ReactNode => {
         if (text.length === 0) {
@@ -155,44 +162,42 @@ export const UserQuestion = ({ payload, onRespond }: UserQuestionProps) => {
     };
 
     return (
-        <Box
-            flexDirection="column"
-            borderStyle="round"
-            borderColor={theme.accent}
-            paddingX={1}
-            marginBottom={1}
-        >
-            <Text bold color={theme.accent}>
-                {payload.question}
-            </Text>
+        <Panel bar={theme.accent} raised marginBottom={1}>
+            <Box marginBottom={1}>
+                <Text bold>{payload.question}</Text>
+            </Box>
             {allOptions.map((opt, i) => {
                 const isActive = i === active;
-                const isPicked = picked[i] === true;
-                const inMultiBox = payload.multiSelect && !isTypeOption(i);
-                const prefix = inMultiBox ? (isPicked ? "[x]" : "[ ]") : isActive ? "▸" : " ";
-                const indexLabel = `${i + 1}.`;
-
+                const check = payload.multiSelect && !isTypeOption(i);
                 return (
-                    <Box key={i} flexDirection="column">
+                    <SelectRow key={i} active={isActive}>
                         <Box>
-                            <Text color={isActive ? theme.accent : undefined}>
-                                {prefix} {indexLabel}{" "}
-                            </Text>
+                            <Text dimColor>{`${i + 1}  `}</Text>
+                            {check && (
+                                <Text
+                                    color={picked[i] ? theme.success : undefined}
+                                    dimColor={!picked[i]}
+                                >
+                                    {picked[i] ? "✓ " : "○ "}
+                                </Text>
+                            )}
                             {isTypeOption(i) ? (
                                 renderTypeBody(isActive)
                             ) : (
-                                <Text color={isActive ? theme.accent : undefined}>{opt.label}</Text>
+                                <Text bold={isActive}>{opt.label}</Text>
                             )}
                         </Box>
                         {opt.description && !isTypeOption(i) && (
-                            <Box paddingLeft={6}>
+                            <Box paddingLeft={3}>
                                 <Text dimColor>{opt.description}</Text>
                             </Box>
                         )}
-                    </Box>
+                    </SelectRow>
                 );
             })}
-            <Text dimColor>{helper}</Text>
-        </Box>
+            <Box marginTop={1}>
+                <KeyHints hints={hints} />
+            </Box>
+        </Panel>
     );
 };
