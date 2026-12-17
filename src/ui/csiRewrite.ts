@@ -5,6 +5,13 @@ import { readlineForNavKey } from "./keySequences.ts";
 // that to a bare Tab silently dropped the Shift, so the mode never cycled.
 const SHIFT_TAB = "\x1b[Z";
 
+// Shift+Enter and Alt/Option+Enter insert a newline. Ink's Return has no shift
+// flag and does not parse ESC CR at all, so both become a bare line feed, which
+// Ink hands over as text and the input inserts. Mapped to CR, the Shift was
+// dropped and the draft was sent.
+const NEWLINE = "\n";
+const LEGACY_OPTION_ENTER = "\x1b\r";
+
 // Option+Backspace becomes Ctrl+W (delete the word before the cursor). Ink 5
 // parses the macOS Backspace byte (DEL) as `delete`, so ESC DEL arrived as
 // meta+delete, which the input treats as delete-word-*forward*: at the end of
@@ -45,6 +52,7 @@ const KITTY_MAP: Record<number, string> = {
 
 export const transform = (s: string): string | null => {
     if (s === LEGACY_OPTION_BACKSPACE) return KILL_WORD_BACK;
+    if (s === LEGACY_OPTION_ENTER) return NEWLINE;
     let match: RegExpExecArray | null;
 
     const direct = readlineForNavKey(s);
@@ -70,6 +78,7 @@ export const transform = (s: string): string | null => {
 const rewriteCsiU = (codepoint: number, modifier: number): string | null => {
     const m = decodeMod(modifier);
     if (codepoint === 9 && m.shift) return SHIFT_TAB;
+    if (codepoint === 13 && (m.shift || m.meta)) return NEWLINE;
 
     // Backspace — the critical one: Ctrl+Backspace vs plain Backspace.
     if (codepoint === 127) {
@@ -125,7 +134,7 @@ const rewriteModifyOtherKeys = (keycode: number, modifier: number): string | nul
     }
 
     if (keycode === 9) return m.shift ? SHIFT_TAB : "\t";
-    if (keycode === 13) return "\r";
+    if (keycode === 13) return m.shift || m.meta ? NEWLINE : "\r";
     if (keycode === 27) return "\x1b";
     if (keycode === 32) return " ";
 

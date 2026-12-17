@@ -21,6 +21,18 @@ describe("transform", () => {
         expect(transform("\x1b\x7f")).toBe("\x17");
     });
 
+    test("Shift+Enter and Option+Enter become a newline in every encoding", () => {
+        expect(transform("\x1b[13;2u")).toBe("\n");
+        expect(transform("\x1b[13;3u")).toBe("\n");
+        expect(transform("\x1b[27;2;13~")).toBe("\n");
+        expect(transform("\x1b\r")).toBe("\n");
+    });
+
+    test("plain Enter still sends", () => {
+        expect(transform("\x1b[13u")).toBe("\r");
+        expect(transform("\x1b[27;1;13~")).toBe("\r");
+    });
+
     test("Ctrl+Backspace still maps to kill-word", () => {
         expect(transform("\x1b[127;5u")).toBe("\x17");
     });
