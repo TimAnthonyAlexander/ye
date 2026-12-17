@@ -98,7 +98,11 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
     if (filtered.length <= MAX_VISIBLE) {
         windowStart = 0;
     } else {
-        if (safeActive < windowStart) windowStart = safeActive;
+        // A header directly above the cursor scrolls in with it; left out, the
+        // first row read "↑ 1 more" and ↑ from it wrapped to the last row.
+        let top = safeActive;
+        while (top > 0 && !isSelectable(filtered[top - 1] as PickerOption)) top--;
+        if (top < windowStart) windowStart = top;
         if (safeActive >= windowStart + MAX_VISIBLE) {
             windowStart = safeActive - MAX_VISIBLE + 1;
         }
