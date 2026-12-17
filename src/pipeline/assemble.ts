@@ -4,6 +4,7 @@ import { mcpInstructions } from "../mcp/manager.ts";
 import { readNotesHierarchy } from "../memory/index.ts";
 import type { Message } from "../providers/index.ts";
 import { USER_PLAN_FILE } from "../storage/paths.ts";
+import { userShell } from "../tools/bash/shell.ts";
 import type { SelectedMemoryEntry, SessionState } from "./state.ts";
 import { buildSystemPrompt } from "./systemPrompt.ts";
 
@@ -79,6 +80,7 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
         date: new Date().toISOString().slice(0, 10),
         providerId,
         ...(username ? { username } : {}),
+        ...(process.platform !== "win32" ? { shell: userShell()?.kind ?? "sh" } : {}),
         ...(planOverride ? { planOverride } : {}),
     });
     const notes = await buildNotesBlock(state.projectRoot);

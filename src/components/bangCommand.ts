@@ -1,17 +1,8 @@
 import { formatBashResult } from "../tools/bash/background.ts";
+import { shellCommand } from "../tools/bash/shell.ts";
 
 const MAX_OUTPUT = 32_000;
 const DEFAULT_TIMEOUT_MS = 120_000;
-
-// Platform-aware shell selection, mirroring src/tools/bash/index.ts. Kept local
-// so the `!` input prefix stays independent of the Bash tool's turn machinery.
-const shellCommand = (command: string): readonly string[] => {
-    if (process.platform === "win32") {
-        const comspec = process.env.ComSpec ?? "cmd.exe";
-        return [comspec, "/d", "/s", "/c", command];
-    }
-    return ["sh", "-c", command];
-};
 
 const truncate = (s: string): string =>
     s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\n… (truncated)` : s;
@@ -29,7 +20,7 @@ export const runBangCommand = async (
     const startedAt = performance.now();
     try {
         const proc = Bun.spawn({
-            cmd: [...shellCommand(command)],
+            cmd: await shellCommand(command),
             cwd,
             stdout: "pipe",
             stderr: "pipe",

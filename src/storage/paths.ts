@@ -11,6 +11,7 @@ export const USER_NOTES_FILE = join(YE_DIR, "CLAUDE.md");
 export const USER_PLAN_FILE = join(YE_DIR, "plan.md");
 export const MANAGED_NOTES_FILE = "/etc/ye/CLAUDE.md";
 export const FREE_MODELS_CACHE_FILE = join(YE_DIR, "free-models.json");
+export const SHELL_SNAPSHOTS_DIR = join(YE_DIR, "shell-snapshots");
 
 // Language servers are installed under ~/.ye rather than into the user's global
 // environment: `rm -rf ~/.ye/lsp` is a complete uninstall, and a bad install

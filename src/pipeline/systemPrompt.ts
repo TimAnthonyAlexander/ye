@@ -8,6 +8,8 @@ export interface SystemPromptEnv {
     readonly platform: string;
     readonly date: string;
     readonly username?: string;
+    // The shell Bash commands run in: zsh, bash or sh.
+    readonly shell?: string;
     // Selects the small prompt variant when the provider or the model itself
     // benefits from a tighter prompt. Currently triggered for:
     //   - "ollama" provider (any model);
@@ -319,7 +321,7 @@ Notes:
 
 ## Bash
 
-Executes a shell command via \`sh -c\`.
+Executes a shell command in the user's shell (named in the Environment block), with their aliases and functions loaded.
 
 Schema:
 - \`command\` (string, required)
@@ -813,6 +815,13 @@ const ENV_BLOCK = (env: SystemPromptEnv): string => {
         `- Platform: ${env.platform}`,
         `- Today (UTC): ${env.date}`,
     ];
+    if (env.shell !== undefined) {
+        lines.push(
+            env.shell === "zsh"
+                ? "- Shell: zsh (Bash commands run in it). A glob that matches nothing is an error, and an unquoted `$var` is not split into words."
+                : `- Shell: ${env.shell} (Bash commands run in it)`,
+        );
+    }
     if (env.username && env.username.length > 0) {
         lines.push(`- OS user: ${env.username}`);
     }
@@ -925,7 +934,7 @@ Exact byte-for-byte string replacement. FAILS if path was not Read this session,
 Creates or overwrites a file. FAILS on existing files unless previously Read with no drift. Prefer Edit over Write on existing files. Prompted in NORMAL.
 
 ## Bash { command, timeout?, run_in_background? }
-Runs \`sh -c <command>\`. Default timeout 120000ms; max 900000ms. **NEVER run non-terminating commands** — dev servers (\`npm run dev\`, \`vite\`, \`bun --watch\`), watchers, REPLs, \`tail -f\`, \`docker compose up\` (without \`-d\`), \`ssh\`, interactive prompts. They eat the timeout and hang the turn. Tell the user to run those themselves.
+Runs the command in the user's shell (see Environment). Default timeout 120000ms; max 900000ms. **NEVER run non-terminating commands** — dev servers (\`npm run dev\`, \`vite\`, \`bun --watch\`), watchers, REPLs, \`tail -f\`, \`docker compose up\` (without \`-d\`), \`ssh\`, interactive prompts. They eat the timeout and hang the turn. Tell the user to run those themselves.
 **Foreground (default):** without \`run_in_background\`, Bash BLOCKS and returns the command's full output in the SAME response — a \`<bash exit_code="…">…</bash>\` block (with \`(command completed with no output)\` inside when it printed nothing). The result is already in hand when the tool returns; read the exit code and act. A foreground command is never "running" afterward — do not wait for a wakeup or guess the outcome; only \`run_in_background: true\` defers with a later wakeup.
 **Background tasks:** set \`run_in_background: true\` for long commands (builds, test suites, installs). The command runs in the background while you continue working. When it finishes you are woken automatically with a \`<system-reminder>\` carrying the output — even if you have ended your turn and gone idle. If you have nothing else to do, END YOUR TURN: ending the turn is how you wait, and the wakeup finds you idle. Whether it has finished is never something you check. Never run \`echo\`, \`sleep\`, or any other no-op command to keep the turn alive while you wait — that is polling in disguise and it delays you. When the work finishes you get its full output automatically, however long it takes and however long you have been idle. Nothing is dropped and nothing needs checking. Stopping is safe: end the turn. \`BashOutput\` is only for reading a running task's partial output when you need it to decide something you can't defer (it errors if the task has produced no output yet); \`KillShell\` stops a task. Backgrounding with \`&\` in the command does not make foreground Bash safe — always use \`run_in_background: true\` instead.
 Never \`cd\` — the working directory is already the project root. Never edit files with Bash (\`sed -i\`, file-writing scripts, heredocs, redirects): use Edit or Write. Use Read/Grep/Glob instead of \`cat\`/\`head\`/\`tail\`/\`sed\`/\`awk\`/\`grep\`/\`find\`. Quote paths with spaces. Chain commands with \`&&\` / \`;\` / \`||\` on a single line. Never \`git push --force\`, \`git reset --hard\`, or \`--no-verify\` without explicit user request. Prompted in NORMAL.

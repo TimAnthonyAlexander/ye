@@ -68,7 +68,13 @@ class BackgroundTaskManager {
     private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
     private counter = 0;
 
-    start(command: string, cwd: string, timeoutMs: number, toolCallId: string): string {
+    start(
+        command: string,
+        cwd: string,
+        timeoutMs: number,
+        toolCallId: string,
+        argv?: readonly string[],
+    ): string {
         const id = `bash-${++this.counter}`;
         const task: BackgroundTask = {
             id,
@@ -85,12 +91,13 @@ class BackgroundTaskManager {
         this.tasks.set(id, task);
 
         const shellCmd =
-            process.platform === "win32"
+            argv ??
+            (process.platform === "win32"
                 ? [process.env.ComSpec ?? "cmd.exe", "/d", "/s", "/c", command]
-                : ["sh", "-c", command];
+                : ["sh", "-c", command]);
 
         const proc: Subprocess = Bun.spawn({
-            cmd: shellCmd,
+            cmd: [...shellCmd],
             cwd,
             stdout: "pipe",
             stderr: "pipe",

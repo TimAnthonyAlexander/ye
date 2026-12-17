@@ -46,7 +46,7 @@ const shape = (units: readonly RenderUnit[]): string =>
 describe("groupItems — thinking", () => {
     test.each([
         ["short think folds into the tool after it", [think("k", 5000), tool("1", "Bash")], "T+5s"],
-        ["long think keeps its line", [think("k", 12_000), tool("1", "Bash")], "K T"],
+        ["long think folds too", [think("k", 12_000), tool("1", "Bash")], "T+12s"],
         ["think before text keeps its line", [think("k", 5000), text("m")], "K M"],
         ["sub-second think before text is dropped", [think("k", 400), text("m")], "M"],
         [
@@ -69,9 +69,9 @@ describe("groupItems — thinking", () => {
             "R3+9s",
         ],
         [
-            "a long think splits a run",
+            "a long think does not split a run",
             [tool("1", "Read"), think("b", 30_000), tool("2", "Read")],
-            "T K T",
+            "R2+30s",
         ],
         [
             "a think folded into a call joins the run's sum",
@@ -181,9 +181,9 @@ describe("blankBefore", () => {
         ["a tool after text gets none (text leaves its own)", [text("m"), tool("1", "Bash")], "00"],
         ["text after a user bubble gets none", [text("u", "user"), text("m")], "00"],
         [
-            "a thinking line after a tool gets one; the tool after it none",
-            [tool("1", "Bash"), think("k", 20_000), tool("2", "Bash")],
-            "010",
+            "a thinking line after a tool gets one",
+            [tool("1", "Bash"), think("k", 20_000), text("m")],
+            "011",
         ],
         ["text after a thinking line gets one", [think("k", 20_000), text("m")], "01"],
     ] as const)("%s", (_, items, expected) => {

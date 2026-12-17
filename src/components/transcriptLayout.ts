@@ -2,9 +2,6 @@ import type { ChatItem } from "./chat.tsx";
 import { joinsRun } from "./runSummary.ts";
 import type { ToolCallEntry } from "./toolCall.tsx";
 
-// A think shorter than this, followed by a tool call, is folded into that
-// call's line as `· 5s thought` instead of taking a line of its own.
-export const FOLD_THINKING_MS = 10_000;
 // Under a second there is nothing worth a line: `Thought for 0s` said only
 // that the model had reasoning switched on.
 export const MIN_THINKING_MS = 1000;
@@ -35,14 +32,14 @@ const thinkingMs = (item: ChatItem): number =>
     item.kind === "thinking" && item.status === "done" ? (item.elapsedMs ?? 0) : 0;
 
 // Whether a finished think is drawn on a line of its own. Verbose draws every
-// one; otherwise a sub-second think is dropped, and a short one followed by a
-// tool call is folded into that call.
+// one; otherwise a sub-second think is dropped, and one followed by a tool call,
+// however long, is folded into that call, so the calls on either side of it
+// stay one run.
 const foldsInto = (item: ChatItem, next: ChatItem | undefined, verbose: boolean): boolean =>
     !verbose &&
     item.kind === "thinking" &&
     item.status === "done" &&
-    (thinkingMs(item) < MIN_THINKING_MS ||
-        (thinkingMs(item) < FOLD_THINKING_MS && next?.kind === "toolCall"));
+    (thinkingMs(item) < MIN_THINKING_MS || next?.kind === "toolCall");
 
 type ToolCallItem = Extract<ChatItem, { kind: "toolCall" }>;
 
@@ -61,7 +58,7 @@ const runUnit = (items: readonly ToolCallItem[], thoughtMs: number): RenderUnit 
               thoughtMs,
           };
 
-// Consecutive calls collapse into one run; model text, a long think, a notice,
+// Consecutive calls collapse into one run; model text, a notice,
 // or a failure that is still the newest item ends it. Verbose draws every call
 // on its own line.
 export const groupItems = (items: readonly ChatItem[], verbose: boolean): readonly RenderUnit[] => {

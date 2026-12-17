@@ -27,14 +27,17 @@ const formatElapsed = (ms: number): string => {
 interface LiveProps {
     readonly content: string;
     readonly startedAt: number;
+    readonly verbose: boolean;
 }
 
-export const ThinkingLive = ({ content, startedAt }: LiveProps) => {
+// The reasoning tail is drawn only in verbose (Ctrl+O); collapsed, a live think
+// is its one spinner line.
+export const ThinkingLive = ({ content, startedAt, verbose }: LiveProps) => {
     const elapsed = Math.max(0, useAnimationTime() - startedAt);
     const frame = frameAt(elapsed, FRAME_MS, FRAMES.length);
     const elapsedSec = Math.floor(elapsed / 1000);
 
-    const tail = tailOf(content);
+    const tail = verbose ? tailOf(content) : [];
 
     return (
         <Box flexDirection="column">

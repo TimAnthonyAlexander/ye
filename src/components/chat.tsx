@@ -66,7 +66,9 @@ export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) =
     }
     if (item.kind === "thinking") {
         if (item.status === "live") {
-            return <ThinkingLive content={item.content} startedAt={item.startedAt} />;
+            return (
+                <ThinkingLive content={item.content} startedAt={item.startedAt} verbose={verbose} />
+            );
         }
         return (
             <ThinkingDone

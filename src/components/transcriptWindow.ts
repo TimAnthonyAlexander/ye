@@ -29,6 +29,7 @@ const itemRows = (item: ChatItem, cols: number, verbose: boolean): number => {
             return toolCallRows(item.entry, cols, verbose);
         case "thinking":
             if (item.status === "live") {
+                if (!verbose) return 1;
                 const tail = item.content.split("\n").filter((l) => l.trim().length > 0);
                 return 1 + Math.min(THINKING_TAIL_ROWS, tail.length);
             }

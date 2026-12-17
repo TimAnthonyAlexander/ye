@@ -140,7 +140,7 @@ Project memory and sessions under `~/.ye/projects/<hash>/`, keyed by a stable ha
 | **Read** | Read a file (default 2000 lines, `offset` + `limit` for slicing). Absolute, `~`-prefixed, or relative to the working directory. |
 | **Edit** | Exact-string replace. Requires a prior Read of same file. `replace_all` flag. |
 | **Write** | Create or overwrite. If the file exists, prior Read is required. |
-| **Bash** | Run a shell command via `sh -c`. 2-min default timeout, 15-min max. |
+| **Bash** | Run a shell command in your own zsh or bash, with your aliases and functions. 2-min default timeout, 15-min max. |
 | **Grep** | Wraps `rg`, with a pure-Bun fallback when `rg` is missing. Three modes: content, files-with-matches, count. Type/glob filters. |
 | **Glob** | File pattern match, sorted by mtime. Skips noise dirs (node_modules, .git, etc.). |
 | **TodoWrite** | Lightweight task list. Exactly one `in_progress` at a time. |

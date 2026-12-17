@@ -396,6 +396,12 @@ export const App = ({
     const [pendingConfigEditor, setPendingConfigEditor] = useState<PendingConfigEditor | null>(
         null,
     );
+    const promptOpen =
+        pendingPrompt !== null ||
+        pendingUserQuestion !== null ||
+        pendingPicker !== null ||
+        pendingKeyPrompt !== null ||
+        pendingConfigEditor !== null;
     // At most one language-server install offer, surfaced once per session
     // start. Never a queue: the second one waits for the next session.
     const [lspOffer, setLspOffer] = useState<InstallOffer | null>(null);
@@ -1584,7 +1590,8 @@ export const App = ({
             abortRef.current = null;
             setStreaming(false);
         }
-        const exitOk = /^<bash exit_code="0"/.test(output);
+        // Recorded like the Bash tool's result: a non-zero exit is a `· exit N`
+        // on the line, not an error whose first line is the `<bash …>` header.
         setItems((prev) =>
             prev.map((item) =>
                 item.kind === "toolCall" && item.entry.id === id
@@ -1592,10 +1599,8 @@ export const App = ({
                           kind: "toolCall",
                           entry: {
                               ...item.entry,
-                              status: exitOk ? "done" : "error",
-                              result: exitOk
-                                  ? { ok: true, value: output }
-                                  : { ok: false, error: output },
+                              status: "done",
+                              result: { ok: true, value: output },
                           },
                       }
                     : item,
@@ -1740,7 +1745,9 @@ export const App = ({
                 return;
             }
             if (currentInput.length > 0) {
-                chatInputRef.current?.clear();
+                // The input stays mounted, hidden, under an open prompt; the
+                // draft must survive the prompt, not be cleared unseen.
+                if (!promptOpen) chatInputRef.current?.clear();
                 return;
             }
             if (streamingRef.current && abortRef.current) {
@@ -2582,7 +2589,8 @@ export const App = ({
                         rows={pendingConfigEditor.rows}
                         onClose={pendingConfigEditor.respond}
                     />
-                ) : (
+                ) : null}
+                {!promptOpen && (
                     <>
                         {slashOpen && (
                             <SlashPicker matches={slashMatches} activeIndex={slashActive} />
@@ -2593,64 +2601,68 @@ export const App = ({
                         {emojiOpen && (
                             <EmojiPicker matches={emojiMatches} activeIndex={emojiActive} />
                         )}
-                        <ChatInput
-                            ref={chatInputRef}
-                            onSubmit={submit}
-                            // A stop confirm takes a bare `y`; it must not
-                            // also land in the draft.
-                            disabled={pendingKill !== null}
-                            killLineDisabled={listFocused}
-                            submitDisabled={listFocused}
-                            arrowsDisabled={listFocused}
-                            onValueChange={handleValueChange}
-                            getCompletion={completeCommand}
-                            history={history}
-                            mentionOpen={mentionOpen}
-                            onMentionMove={handleMentionMove}
-                            onMentionAccept={handleMentionAccept}
-                            onMentionDismiss={handleMentionDismiss}
-                            slashOpen={slashOpen}
-                            onSlashMove={handleSlashMove}
-                            onSlashAccept={handleSlashAccept}
-                            onSlashDismiss={handleSlashDismiss}
-                            emojiOpen={emojiOpen}
-                            onEmojiMove={handleEmojiMove}
-                            onEmojiAccept={handleEmojiAccept}
-                            onEmojiDismiss={handleEmojiDismiss}
-                            historyDisabled={showHome || listFocused}
-                            // ↓ with no newer history to step to moves into
-                            // the agent list, at its top row.
-                            {...(agentTasks.length > 0
-                                ? {
-                                      onDownPastEnd: () => {
-                                          setHighlightedAgent("main");
-                                          setListFocused(true);
-                                      },
-                                  }
-                                : {})}
-                            // The queue on screen is the open agent's; ↑ must
-                            // not pull the main chat's into its input.
-                            {...(viewed ? {} : { onUnqueue: popQueuedForEdit })}
-                            suggestion={viewed ? null : suggestion.text}
-                            onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
-                            onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
-                            onPasteText={pasteText}
-                            onClipboardPaste={pasteClipboardImage}
-                            {...(showHome
-                                ? {
-                                      width: heroWidth(termCols),
-                                      footer: (
-                                          <HeroInputFooter
-                                              mode={mode}
-                                              modelLabel={modelLabel}
-                                              providerId={providerId}
-                                          />
-                                      ),
-                                  }
-                                : {})}
-                        />
                     </>
                 )}
+                {/* Hidden, not unmounted, while a prompt waits: the draft lives
+                    in ChatInput's state and unmounting it threw the draft away. */}
+                <Box flexDirection="column" display={promptOpen ? "none" : "flex"}>
+                    <ChatInput
+                        ref={chatInputRef}
+                        onSubmit={submit}
+                        // A stop confirm takes a bare `y`; it must not
+                        // also land in the draft.
+                        disabled={pendingKill !== null || promptOpen}
+                        killLineDisabled={listFocused}
+                        submitDisabled={listFocused}
+                        arrowsDisabled={listFocused}
+                        onValueChange={handleValueChange}
+                        getCompletion={completeCommand}
+                        history={history}
+                        mentionOpen={mentionOpen}
+                        onMentionMove={handleMentionMove}
+                        onMentionAccept={handleMentionAccept}
+                        onMentionDismiss={handleMentionDismiss}
+                        slashOpen={slashOpen}
+                        onSlashMove={handleSlashMove}
+                        onSlashAccept={handleSlashAccept}
+                        onSlashDismiss={handleSlashDismiss}
+                        emojiOpen={emojiOpen}
+                        onEmojiMove={handleEmojiMove}
+                        onEmojiAccept={handleEmojiAccept}
+                        onEmojiDismiss={handleEmojiDismiss}
+                        historyDisabled={showHome || listFocused}
+                        // ↓ with no newer history to step to moves into
+                        // the agent list, at its top row.
+                        {...(agentTasks.length > 0
+                            ? {
+                                  onDownPastEnd: () => {
+                                      setHighlightedAgent("main");
+                                      setListFocused(true);
+                                  },
+                              }
+                            : {})}
+                        // The queue on screen is the open agent's; ↑ must
+                        // not pull the main chat's into its input.
+                        {...(viewed ? {} : { onUnqueue: popQueuedForEdit })}
+                        suggestion={viewed ? null : suggestion.text}
+                        onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
+                        onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
+                        onPasteText={pasteText}
+                        onClipboardPaste={pasteClipboardImage}
+                        {...(showHome
+                            ? {
+                                  width: heroWidth(termCols),
+                                  footer: (
+                                      <HeroInputFooter
+                                          mode={mode}
+                                          modelLabel={modelLabel}
+                                          providerId={providerId}
+                                      />
+                                  ),
+                              }
+                            : {})}
+                    />
+                </Box>
             </>
         </Screen>
     );

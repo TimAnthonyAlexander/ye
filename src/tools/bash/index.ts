@@ -2,6 +2,7 @@ import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import { formatBashResult, getBackgroundManager } from "./background.ts";
 import { killGroup } from "./kill.ts";
+import { shellCommand } from "./shell.ts";
 
 interface BashArgs {
     readonly command: string;
@@ -57,16 +58,6 @@ const raceAbort = <T>(p: Promise<T>, signal: AbortSignal): Promise<T | "aborted"
         );
     });
 
-// Pick the shell + invocation flag for the host platform. Bun's `sh` does not
-// exist on Windows; use the comspec (cmd.exe) there. POSIX hosts get `sh -c`.
-const shellCommand = (command: string): readonly string[] => {
-    if (process.platform === "win32") {
-        const comspec = process.env.ComSpec ?? "cmd.exe";
-        return [comspec, "/d", "/s", "/c", command];
-    }
-    return ["sh", "-c", command];
-};
-
 const timeoutHint = (ms: number): string => {
     const next = Math.min(ms * 2, MAX_TIMEOUT_MS);
     return (
@@ -83,10 +74,11 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     if (!v.ok) return v;
     const command = v.value.command;
     const timeoutMs = resolveTimeoutMs(v.value.timeout, v.value.run_in_background === true);
+    const argv = await shellCommand(command);
 
     if (v.value.run_in_background) {
         const mgr = getBackgroundManager(ctx.sessionId);
-        const id = mgr.start(command, ctx.cwd, timeoutMs, "");
+        const id = mgr.start(command, ctx.cwd, timeoutMs, "", argv);
         return {
             ok: true,
             value:
@@ -101,7 +93,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const startedAt = performance.now();
 
     const proc = Bun.spawn({
-        cmd: [...shellCommand(command)],
+        cmd: argv,
         cwd: ctx.cwd,
         stdout: "pipe",
         stderr: "pipe",
@@ -159,7 +151,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
 export const BashTool: Tool = {
     name: "Bash",
     description:
-        "Execute a shell command via the system shell (`sh -c` on macOS/Linux, `cmd.exe /c` on Windows). Default 120s timeout, max 900s (15 min) via the optional `timeout` arg (ms); " +
+        "Execute a shell command in the user's shell (their $SHELL when it is zsh or bash, with their aliases and functions; else `sh`; `cmd.exe /c` on Windows). Default 120s timeout, max 900s (15 min) via the optional `timeout` arg (ms); " +
         "background tasks default to the 900s maximum instead. " +
         "Do NOT use this to start dev servers, watchers, or any command that runs indefinitely — those will hang the turn until timeout. " +
         "Never use this to change a file (`sed -i`, `perl -i`, scripts that write files, heredocs, `>` redirects): every file change goes through Edit or Write. " +
