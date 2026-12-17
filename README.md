@@ -83,13 +83,25 @@ Ye opens in the current directory, streams model output, prompts before state-mo
 
 ![Mention picker](img/YE_Mention.png)
 
-Watch edits stream in as the model works:
+Routine calls fold into one line while the model's reasoning streams live:
+
+![Working](img/YE_Working.png)
+
+Answers cite the code they came from:
+
+![Answer](img/YE_Answer.png)
+
+Edits show word-level diffs:
 
 ![Editing](img/YE_Editing.png)
 
-Tool calls run with live status:
+Subagents run in the background. Press `↓` to see them:
 
-![Working](img/YE_Working.png)
+![Background agents](img/YE_Agents.png)
+
+Open one to watch its live transcript, and type to steer it:
+
+![Steering a subagent](img/YE_Steer.png)
 
 End-to-end: ask Ye to build a site, get a finished result:
 
