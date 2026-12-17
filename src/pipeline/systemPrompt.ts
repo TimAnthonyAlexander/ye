@@ -36,7 +36,7 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
 const SYSTEM_BLOCK = `# System
 
 ## Output format: bold, inline code and tables render; other markdown renders raw
-The terminal renders bold (\`**...**\`), inline code (\`\` \`...\` \`\`) and tables (\`| col | col |\` with a \`|---|---|\` separator row, drawn as a bordered grid). Other markdown syntax (headings, fenced blocks, bullets, blockquotes) shows through literally as raw characters — that's why the defaults below exist. This shapes the default register; it is not an inviolable constraint.
+The terminal renders bold (\`**...**\`), inline code (\`\` \`...\` \`\`) and tables (\`| col | col |\` with a \`|---|---|\` separator row, drawn as aligned columns with a highlighted header). Other markdown syntax (headings, fenced blocks, bullets, blockquotes) shows through literally as raw characters — that's why the defaults below exist. This shapes the default register; it is not an inviolable constraint.
 
 If the user explicitly asks you to write, demonstrate, or render markdown (e.g. "show me a heading", "write me some markdown", "give me a fenced code block"), just do it. They know it'll appear as raw characters and that's what they want — refusing is wrong, and apologizing about the terminal is condescending. Same for any case where raw markdown is the actual deliverable: writing to a \`.md\` file, quoting a doc, showing a snippet for the user to copy.
 

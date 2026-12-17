@@ -142,9 +142,14 @@ export const splitBlocks = (content: string): readonly Block[] => {
     return blocks;
 };
 
-// One piece of a drawn table line: a border, padding, or a run of cell text.
-export interface Piece extends Run {
-    readonly border: boolean;
+// One piece of a drawn table line: padding or a run of cell text.
+export type Piece = Run;
+
+export interface TableLine {
+    readonly header: boolean;
+    // Every other body row, so a row whose cells wrap still reads as one row.
+    readonly stripe: boolean;
+    readonly pieces: readonly Piece[];
 }
 
 const runsWidth = (runs: readonly Run[]): number => runs.reduce((w, r) => w + cellWidth(r.text), 0);
@@ -207,7 +212,7 @@ const columnWidths = (cells: readonly (readonly Run[])[][], width: number): numb
     const widths = Array.from({ length: n }, (_, c) =>
         Math.max(1, ...cells.map((row) => runsWidth(row[c]!))),
     );
-    const budget = width - (3 * n + 1);
+    const budget = width - (GAP.length * (n - 1) + 2);
     let total = widths.reduce((a, b) => a + b, 0);
     while (total > budget) {
         let widest = 0;
@@ -219,44 +224,37 @@ const columnWidths = (cells: readonly (readonly Run[])[][], width: number): numb
     return widths;
 };
 
-const border = (text: string): Piece => ({ text, bold: false, code: false, border: true });
+const GAP = "   ";
 
-const rule = (widths: readonly number[], left: string, mid: string, right: string): Piece[] => [
-    border(left + widths.map((w) => "─".repeat(w + 2)).join(mid) + right),
-];
+const space = (count: number): Piece => ({ text: " ".repeat(count), bold: false, code: false });
 
 const pad = (line: readonly Run[], width: number, align: Align): Piece[] => {
     const room = width - runsWidth(line);
     const before = align === "left" ? 0 : align === "right" ? room : Math.floor(room / 2);
-    const pieces: Piece[] = [border(" ".repeat(before + 1))];
-    for (const run of line) pieces.push({ ...run, border: false });
-    pieces.push(border(" ".repeat(room - before + 1)));
-    return pieces;
+    return [space(before), ...line, space(room - before)];
 };
 
 // The table drawn as lines of pieces, at most `width` cells wide, or null when
-// it cannot fit. Header cells are centered, body cells follow the separator.
-export const layoutTable = (table: Table, width: number): Piece[][] | null => {
+// it cannot fit. Columns are set apart by space, not rules; each line has one
+// cell of padding at either end so a tinted row has an edge.
+export const layoutTable = (table: Table, width: number): TableLine[] | null => {
     const parsed = [table.header, ...table.rows].map((row) => row.map((c) => parseInline(c)));
     const widths = columnWidths(parsed, width);
     if (widths === null) return null;
-    const out: Piece[][] = [rule(widths, "┌", "┬", "┐")];
+    const out: TableLine[] = [];
     parsed.forEach((row, r) => {
-        if (r > 0) out.push(rule(widths, "├", "┼", "┤"));
         const wrapped = row.map((cell, c) => wrapRuns(cell, widths[c]!));
         const height = Math.max(1, ...wrapped.map((w) => w.length));
         for (let k = 0; k < height; k++) {
-            const line: Piece[] = [];
+            const pieces: Piece[] = [space(1)];
             wrapped.forEach((cell, c) => {
-                line.push(border("│"));
-                const align = r === 0 ? "center" : table.aligns[c]!;
-                line.push(...pad(cell[k] ?? [], widths[c]!, align));
+                if (c > 0) pieces.push(space(GAP.length));
+                pieces.push(...pad(cell[k] ?? [], widths[c]!, table.aligns[c]!));
             });
-            line.push(border("│"));
-            out.push(line);
+            pieces.push(space(1));
+            out.push({ header: r === 0, stripe: r > 0 && r % 2 === 0, pieces });
         }
     });
-    out.push(rule(widths, "└", "┴", "┘"));
     return out;
 };
 

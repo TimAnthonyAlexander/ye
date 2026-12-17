@@ -16,7 +16,7 @@ const tableOf = (content: string): Table => {
 };
 
 const plain = (lines: ReturnType<typeof layoutTable>): string[] =>
-    (lines ?? []).map((line) => line.map((p) => p.text).join(""));
+    (lines ?? []).map((line) => line.pieces.map((p) => p.text).join(""));
 
 describe("splitBlocks", () => {
     test("text around a table", () => {
@@ -41,10 +41,9 @@ describe("splitBlocks", () => {
 });
 
 describe("layoutTable", () => {
-    test("every line is the same width and fits", () => {
+    test("every line is the same width and fits, with no rules drawn", () => {
         const lines = plain(layoutTable(tableOf(TABLE), 80));
-        expect(lines[0]!.startsWith("┌")).toBe(true);
-        expect(lines[lines.length - 1]!.startsWith("└")).toBe(true);
+        expect(lines.some((l) => /[│─┌└]/.test(l))).toBe(false);
         const widths = new Set(lines.map(cellWidth));
         expect(widths.size).toBe(1);
         expect([...widths][0]!).toBeLessThanOrEqual(80);
@@ -59,17 +58,26 @@ describe("layoutTable", () => {
     test("narrow terminals wrap cells instead of overflowing", () => {
         const lines = plain(layoutTable(tableOf(TABLE), 30));
         expect(lines.every((l) => cellWidth(l) <= 30)).toBe(true);
-        expect(lines.length).toBeGreaterThan(9);
+        expect(lines.length).toBeGreaterThan(3);
     });
 
     test("null when it cannot fit at all", () => {
         expect(layoutTable(tableOf(TABLE), 12)).toBeNull();
     });
 
-    test("header centered, body aligned by the separator", () => {
+    test("every cell, header included, follows its column's alignment", () => {
         const lines = plain(layoutTable(tableOf("| Name | N |\n|---|--:|\n| x | 1234 |"), 40));
-        expect(lines[1]).toBe("│ Name │  N   │");
-        expect(lines[3]).toBe("│ x    │ 1234 │");
+        expect(lines).toEqual([" Name      N ", " x      1234 "]);
+    });
+
+    test("the header is marked and body rows alternate", () => {
+        const lines = layoutTable(tableOf("| a |\n|---|\n| 1 |\n| 2 |\n| 3 |"), 40)!;
+        expect(lines.map((l) => [l.header, l.stripe])).toEqual([
+            [true, false],
+            [false, false],
+            [false, true],
+            [false, false],
+        ]);
     });
 });
 

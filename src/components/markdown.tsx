@@ -40,14 +40,18 @@ export const MarkdownTable = memo(({ table, width }: MarkdownTableProps) => {
     return (
         <Box flexDirection="column">
             {lines.map((line, i) => (
-                <Text key={i} wrap="truncate-end">
-                    {line.map((piece, j) => (
+                <Text
+                    key={i}
+                    wrap="truncate-end"
+                    backgroundColor={
+                        line.header ? theme.surfaceRaised : line.stripe ? theme.surface : undefined
+                    }
+                >
+                    {line.pieces.map((piece, j) => (
                         <Text
                             key={j}
-                            bold={piece.bold}
-                            color={
-                                piece.border ? theme.muted : piece.code ? theme.accent : undefined
-                            }
+                            bold={piece.bold || line.header}
+                            color={piece.code ? theme.accent : undefined}
                         >
                             {piece.text}
                         </Text>
