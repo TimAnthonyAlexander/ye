@@ -11,11 +11,34 @@ import {
 import { dropLeadingBlankLines, splitFinished } from "./streamBlocks.ts";
 import type { ToolCallEntry } from "./toolCall.tsx";
 
-export interface TranscriptSink {
-    readonly updateItems: (update: (prev: ChatItem[]) => ChatItem[]) => void;
+// One change to what a transcript shows. Items and the streaming text change
+// together when a finished paragraph moves from one to the other, and Ink
+// renders in React's legacy mode, where every setState outside a key handler
+// commits on its own: applied as two updates, the paragraph was in neither for
+// a frame and the transcript jumped down by its height and back.
+export interface TranscriptChange {
+    readonly items?: (prev: ChatItem[]) => ChatItem[];
     // `continues`: an earlier paragraph of this reply is already an item, so
     // the rest draws without a second bullet.
-    readonly setStreamingText: (text: string, continues: boolean) => void;
+    readonly streaming?: { readonly text: string; readonly continues: boolean };
+}
+
+export interface LiveTranscript {
+    readonly items: ChatItem[];
+    readonly streamingText: string;
+    readonly streamingContinues: boolean;
+}
+
+export const applyChange = <T extends LiveTranscript>(state: T, change: TranscriptChange): T => ({
+    ...state,
+    ...(change.items ? { items: change.items(state.items) } : {}),
+    ...(change.streaming
+        ? { streamingText: change.streaming.text, streamingContinues: change.streaming.continues }
+        : {}),
+});
+
+export interface TranscriptSink {
+    readonly apply: (change: TranscriptChange) => void;
 }
 
 export const formatElapsed = (totalSec: number): string => {
@@ -58,7 +81,7 @@ export class TranscriptBuilder {
     ) {}
 
     append(item: ChatItem): void {
-        this.sink.updateItems((prev) => [...prev, item]);
+        this.updateItems((prev) => [...prev, item]);
     }
 
     addSystem(content: string): void {
@@ -87,7 +110,7 @@ export class TranscriptBuilder {
                 if (evt.kind === "refusal" || evt.kind === "output_limit") {
                     // Half-streamed tool calls from a declining or cut-off
                     // reply never run; drop their placeholder rows.
-                    this.sink.updateItems((prev) => prev.filter((it) => !isPlaceholderCall(it)));
+                    this.updateItems((prev) => prev.filter((it) => !isPlaceholderCall(it)));
                 }
                 return;
             }
@@ -124,7 +147,7 @@ export class TranscriptBuilder {
                     args: evt.args,
                     status: "running",
                 };
-                this.sink.updateItems((prev) => {
+                this.updateItems((prev) => {
                     const at = prev.findIndex(
                         (item) => item.kind === "toolCall" && item.entry.id === evt.id,
                     );
@@ -165,8 +188,12 @@ export class TranscriptBuilder {
         }
     }
 
+    private updateItems(items: (prev: ChatItem[]) => ChatItem[]): void {
+        this.sink.apply({ items });
+    }
+
     private updateEntry(id: string, update: (entry: ToolCallEntry) => ToolCallEntry): void {
-        this.sink.updateItems((prev) =>
+        this.updateItems((prev) =>
             prev.map((item) =>
                 item.kind === "toolCall" && item.entry.id === id
                     ? { kind: "toolCall", entry: update(item.entry) }
@@ -175,14 +202,20 @@ export class TranscriptBuilder {
         );
     }
 
-    private pushText(content: string, continues: boolean): void {
-        if (!continues) this.lastReply = content;
-        this.append({
+    // The streaming text set to `text`, and `done` (if any) appended as a reply
+    // item, in one change: see TranscriptChange.
+    private moveText(done: string, continues: boolean, text: string, textContinues: boolean): void {
+        if (done.length > 0 && !continues) this.lastReply = done;
+        const item: ChatItem = {
             kind: "message",
             id: newChatItemId(),
             role: "assistant",
-            content,
+            content: done,
             ...(continues ? { continues: true as const } : {}),
+        };
+        this.sink.apply({
+            ...(done.length > 0 ? { items: (prev: ChatItem[]) => [...prev, item] } : {}),
+            streaming: { text, continues: textContinues },
         });
     }
 
@@ -196,8 +229,7 @@ export class TranscriptBuilder {
         const continues = this.blockCommitted;
         this.text = "";
         this.blockCommitted = false;
-        this.sink.setStreamingText("", false);
-        if (committed.length > 0) this.pushText(committed, continues);
+        this.moveText(committed, continues, "", false);
     }
 
     // Paragraphs above the last blank line can no longer change, so they become
@@ -210,15 +242,14 @@ export class TranscriptBuilder {
         this.text = rest;
         this.blockCommitted = true;
         this.cancelTextFlush();
-        this.sink.setStreamingText(rest, true);
-        this.pushText(done, continues);
+        this.moveText(done, continues, rest, true);
     }
 
     private scheduleTextFlush(): void {
         if (this.textTimer !== null) return;
         this.textTimer = setTimeout(() => {
             this.textTimer = null;
-            this.sink.setStreamingText(this.text, this.blockCommitted);
+            this.sink.apply({ streaming: { text: this.text, continues: this.blockCommitted } });
         }, FLUSH_MS);
     }
 
@@ -234,7 +265,7 @@ export class TranscriptBuilder {
             this.thinkingTimer = null;
             if (!this.thinking) return;
             const { id, content } = this.thinking;
-            this.sink.updateItems((prev) =>
+            this.updateItems((prev) =>
                 prev.map((item) =>
                     item.kind === "thinking" && item.id === id ? { ...item, content } : item,
                 ),
@@ -251,7 +282,7 @@ export class TranscriptBuilder {
         const { id, content, startedAt } = this.thinking;
         const elapsedMs = Date.now() - startedAt;
         this.thinking = null;
-        this.sink.updateItems((prev) =>
+        this.updateItems((prev) =>
             prev.map((item) =>
                 item.kind === "thinking" && item.id === id
                     ? { ...item, content, status: "done", elapsedMs }
@@ -264,10 +295,7 @@ export class TranscriptBuilder {
 // A transcript nobody renders yet: a subagent's, built while it runs so that
 // opening it shows everything from the start. Snapshots are immutable and
 // replaced on every change, which is what useSyncExternalStore needs.
-export interface TranscriptSnapshot {
-    readonly items: readonly ChatItem[];
-    readonly streamingText: string;
-    readonly streamingContinues: boolean;
+export interface TranscriptSnapshot extends LiveTranscript {
     // A model call is in flight; drives the Thinking spinner the way the main
     // chat's `streaming` does.
     readonly streaming: boolean;
@@ -293,20 +321,16 @@ export class TranscriptStore implements TranscriptSink {
         };
     };
 
-    readonly updateItems = (update: (prev: ChatItem[]) => ChatItem[]): void => {
-        this.set({ items: update([...this.snapshot.items]) });
-    };
-
-    readonly setStreamingText = (streamingText: string, streamingContinues: boolean): void => {
-        this.set({ streamingText, streamingContinues });
+    readonly apply = (change: TranscriptChange): void => {
+        this.publish(applyChange(this.snapshot, change));
     };
 
     setStreaming(streaming: boolean): void {
-        if (this.snapshot.streaming !== streaming) this.set({ streaming });
+        if (this.snapshot.streaming !== streaming) this.publish({ ...this.snapshot, streaming });
     }
 
-    private set(patch: Partial<TranscriptSnapshot>): void {
-        this.snapshot = { ...this.snapshot, ...patch };
+    private publish(snapshot: TranscriptSnapshot): void {
+        this.snapshot = snapshot;
         for (const listener of this.listeners) listener();
     }
 }

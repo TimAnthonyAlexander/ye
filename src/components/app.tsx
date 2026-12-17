@@ -141,9 +141,12 @@ import { withPersistedModel, type PersistedModel } from "../cli/overrides.ts";
 import { Chat, type ChatItem, newChatItemId } from "./chat.tsx";
 import { formatIdleCompactNotice, retryLimits } from "./notices.ts";
 import {
+    applyChange,
     EMPTY_TRANSCRIPT,
     formatElapsed,
+    type LiveTranscript,
     TranscriptBuilder,
+    type TranscriptChange,
     type TranscriptSnapshot,
     type TranscriptStore,
 } from "./transcriptBuilder.ts";
@@ -334,6 +337,8 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
 
 const KEPT_FINISHED_AGENTS = 3;
 
+const NO_TRANSCRIPT: LiveTranscript = { items: [], streamingText: "", streamingContinues: false };
+
 const noSubscription = (): (() => void) => () => {};
 const emptyTranscript = (): TranscriptSnapshot => EMPTY_TRANSCRIPT;
 
@@ -359,13 +364,24 @@ export const App = ({
     const [providerId, setProviderId] = useState<string>(initialCfg.defaultProvider);
     const [model, setModelState] = useState<string>(initialCfg.defaultModel.model);
     const modelLabel = findModel(model)?.label ?? findFreeModelLabel(model) ?? model;
-    const [items, setItems] = useState<ChatItem[]>([]);
+    // Items and the streaming text are one state so a paragraph moving from one
+    // to the other is one render (see TranscriptChange).
+    const [live, setLive] = useState<LiveTranscript>(NO_TRANSCRIPT);
+    const { items, streamingText, streamingContinues } = live;
+    const setItems = (update: ChatItem[] | ((prev: ChatItem[]) => ChatItem[])): void =>
+        setLive((l) => ({ ...l, items: typeof update === "function" ? update(l.items) : update }));
+    const setStreamingText = (text: string): void =>
+        setLive((l) =>
+            l.streamingText === text && !l.streamingContinues
+                ? l
+                : { ...l, streamingText: text, streamingContinues: false },
+        );
+    const applyTranscript = (change: TranscriptChange): void =>
+        setLive((l) => applyChange(l, change));
     const [homeRecents, setHomeRecents] = useState<readonly SessionSummary[]>([]);
     const [homeRecentsLoaded, setHomeRecentsLoaded] = useState(false);
     const [homeTip, setHomeTip] = useState<string>(() => pickTip(projectHasNotes(process.cwd())));
     const homeUsername = useMemo<string | null>(() => getUsername(), []);
-    const [streamingText, setStreamingText] = useState("");
-    const [streamingContinues, setStreamingContinues] = useState(false);
     const [streaming, setStreaming] = useState(false);
     const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
     const [pendingUserQuestion, setPendingUserQuestion] = useState<PendingUserQuestion | null>(
@@ -1336,15 +1352,23 @@ export const App = ({
                 },
             });
             if (answer.length > 0) {
-                setItems((prev) => [
-                    ...prev,
-                    { kind: "message", id: newChatItemId(), role: "assistant", content: answer },
-                    {
-                        kind: "system",
-                        id: newChatItemId(),
-                        content: "(off the record — not added to conversation history)",
-                    },
-                ]);
+                applyTranscript({
+                    items: (prev) => [
+                        ...prev,
+                        {
+                            kind: "message",
+                            id: newChatItemId(),
+                            role: "assistant",
+                            content: answer,
+                        },
+                        {
+                            kind: "system",
+                            id: newChatItemId(),
+                            content: "(off the record — not added to conversation history)",
+                        },
+                    ],
+                    streaming: { text: "", continues: false },
+                });
             }
         } catch (e) {
             if (!ctrl.signal.aborted) throw e;
@@ -1774,13 +1798,7 @@ export const App = ({
         reportStatus({ state: "working" });
 
         const transcript = new TranscriptBuilder(
-            {
-                updateItems: setItems,
-                setStreamingText: (text, continues) => {
-                    setStreamingText(text);
-                    setStreamingContinues(continues);
-                },
-            },
+            { apply: applyTranscript },
             retryLimits(cfgRef.current),
         );
 
