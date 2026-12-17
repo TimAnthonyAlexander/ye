@@ -1948,6 +1948,7 @@ export const App = ({
             chainFailedRef.current = true;
         } finally {
             transcript.finish();
+            transcript.stopOpenCalls();
             streamingRef.current = false;
             abortRef.current = null;
             setStreaming(false);

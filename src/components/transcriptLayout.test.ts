@@ -74,9 +74,9 @@ describe("groupItems — thinking", () => {
             "T K T",
         ],
         [
-            "a think folded into the call that ends a run stays on that call",
+            "a think folded into a call joins the run's sum",
             [tool("1", "Read"), tool("2", "Read"), think("b", 3000), tool("3", "Edit")],
-            "R2 T+3s",
+            "R3+3s",
         ],
     ] as const)("%s", (_, items, expected) => {
         expect(shape(groupItems(items, false))).toBe(expected);
@@ -100,56 +100,39 @@ describe("groupItems — run boundaries", () => {
         ["text breaks a run", [tool("1", "Read"), text("m"), tool("2", "Read")], "T M T"],
         ["a notice breaks a run", [tool("1", "Read"), notice("n"), tool("2", "Read")], "T M T"],
         [
-            "Edit and Write break a run and keep their lines",
+            "every kind of call joins the run",
             [
                 tool("1", "Read"),
-                tool("2", "Read"),
-                tool("3", "Edit"),
-                tool("4", "Read"),
-                tool("5", "Write"),
-                tool("6", "Glob"),
-                tool("7", "Grep"),
-            ],
-            "R2 T T T R2",
-        ],
-        [
-            "a failure is never hidden in a count",
-            [tool("1", "Read"), tool("2", "Read", "error"), tool("3", "Read")],
-            "T T T",
-        ],
-        [
-            "a denied or hook-blocked call breaks a run",
-            [
-                tool("1", "Read"),
-                tool("2", "Bash", "error", { refusal: "denied" }),
-                tool("3", "Read"),
-                tool("4", "Bash", "error", { refusal: "blocked" }),
-            ],
-            "T T T T",
-        ],
-        [
-            "a non-zero Bash exit breaks a run",
-            [tool("1", "Read"), tool("2", "Bash", "done", { result: exit1 }), tool("3", "Read")],
-            "T T T",
-        ],
-        [
-            "a prompted call breaks a run",
-            [tool("1", "Read"), tool("2", "Bash", "done", { prompted: true }), tool("3", "Read")],
-            "T T T",
-        ],
-        [
-            "Task, AskUserQuestion and TodoWrite break a run",
-            [
-                tool("1", "Read"),
-                tool("2", "Task"),
-                tool("3", "Read"),
-                tool("4", "AskUserQuestion"),
-                tool("5", "Read"),
+                tool("2", "Edit"),
+                tool("3", "Write"),
+                tool("4", "Task"),
+                tool("5", "AskUserQuestion"),
                 tool("6", "TodoWrite"),
-                tool("7", "Read"),
-                tool("8", "Read"),
+                tool("7", "mcp__tola__update_task"),
+                tool("8", "Bash", "done", { prompted: true }),
             ],
-            "T T T T T T R2",
+            "R8",
+        ],
+        [
+            "a failure joins the run once something follows it",
+            [
+                tool("1", "Read"),
+                tool("2", "Read", "error"),
+                tool("3", "Bash", "error", { refusal: "denied" }),
+                tool("4", "Bash", "done", { result: exit1 }),
+                tool("5", "Read"),
+            ],
+            "R5",
+        ],
+        [
+            "the newest call keeps its own line while it failed",
+            [tool("1", "Read"), tool("2", "Read"), tool("3", "Edit", "error")],
+            "R2 T",
+        ],
+        [
+            "a non-zero Bash exit counts as failed while it is the newest",
+            [tool("1", "Read"), tool("2", "Bash", "done", { result: exit1 })],
+            "T T",
         ],
         ["a running call joins the run", [tool("1", "Read"), tool("2", "Grep", "running")], "R2"],
     ] as const)("%s", (_, items, expected) => {
@@ -168,23 +151,32 @@ describe("groupItems — run boundaries", () => {
 });
 
 describe("blankBefore", () => {
-    const units = (items: readonly ChatItem[]) => groupItems(items, false);
-    const blanks = (items: readonly ChatItem[]): string => {
-        const u = units(items);
-        return u.map((unit, i) => (blankBefore(u[i - 1], unit) ? "1" : "0")).join("");
+    const blanks = (items: readonly ChatItem[], verbose = false): string => {
+        const u = groupItems(items, verbose);
+        return u.map((unit, i) => (blankBefore(u[i - 1], unit, verbose) ? "1" : "0")).join("");
     };
 
-    test.each([
-        [
-            "consecutive tools get none",
-            [tool("1", "Bash"), tool("2", "Write"), tool("3", "Read")],
+    test("consecutive tools get none in verbose", () => {
+        expect(blanks([tool("1", "Bash"), tool("2", "Write"), tool("3", "Read")], true)).toBe(
             "000",
-        ],
-        [
-            "anything after an Edit's diff gets one",
-            [tool("1", "Edit"), tool("2", "Bash"), tool("3", "Edit"), think("t", 20_000)],
-            "0101",
-        ],
+        );
+    });
+
+    test("in verbose anything after an Edit's diff gets one", () => {
+        expect(
+            blanks(
+                [tool("1", "Edit"), tool("2", "Bash"), tool("3", "Edit"), think("t", 20_000)],
+                true,
+            ),
+        ).toBe("0101");
+    });
+
+    test("collapsed, an Edit draws no diff and gets no gap after it", () => {
+        const [edit, bash] = groupItems([tool("1", "Edit"), tool("2", "Bash")], true);
+        expect(blankBefore(edit, bash!, false)).toBe(false);
+    });
+
+    test.each([
         ["text after a tool gets one", [tool("1", "Bash"), text("m")], "01"],
         ["a tool after text gets none (text leaves its own)", [text("m"), tool("1", "Bash")], "00"],
         ["text after a user bubble gets none", [text("u", "user"), text("m")], "00"],

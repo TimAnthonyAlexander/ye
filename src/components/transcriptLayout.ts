@@ -61,9 +61,9 @@ const runUnit = (items: readonly ToolCallItem[], thoughtMs: number): RenderUnit 
               thoughtMs,
           };
 
-// Consecutive routine calls collapse into one run; model text, a long think,
-// a notice, or any call that cannot join (Edit, Write, Task, a failure, a
-// prompted call) ends it. Verbose draws every call on its own line.
+// Consecutive calls collapse into one run; model text, a long think, a notice,
+// or a failure that is still the newest item ends it. Verbose draws every call
+// on its own line.
 export const groupItems = (items: readonly ChatItem[], verbose: boolean): readonly RenderUnit[] => {
     const units: RenderUnit[] = [];
     let run: ToolCallItem[] = [];
@@ -83,7 +83,11 @@ export const groupItems = (items: readonly ChatItem[], verbose: boolean): readon
         const thought = carried;
         carried = 0;
 
-        if (!verbose && item.kind === "toolCall" && joinsRun(item.entry)) {
+        if (
+            !verbose &&
+            item.kind === "toolCall" &&
+            joinsRun(item.entry, idx === items.length - 1)
+        ) {
             run.push(item);
             runThought += thought;
             continue;
@@ -110,10 +114,14 @@ const isProse = (unit: RenderUnit): boolean => endsWithBlank(unit);
 // Blank lines go around the model's text and before a thinking line: one
 // before prose or thinking that follows a tool line (prose already leaves one
 // after itself), none between tool lines.
-export const blankBefore = (prev: RenderUnit | undefined, unit: RenderUnit): boolean =>
+export const blankBefore = (
+    prev: RenderUnit | undefined,
+    unit: RenderUnit,
+    verbose: boolean,
+): boolean =>
     prev !== undefined &&
     !endsWithBlank(prev) &&
-    (isProse(unit) || drawsDiff(prev) || (isThinking(unit) && !isThinking(prev)));
+    (isProse(unit) || (verbose && drawsDiff(prev)) || (isThinking(unit) && !isThinking(prev)));
 
 // A thinking line opens the model's next step, so it sits apart from the calls
 // above it. A short think that later folds into the following tool line stops
@@ -121,7 +129,7 @@ export const blankBefore = (prev: RenderUnit | undefined, unit: RenderUnit): boo
 const isThinking = (unit: RenderUnit): boolean =>
     unit.kind === "single" && unit.item.kind === "thinking";
 
-// An Edit draws a multi-row diff under its line; whatever follows it, even
+// In verbose an Edit draws a multi-row diff under its line; whatever follows it, even
 // another tool or thinking line, needs a gap or it reads as part of the diff.
 const drawsDiff = (unit: RenderUnit): boolean =>
     unit.kind === "single" &&

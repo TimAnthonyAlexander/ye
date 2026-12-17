@@ -181,6 +181,9 @@ export interface UiConfig {
     // On dario / dario-openai, label the session cost `≈$… API` (true, the
     // default) or hide it (false). Metered providers always show plain `$…`.
     readonly showApiEquivalentCost?: boolean;
+    // Paint the whole UI black with gray panels (true, the default). Truecolor
+    // terminals only; elsewhere Ye draws on the terminal's own background.
+    readonly blackBackground?: boolean;
 }
 
 export interface LspServerConfig {

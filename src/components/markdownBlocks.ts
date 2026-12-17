@@ -4,11 +4,15 @@ export interface Run {
     readonly text: string;
     readonly bold: boolean;
     readonly code: boolean;
+    // A list item's `-`, `*`, `+` or `1.`, drawn in a colour of its own.
+    readonly marker?: boolean;
 }
 
-// Splits text into bold (`**...**`) and inline-code (`` `...` ``) runs.
-// During streaming an unclosed `**` keeps `bold` on through end-of-buffer; the
-// next chunk re-parses cleanly when the closing marker arrives.
+const LIST_MARKER = /([ \t]*)([-*+]|\d{1,3}[.)])(?=[ \t])/y;
+
+// Splits text into bold (`**...**`), inline-code (`` `...` ``) and list-marker
+// runs. During streaming an unclosed `**` keeps `bold` on through end-of-buffer;
+// the next chunk re-parses cleanly when the closing marker arrives.
 export const parseInline = (s: string): readonly Run[] => {
     const out: Run[] = [];
     let buf = "";
@@ -21,6 +25,17 @@ export const parseInline = (s: string): readonly Run[] => {
         }
     };
     while (i < s.length) {
+        if (i === 0 || s[i - 1] === "\n") {
+            LIST_MARKER.lastIndex = i;
+            const m = LIST_MARKER.exec(s);
+            if (m !== null) {
+                buf += m[1]!;
+                flush();
+                out.push({ text: m[2]!, bold: false, code: false, marker: true });
+                i = LIST_MARKER.lastIndex;
+                continue;
+            }
+        }
         if (s[i] === "`") {
             const end = s.indexOf("`", i + 1);
             if (end > i) {

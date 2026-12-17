@@ -1,5 +1,6 @@
 import { Box, type DOMElement } from "ink";
 import type { ReactNode, Ref } from "react";
+import { theme } from "../ui/theme.ts";
 
 interface ScreenProps {
     // The frame's height: one less than the terminal. A frame of `rows` or more
@@ -30,7 +31,13 @@ export const Screen = ({ rows, pane, paneRef, children, footer, hero }: ScreenPr
         ? ({ width: hero.width, alignSelf: "center" } as const)
         : ({ alignSelf: "stretch" } as const);
     return (
-        <Box height={rows} flexDirection="column" justifyContent="flex-end" overflowY="hidden">
+        <Box
+            height={rows}
+            flexDirection="column"
+            justifyContent="flex-end"
+            overflowY="hidden"
+            backgroundColor={theme.background}
+        >
             <Box
                 ref={paneRef}
                 flexDirection="column"

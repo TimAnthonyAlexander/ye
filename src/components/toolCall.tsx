@@ -108,7 +108,9 @@ export const toolCallRows = (entry: ToolCallEntry, cols: number, verbose: boolea
     }
     const failed = entry.result !== undefined && !entry.result.ok;
     const diff =
-        entry.name === "Edit" && entry.status !== "error" ? editDiff(entry.args, verbose) : null;
+        verbose && entry.name === "Edit" && entry.status !== "error"
+            ? editDiff(entry.args, verbose)
+            : null;
     if (diff !== null && !failed) rows += diff.segments.length + (diff.hidden > 0 ? 1 : 0);
     if (!verbose && failed) rows += 1;
     if (verbose) {
@@ -299,7 +301,9 @@ export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
                     ))}
                 </Box>
             )}
-            {diff !== null && !failed && <DiffView diff={diff} width={cols} verbose={verbose} />}
+            {verbose && diff !== null && !failed && (
+                <DiffView diff={diff} width={cols} verbose={verbose} />
+            )}
             {!verbose && errorText !== null && (
                 <Box paddingLeft={2}>
                     <Text color={errorColor}>{collapsedErrorLine(errorText, cols - 2)}</Text>

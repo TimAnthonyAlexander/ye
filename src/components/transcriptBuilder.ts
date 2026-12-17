@@ -56,6 +56,8 @@ const isPlaceholderCall = (item: ChatItem): boolean =>
     item.entry.args !== null &&
     Object.keys(item.entry.args).length === 0;
 
+const STOPPED = { ok: false, error: "stopped" } as const;
+
 // Turns a pipeline event stream into chat items. The main chat and every
 // subagent transcript are built by this one class, so the two can never draw
 // the same work differently.
@@ -67,6 +69,8 @@ export class TranscriptBuilder {
     private thinking: { id: string; content: string; startedAt: number } | null = null;
     private thinkingTimer: Timer | null = null;
     private notices: NoticeState = NO_NOTICES;
+    // Calls shown as running that have had no tool.end yet.
+    private readonly open = new Set<string>();
     // The start of the newest text block.
     lastReply = "";
 
@@ -90,6 +94,27 @@ export class TranscriptBuilder {
         this.commitText();
     }
 
+    // A cancelled or failed turn sends no tool.end for its calls, so their rows
+    // would spin forever. A call still being written never ran and is dropped;
+    // one with its arguments is marked stopped.
+    stopOpenCalls(): void {
+        if (this.open.size === 0) return;
+        const open = new Set(this.open);
+        this.open.clear();
+        this.updateItems((prev) =>
+            prev.flatMap((item): ChatItem[] => {
+                if (item.kind !== "toolCall" || !open.has(item.entry.id)) return [item];
+                if (isPlaceholderCall(item)) return [];
+                return [
+                    {
+                        kind: "toolCall",
+                        entry: { ...item.entry, status: "error", result: STOPPED },
+                    },
+                ];
+            }),
+        );
+    }
+
     handle(evt: Event): void {
         switch (evt.type) {
             case "turn.start":
@@ -105,7 +130,13 @@ export class TranscriptBuilder {
                 if (evt.kind === "refusal" || evt.kind === "output_limit") {
                     // Half-streamed tool calls from a declining or cut-off
                     // reply never run; drop their placeholder rows.
-                    this.updateItems((prev) => prev.filter((it) => !isPlaceholderCall(it)));
+                    this.updateItems((prev) =>
+                        prev.filter((it) => {
+                            if (!isPlaceholderCall(it)) return true;
+                            if (it.kind === "toolCall") this.open.delete(it.entry.id);
+                            return false;
+                        }),
+                    );
                 }
                 return;
             }
@@ -129,6 +160,7 @@ export class TranscriptBuilder {
                 return;
             case "model.toolCall.starting":
                 this.finish();
+                this.open.add(evt.id);
                 this.append({
                     kind: "toolCall",
                     entry: { id: evt.id, name: evt.name, args: {}, status: "running" },
@@ -136,6 +168,7 @@ export class TranscriptBuilder {
                 return;
             case "model.toolCall": {
                 this.finish();
+                this.open.add(evt.id);
                 const entry: ToolCallEntry = {
                     id: evt.id,
                     name: evt.name,
@@ -154,6 +187,7 @@ export class TranscriptBuilder {
                 return;
             }
             case "tool.end":
+                this.open.delete(evt.id);
                 this.updateEntry(evt.id, (entry) => ({
                     ...entry,
                     status: evt.result.ok ? "done" : "error",
@@ -172,6 +206,9 @@ export class TranscriptBuilder {
                 return;
             case "turn.end": {
                 this.finish();
+                if (evt.stopReason === "user_cancel" || evt.stopReason === "error") {
+                    this.stopOpenCalls();
+                }
                 const summary = flushNotices(this.notices);
                 this.notices = NO_NOTICES;
                 if (summary.length > 0) this.addSystem(summary.join("\n"));

@@ -301,6 +301,7 @@ class BackgroundSubagentManager {
         const builder = this.builders.get(task.id);
         if (builder) {
             builder.finish();
+            builder.stopOpenCalls();
             builder.addSystem(endLine(task, status));
         }
         task.transcript.setStreaming(false);

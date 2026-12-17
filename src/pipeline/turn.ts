@@ -343,7 +343,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
             break;
         }
         yield next.value;
-        await session.appendEvent(transcriptable(next.value));
+        if (next.value.type !== "model.toolCall.starting") {
+            await session.appendEvent(transcriptable(next.value));
+        }
     }
 
     // Append assistant message to history (may have content + tool_calls).

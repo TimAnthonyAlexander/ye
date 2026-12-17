@@ -438,6 +438,16 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
     },
 
     {
+        path: "ui.blackBackground",
+        section: "ui",
+        label: "blackBackground",
+        description:
+            "Paint the UI black with gray panels (truecolor only). Takes effect on restart.",
+        spec: bool(),
+        defaultValue: true,
+    },
+
+    {
         path: "maxTurns.master",
         section: "maxTurns",
         label: "master",

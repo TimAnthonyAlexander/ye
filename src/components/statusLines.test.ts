@@ -9,8 +9,8 @@ describe("toolStatusLine", () => {
         expect(toolStatusLine("Bash", { command: "bun test\nmore" })).toBe("Running bun test");
     });
 
-    test("other tools fall back to their name", () => {
-        expect(toolStatusLine("TodoWrite", { todos: [] })).toBe("TodoWrite");
+    test("an unknown tool is called by its name", () => {
+        expect(toolStatusLine("Mystery", {})).toBe("Calling Mystery");
     });
 });
 

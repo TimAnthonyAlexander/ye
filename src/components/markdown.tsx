@@ -12,7 +12,11 @@ export const InlineMarkdown = memo(({ content }: InlineMarkdownProps) => {
     return (
         <>
             {runs.map((run, idx) => (
-                <Text key={idx} bold={run.bold} color={run.code ? theme.accent : undefined}>
+                <Text
+                    key={idx}
+                    bold={run.bold}
+                    color={run.marker ? theme.caution : run.code ? theme.accent : undefined}
+                >
                     {run.text}
                 </Text>
             ))}

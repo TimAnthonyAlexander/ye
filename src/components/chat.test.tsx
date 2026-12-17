@@ -37,12 +37,16 @@ const view = (entry: ToolCallEntry, columns: number, verbose = false): string[] 
 
 describe("Chat spacing", () => {
     test("tool lines stack tight and prose gets a blank line before it", () => {
-        const lines = chat([
-            { kind: "message", id: "u", role: "user", content: "go" },
-            tool("1", "Bash", { command: "ls" }),
-            tool("2", "Edit", { path: "/tmp/a.ts" }, { status: "error" }),
-            { kind: "message", id: "a", role: "assistant", content: "done" },
-        ]);
+        const lines = chat(
+            [
+                { kind: "message", id: "u", role: "user", content: "go" },
+                tool("1", "Bash", { command: "ls" }),
+                tool("2", "Edit", { path: "/tmp/a.ts" }, { status: "error" }),
+                { kind: "message", id: "a", role: "assistant", content: "done" },
+            ],
+            80,
+            true,
+        );
         const first = lines.findIndex((l) => l.includes("Bash · ls"));
         expect(lines[first + 1]).toContain("Edit · /tmp/a.ts");
         expect(lines[first + 2]).toBe("");
@@ -164,17 +168,21 @@ describe("Chat runs", () => {
 
     test("a finished run is one line with its thinking summed", () => {
         const lines = chat(run).filter((l) => l.length > 0 && !l.startsWith("▎"));
-        expect(lines).toEqual([
-            "✓ Read 2 files · searched 1 pattern · 7s thought · ctrl+o",
-            "✗ Edit · /x/a.ts",
-        ]);
+        expect(lines).toEqual(["+ 2 reads, 1 search · 7s thought · ctrl+o", "✗ Edit · /x/a.ts"]);
+    });
+
+    test("a failure joins the run once the model moves on", () => {
+        const lines = chat([...run, tool("5", "Edit", { path: "/x/a.ts" })]).filter(
+            (l) => l.length > 0 && !l.startsWith("▎"),
+        );
+        expect(lines).toEqual(["+ 2 reads, 1 search, 2 edits · 1 failed · 7s thought · ctrl+o"]);
     });
 
     test("Ctrl+O expands the run into its calls", () => {
         const lines = chat(run, 80, true);
         expect(lines.some((l) => l.startsWith("✓ Read · /x/a.ts"))).toBe(true);
         expect(lines.some((l) => l.startsWith("✓ Grep · foo"))).toBe(true);
-        expect(lines.some((l) => l.includes("Read 2 files"))).toBe(false);
+        expect(lines.some((l) => l.includes("2 reads"))).toBe(false);
     });
 
     test("a run in progress names the running call", () => {
@@ -199,7 +207,7 @@ describe("Chat runs", () => {
             .split("\n")
             .filter((l) => l.trim().length > 0);
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toMatch(/^. Running bun test… · Read 1 file · ran 1 shell command$/);
+        expect(lines[0]).toMatch(/^. Running bun test… · 1 read, 1 command$/);
     });
 
     test("a summary is cut to the width", () => {
@@ -256,7 +264,7 @@ describe("ToolCallView", () => {
         expect(lines[1]!.length).toBeLessThanOrEqual(60);
     });
 
-    test("an Edit shows +N −M and caps its diff with an explicit marker", () => {
+    test("an Edit shows +N −M, and its diff only in verbose", () => {
         const oldStr = Array.from({ length: 30 }, (_, i) => `old line ${i}`).join("\n");
         const newStr = Array.from({ length: 30 }, (_, i) => `new line ${i}`).join("\n");
         const entry: ToolCallEntry = {
@@ -266,9 +274,7 @@ describe("ToolCallView", () => {
             status: "done",
             result: { ok: true, value: "ok" },
         };
-        const collapsed = view(entry, 80);
-        expect(collapsed[0]).toEndWith("+30 −30");
-        expect(collapsed.at(-1)).toBe("… 40 more lines · ctrl+o");
+        expect(view(entry, 80)).toEqual(["✓ Edit · /tmp/a.ts  +30 −30"]);
         const verbose = view(entry, 80, true);
         expect(verbose.some((l) => l.includes("more lines"))).toBe(false);
         expect(verbose.filter((l) => l.startsWith("- old line")).length).toBe(30);

@@ -16,12 +16,11 @@ import { ContextPanel } from "./contextPanel.tsx";
 import { AssistantLine, MessageView, REPLY_INDENT } from "./message.tsx";
 import { Thinking } from "./thinking.tsx";
 import { ThinkingDone, ThinkingLive } from "./thinkingBlock.tsx";
-import { currentEntry, liveRunLine, runSummary } from "./runSummary.ts";
+import { currentEntry, liveRunLine, runFailures, runSummary } from "./runSummary.ts";
 import { clipLine, RunningLead, ToolCallView, type ToolCallEntry } from "./toolCall.tsx";
-import { cutEnd } from "../ui/textWidth.ts";
+import { cellWidth, cutEnd } from "../ui/textWidth.ts";
 import { formatThought } from "./toolSummary.ts";
 import { blankBefore, endsWithBlank, groupItems, type RenderUnit } from "./transcriptLayout.ts";
-import { theme } from "../ui/theme.ts";
 import { columnsOf } from "../ui/tty.ts";
 
 export { itemKey } from "./transcriptLayout.ts";
@@ -143,12 +142,13 @@ const RunView = memo(({ entries, thoughtMs }: RunViewProps) => {
         );
     }
     const thought = formatThought(thoughtMs);
-    const tail = `${thought !== null ? ` · ${thought}` : ""}${RUN_HINT}`;
-    const summary = cutEnd(runSummary(entries), Math.max(1, cols - 2 - tail.length));
+    const failures = runFailures(entries);
+    const tail = `${failures.length > 0 ? ` · ${failures}` : ""}${thought !== null ? ` · ${thought}` : ""}${RUN_HINT}`;
+    const summary = cutEnd(runSummary(entries), Math.max(1, cols - 2 - cellWidth(tail)));
     return (
         <Box>
-            <Text color={theme.success}>✓ </Text>
             <Text dimColor>
+                {"+ "}
                 {summary}
                 {tail}
             </Text>
@@ -164,7 +164,7 @@ interface RenderUnitProps {
 }
 
 const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
-    <Box flexDirection="column" marginTop={blankBefore(prev, unit) ? 1 : 0}>
+    <Box flexDirection="column" marginTop={blankBefore(prev, unit, expanded) ? 1 : 0}>
         {unit.kind === "single" ? (
             <RenderItem
                 item={unit.item}
@@ -217,7 +217,7 @@ const ChatInner = ({
     const tailRows = showStreamingText
         ? messageRows(streamingText, cols - REPLY_INDENT) + 1 + (afterTool ? 1 : 0)
         : showThinking
-          ? 2
+          ? 2 + (afterTool ? 1 : 0)
           : afterTool
             ? 1
             : 0;
@@ -289,7 +289,9 @@ const ChatInner = ({
                                 <AssistantLine content={streamingText} />
                             </Box>
                         ) : showThinking ? (
-                            <Thinking />
+                            <Box marginTop={afterTool ? 1 : 0}>
+                                <Thinking />
+                            </Box>
                         ) : (
                             afterTool && <Text> </Text>
                         ))}

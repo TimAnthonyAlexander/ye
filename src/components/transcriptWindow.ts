@@ -22,7 +22,7 @@ const itemRows = (item: ChatItem, cols: number, verbose: boolean): number => {
         case "message":
             return item.role === "user"
                 ? textRows(item.content, cols - PANEL_CHROME_COLS) + PANEL_CHROME_ROWS + 1
-                : messageRows(item.content, cols - REPLY_INDENT) + (item.footer ? 2 : 1);
+                : messageRows(item.content, cols - REPLY_INDENT) + (item.footer ? 3 : 1);
         case "system":
             return textRows(item.content, cols) + 1;
         case "toolCall":
@@ -64,7 +64,7 @@ export const unitHeight = (
         unit.kind === "run"
             ? 1 + (unit.entries.find((e) => e.status === "running")?.progress?.length ?? 0)
             : cachedItemRows(unit.item, cols, verbose);
-    return own + (blankBefore(prev, unit) ? 1 : 0);
+    return own + (blankBefore(prev, unit, verbose) ? 1 : 0);
 };
 
 export interface Scroll {

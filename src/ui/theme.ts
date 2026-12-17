@@ -14,6 +14,7 @@ export type Role =
     | "muted"
     | "text"
     | "thinking"
+    | "background"
     | "surface"
     | "surfaceRaised"
     | "selection"
@@ -47,6 +48,8 @@ const TRUECOLOR: Palette = {
     muted: "#888888",
     text: undefined,
     thinking: "magenta",
+    // Set only by the black background; otherwise the terminal's own shows.
+    background: undefined,
     // Derived from the terminal's own background once it answers; until then,
     // and when it never does, panels are an accent bar with no fill.
     surface: undefined,
@@ -78,6 +81,7 @@ const ANSI16: Palette = {
     muted: "gray",
     text: undefined,
     thinking: "magenta",
+    background: undefined,
     surface: undefined,
     surfaceRaised: undefined,
     selection: undefined,
@@ -132,4 +136,17 @@ export const applyTerminalBackground = (bg: Rgb): void => {
     active.surface = surface;
     active.surfaceRaised = surfaceRaised;
     active.selection = selection;
+};
+
+export const BLACK_BACKGROUND = "#000000";
+
+// The whole UI on black, panels a few steps of gray above it. Truecolor only,
+// like the tints: a 16-colour "black" is whatever the user's palette says.
+export const applyBlackBackground = (): boolean => {
+    if (colorDepth !== "truecolor") return false;
+    active.background = BLACK_BACKGROUND;
+    active.surface = "#1a1a1a";
+    active.surfaceRaised = "#242424";
+    active.selection = "#333333";
+    return true;
 };

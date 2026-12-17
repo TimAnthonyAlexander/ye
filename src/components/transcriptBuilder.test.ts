@@ -21,6 +21,38 @@ const toolCall = (id: string, name: string, args: unknown): Event => ({
 });
 
 describe("TranscriptBuilder", () => {
+    test("a cancelled turn drops a call still being written and stops one never run", () => {
+        const { store, feed } = build();
+        feed(
+            toolCall("t1", "Read", { path: "a.ts" }),
+            { type: "tool.end", id: "t1", name: "Read", result: { ok: true, value: "x" } } as Event,
+            toolCall("t2", "Bash", { command: "ls" }),
+            { type: "model.toolCall.starting", id: "t3", name: "Edit" } as Event,
+            { type: "turn.end", stopReason: "user_cancel" } as Event,
+        );
+        expect(store.get().items).toMatchObject([
+            { kind: "toolCall", entry: { id: "t1", status: "done" } },
+            {
+                kind: "toolCall",
+                entry: { id: "t2", status: "error", result: { ok: false, error: "stopped" } },
+            },
+        ]);
+    });
+
+    test("stopOpenCalls leaves finished calls and earlier chains alone", () => {
+        const first = build();
+        first.feed(toolCall("t1", "Bash", { command: "ls" }));
+        const second = new TranscriptBuilder(first.store, LIMITS);
+        second.stopOpenCalls();
+        expect(first.store.get().items).toMatchObject([
+            { kind: "toolCall", entry: { id: "t1", status: "running" } },
+        ]);
+        first.builder.stopOpenCalls();
+        expect(first.store.get().items).toMatchObject([
+            { kind: "toolCall", entry: { id: "t1", status: "error" } },
+        ]);
+    });
+
     test("text is committed at turn.end, not while streaming", () => {
         const { store, feed } = build();
         feed({ type: "turn.start", turnIndex: 0 }, { type: "model.text", delta: "hello" });

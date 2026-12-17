@@ -1,119 +1,112 @@
 import type { ToolCallEntry } from "./toolCall.tsx";
-import { getMcpTool } from "../mcp/manager.ts";
 import { isMcpToolName } from "../mcp/tools.ts";
 import { cellWidth, cutEnd } from "../ui/textWidth.ts";
 import { displayToolName, resultSize, summarizeArgs } from "./toolSummary.ts";
 
-// Calls a reader skims past: they look, they don't change anything. A run of
-// them collapses to one line; everything else keeps a line of its own.
-export const ROUTINE: ReadonlySet<string> = new Set([
-    "Read",
-    "Glob",
-    "Grep",
-    "Bash",
-    "BashOutput",
-    "WebSearch",
-    "WebFetch",
-    "Definition",
-    "References",
-    "SymbolSearch",
-    "Diagnostics",
-    "TaskOutput",
-]);
+// Every call joins a run unless Ctrl+O asked for one line per call. A failed
+// call is the exception while it is the newest thing in the transcript, so its
+// ✗ shows until the model moves on; after that it is a count like the rest.
+export const joinsRun = (entry: ToolCallEntry, isLast: boolean): boolean =>
+    !(isLast && failure(entry) !== null);
 
-// An MCP tool is routine only when its server marks it readOnlyHint, so an
-// update_task never hides in a count. Before the server connects (a resume)
-// nothing is known and the call keeps its own line.
-const isRoutine = (name: string): boolean =>
-    ROUTINE.has(name) ||
-    (isMcpToolName(name) && getMcpTool(name)?.annotations.readOnlyHint === true);
+type Failure = "failed" | "denied" | "blocked";
 
-// A routine call still leaves a run when hiding it in a count would hide a
-// failure (a refusal, a thrown error or a non-zero Bash exit) or a question
-// the user was asked about it.
-export const joinsRun = (entry: ToolCallEntry): boolean =>
-    isRoutine(entry.name) &&
-    entry.status !== "error" &&
-    entry.prompted !== true &&
-    resultSize(entry.name, entry.args, entry.result)?.tone !== "danger";
+// A refusal, a thrown error, or a Bash that exited non-zero.
+const failure = (entry: ToolCallEntry): Failure | null => {
+    if (entry.status === "error") return entry.refusal ?? "failed";
+    return resultSize(entry.name, entry.args, entry.result)?.tone === "danger" ? "failed" : null;
+};
 
-interface Verb {
+interface Noun {
     readonly key: string;
-    readonly phrase: (n: number) => string;
+    readonly one: string;
+    readonly many: string;
     readonly live: string;
 }
 
-const counted =
-    (verb: string, one: string, many: string = `${one}s`) =>
-    (n: number): string =>
-        `${verb} ${n} ${n === 1 ? one : many}`;
+const noun = (key: string, one: string, live: string, many = `${one}s`): Noun => ({
+    key,
+    one,
+    many,
+    live,
+});
 
-const times =
-    (phrase: string) =>
-    (n: number): string =>
-        n === 1 ? phrase : `${phrase} ${n}×`;
+const LOOKUP = noun("lookup", "lookup", "Looking up");
+const OUTPUT = noun("output", "output", "Reading output");
+const STOP = noun("stop", "stop", "Stopping");
+const MEMORY = noun("memory", "memory update", "Updating memory");
+const PLAN = noun("plan", "mode switch", "Switching mode", "mode switches");
 
-const LOOKUP: Verb = {
-    key: "lookup",
-    phrase: counted("looked up", "symbol"),
-    live: "Looking up",
-};
-const OUTPUT: Verb = { key: "output", phrase: counted("read", "output"), live: "Reading output" };
-
-const VERBS: Readonly<Record<string, Verb>> = {
-    Read: { key: "Read", phrase: counted("read", "file"), live: "Reading" },
-    Grep: { key: "Grep", phrase: counted("searched", "pattern"), live: "Searching" },
-    Glob: { key: "Glob", phrase: counted("listed", "pattern"), live: "Listing" },
-    Bash: { key: "Bash", phrase: counted("ran", "shell command"), live: "Running" },
-    WebSearch: {
-        key: "WebSearch",
-        phrase: times("searched the web"),
-        live: "Searching the web for",
-    },
-    WebFetch: { key: "WebFetch", phrase: counted("fetched", "page"), live: "Fetching" },
+const NOUNS: Readonly<Record<string, Noun>> = {
+    Read: noun("Read", "read", "Reading"),
+    Grep: noun("Grep", "search", "Searching", "searches"),
+    Glob: noun("Glob", "glob", "Listing"),
+    Bash: noun("Bash", "command", "Running"),
+    Edit: noun("Edit", "edit", "Editing"),
+    Write: noun("Write", "write", "Writing"),
+    WebSearch: noun("WebSearch", "web search", "Searching the web for", "web searches"),
+    WebFetch: noun("WebFetch", "fetch", "Fetching", "fetches"),
     Definition: LOOKUP,
     References: LOOKUP,
     SymbolSearch: LOOKUP,
-    Diagnostics: {
-        key: "Diagnostics",
-        phrase: times("checked diagnostics"),
-        live: "Checking diagnostics",
-    },
+    Diagnostics: noun("Diagnostics", "check", "Checking diagnostics"),
     BashOutput: OUTPUT,
     TaskOutput: OUTPUT,
+    Task: noun("Task", "agent", "Running agent"),
+    SendMessage: noun("SendMessage", "message", "Messaging"),
+    TodoWrite: noun("TodoWrite", "todo update", "Updating todos"),
+    AskUserQuestion: noun("AskUserQuestion", "question", "Asking"),
+    Skill: noun("Skill", "skill", "Loading skill"),
+    Monitor: noun("Monitor", "monitor", "Starting monitor"),
+    ScheduleWakeup: noun("ScheduleWakeup", "wakeup", "Scheduling wakeup"),
+    KillShell: STOP,
+    KillAgent: STOP,
+    KillMonitor: STOP,
+    TaskStop: STOP,
+    SaveMemory: MEMORY,
+    ForgetMemory: MEMORY,
+    EnterPlanMode: PLAN,
+    ExitPlanMode: PLAN,
 };
 
-// `Called tola:get_task 10×`: one count per MCP tool, under its display name.
-const mcpVerb = (name: string): Verb => {
-    const shown = displayToolName(name);
-    return { key: name, phrase: times(`called ${shown}`), live: `Calling ${shown}` };
+// `10 tola:get_task calls`: one count per MCP tool, under its display name.
+const nounFor = (name: string): Noun => {
+    const known = NOUNS[name];
+    if (known) return known;
+    const shown = isMcpToolName(name) ? displayToolName(name) : name;
+    return noun(name, `${shown} call`, `Calling ${shown}`);
 };
-
-const verbFor = (name: string): Verb | undefined =>
-    VERBS[name] ?? (isMcpToolName(name) ? mcpVerb(name) : undefined);
-
-const verbOf = (name: string): Verb => verbFor(name)!;
 
 // `Reading src/app.tsx`: one plain line for a call, for the terminal's status.
 export const toolStatusLine = (name: string, args: unknown): string => {
     const arg = summarizeArgs(name, args);
-    const verb = verbFor(name)?.live ?? name;
+    const verb = nounFor(name).live;
     return arg.length > 0 ? `${verb} ${arg}` : verb;
 };
 
-const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-// `Read 3 files · searched 2 patterns`: one count per verb, in the order each
-// verb first appeared, so the line reads in the order the work happened.
+// `1 command, 2 edits, 1 read`: one count per kind of call, in the order each
+// kind first appeared, so the line reads in the order the work happened.
 export const runSummary = (entries: readonly ToolCallEntry[]): string => {
-    const counts = new Map<string, { verb: Verb; n: number }>();
+    const counts = new Map<string, { noun: Noun; n: number }>();
     for (const entry of entries) {
-        const verb = verbOf(entry.name);
-        const seen = counts.get(verb.key);
+        const kind = nounFor(entry.name);
+        const seen = counts.get(kind.key);
         if (seen) seen.n += 1;
-        else counts.set(verb.key, { verb, n: 1 });
+        else counts.set(kind.key, { noun: kind, n: 1 });
     }
-    return capitalise([...counts.values()].map(({ verb, n }) => verb.phrase(n)).join(" · "));
+    return [...counts.values()].map(({ noun: k, n }) => count(n, k.one, k.many)).join(", ");
+};
+
+// `2 failed · 1 denied`, or empty when every call went through.
+export const runFailures = (entries: readonly ToolCallEntry[]): string => {
+    const counts = new Map<Failure, number>();
+    for (const entry of entries) {
+        const kind = failure(entry);
+        if (kind !== null) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([kind, n]) => `${n} ${kind}`).join(" · ");
 };
 
 // The call a live run line describes: the newest one still running, else the
@@ -139,7 +132,7 @@ export const liveRunLine = (
     leadWidth: number,
 ): LiveRunLine => {
     const current = currentEntry(entries);
-    const verb = verbOf(current.name).live;
+    const verb = nounFor(current.name).live;
     const arg = summarizeArgs(current.name, current.args);
     const summary = runSummary(entries);
     const room = width - leadWidth;

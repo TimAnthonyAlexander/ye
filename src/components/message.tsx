@@ -60,7 +60,11 @@ export const AssistantLine = ({
                         <MarkdownTable key={i} table={block.table} width={width} />
                     ),
                 )}
-                {footer !== undefined && <Text dimColor>{footer}</Text>}
+                {footer !== undefined && (
+                    <Box marginTop={1}>
+                        <Text dimColor>{footer}</Text>
+                    </Box>
+                )}
             </Box>
         </Box>
     );

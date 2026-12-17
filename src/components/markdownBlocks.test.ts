@@ -1,6 +1,44 @@
 import { describe, expect, test } from "bun:test";
 import { cellWidth } from "../ui/textWidth.ts";
-import { layoutTable, messageRows, splitBlocks, wrapRuns, type Table } from "./markdownBlocks.ts";
+import {
+    layoutTable,
+    messageRows,
+    parseInline,
+    splitBlocks,
+    wrapRuns,
+    type Table,
+} from "./markdownBlocks.ts";
+
+describe("parseInline list markers", () => {
+    const markers = (s: string): string[] =>
+        parseInline(s)
+            .filter((r) => r.marker === true)
+            .map((r) => r.text);
+
+    test("bullets and numbers at a line start are markers", () => {
+        expect(markers("- one\n  * two\n+ three\n12. four\n3) five")).toEqual([
+            "-",
+            "*",
+            "+",
+            "12.",
+            "3)",
+        ]);
+    });
+
+    test("the text around a marker is kept whole", () => {
+        expect(parseInline("  - **a** b")).toEqual([
+            { text: "  ", bold: false, code: false },
+            { text: "-", bold: false, code: false, marker: true },
+            { text: " ", bold: false, code: false },
+            { text: "a", bold: true, code: false },
+            { text: " b", bold: false, code: false },
+        ]);
+    });
+
+    test("dashes mid-line, rules and negative numbers are not markers", () => {
+        expect(markers("a - b\n---\n-1 apples\n**bold**")).toEqual([]);
+    });
+});
 
 const TABLE = [
     "| Phase | What | State |",

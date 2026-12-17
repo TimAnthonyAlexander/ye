@@ -15,16 +15,25 @@ const ENTER = "\x1b[?1049h\x1b[2J\x1b[H\x1b[?1000h\x1b[?1006h\x1b[>1u";
 const LEAVE = "\x1b[<u\x1b[?1006l\x1b[?1000l\x1b[?1049l";
 
 let active = false;
+let background = "";
+
+// The frame is a row shorter than the terminal, so a fill drawn by Ink leaves
+// the last row in the terminal's own colour. Setting the terminal's default
+// background (OSC 11) covers it; OSC 111 puts the user's back on the way out,
+// so $EDITOR and the shell never see ours.
+export const setScreenBackground = (hex: string): void => {
+    background = `\x1b]11;${hex}\x07`;
+};
 
 export const enterFullscreen = (): void => {
     if (active || !process.stdout.isTTY) return;
-    writeOut(ENTER);
+    writeOut(ENTER + background);
     active = true;
 };
 
 export const leaveFullscreen = (): void => {
     if (!active) return;
-    writeOut(LEAVE);
+    writeOut((background.length > 0 ? "\x1b]111\x07" : "") + LEAVE);
     active = false;
 };
 
