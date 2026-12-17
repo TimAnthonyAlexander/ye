@@ -1,0 +1,76 @@
+---
+name: browser
+description: How to drive the user's Chrome through the Playwright MCP tools (mcp__playwright__*). Load it before the first browser call of every conversation, even for a single navigate: opening a page, reading or proving what a page shows, screenshots, filling and submitting forms, clicking through a web app, drag and drop, testing a site, checking console errors.
+---
+
+# Browser
+
+You drive the user's real Chrome through the Playwright MCP extension. Every call acts on the same tab, so each call depends on the one before it.
+
+## The rules that matter most
+
+- **One call at a time.** Never put two browser calls in one batch, not even a key press and a search after it. In a batch the search runs before the key press has had its effect and reports a dialog as missing while it is open.
+- **A navigate or click result proves only the URL and title.** Before you say what a page shows, read it (snapshot, find or wait_for). Never describe a page from its title.
+- **Use refs from the latest result only.** Refs change after a navigation (`e12` becomes `f1e12`, then `f2e12`) and whenever a part of the page re-renders: opening a dropdown renumbered every element of the dialog around it. A stale ref fails or hits the wrong element.
+- **An action is done when the page shows its result.** Read the page after every action that matters, and for anything saved to a server, reload and read again.
+
+## Starting
+
+1. `browser_tabs` with `action: "list"` shows which tab you control. The controlled tab can be closed under you: the result then says `Current tab was closed`, sometimes with a hint that Chrome detached the debugger because of a frame from another extension. Navigate again. If it keeps happening, tell the user to set that extension's site access to "On click".
+2. `browser_navigate` to the URL.
+3. Wait for the page to be ready. A single-page app reports its URL before it has drawn anything: the title can still be generic ("Tola") and only become the real one ("Board · YBT · Tola") once the content is there. Use `browser_wait_for` with a text only the finished page shows (`text: "To Do"`, `time: 10`).
+
+## Reading a page
+
+- `browser_snapshot` without arguments returns the whole accessibility tree. A marketing page is several hundred elements, which costs a lot of context. Narrow it:
+  - `target: <ref>` returns one subtree, such as a form or a dialog. This is the best way to read a form before filling it.
+  - `depth: N` cuts the tree off at N levels.
+- `browser_find` with `text` (case-insensitive substring) or `regex` returns only the matching nodes with their path. Use it to locate one element and its ref. Search for the visible text you expect ("Enter a title"), not for guessed role names: a regex like `/error|invalid/` finds nothing when the message says "Enter a title.", and "no matches" then reads as "no message".
+- Navigate, click and similar calls save their snapshot to a `.yml` file under `.playwright-mcp/` instead of returning it. When the page changed, click results add a `Snapshot changes` diff. Read the diff: it often already shows whether the action worked.
+- `browser_evaluate` runs JavaScript in the page and returns JSON. Use it to pull structured state out in one call, for example the cards in every board column.
+- `browser_console_messages` with `level: "error"` lists console errors. Judge them in context: a 401 from `/api/me` while signed out is expected, and so is a 400 right after you submitted an invalid form.
+
+## Screenshots
+
+- Take one only after a snapshot or `wait_for` has confirmed the page is loaded. A screenshot taken during a navigation, or of a tab that was closed, comes back as a plain dark image. That is a failed capture, not an empty page: wait, read the page, then take it again.
+- `target: <ref>` takes a screenshot of one element, such as a column, a dialog or a card. Use it when you only need to show one part of the page.
+- `filename` must be inside the working directory or `.playwright-mcp/`. Paths elsewhere, such as `/tmp`, are refused. Leaving it out saves to `.playwright-mcp/page-<timestamp>.png`.
+- The snapshot and the screenshot can disagree on animated content: Tola's project field read `Website relaunch` (its placeholder) in the snapshot while the screenshot caught the animation showing `Spring campaign`. Quote text from the snapshot, judge looks from the screenshot.
+
+## Forms
+
+- Read the form first (`browser_snapshot` with the form's ref) to see every field, the button names and any notes such as "By continuing you accept the terms".
+- `browser_type` replaces the field's value (Playwright `fill`). `submit: true` presses Enter afterwards, which submits most single-field forms.
+- `browser_fill_form` fills several fields in one call. Its `combobox` type works only for real comboboxes and native selects.
+- Many apps build dropdowns from a button that opens a `listbox` of `option`s. Click the button, find the options, then click the option you want. For a native `<select>` use `browser_select_option`.
+- Keyboard shortcuts work through `browser_press_key`: `c` opened Tola's create panel, `Meta+Enter` submitted it, `Escape` closed it. Use the names Playwright knows (`Enter`, `Escape`, `ArrowDown`, `Meta+Enter`).
+- After submitting, check the result: the new item exists (find its text), or the form shows an error. Errors are often an `alert` role holding the message.
+- To check validation, submit the form empty or invalid and read the message.
+
+## Drag and drop
+
+`browser_drag` uses Playwright's `dragTo`, which moves the pointer in one jump. Drag libraries that wait for pointer movement, such as dnd-kit, ignore that, and the drop lands where it started: Tola announced "YBT-1 dropped in To Do". Check the outcome. When it did not move, drag by hand with `browser_run_code_unsafe`: press on the element, move a few pixels, move to the target in steps, release.
+
+    async (page) => {
+      const a = await page.getByRole('link', { name: 'YBT-1 …' }).boundingBox();
+      const b = await page.getByRole('region', { name: 'In Progress' }).boundingBox();
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 5, { steps: 5 });
+      await page.mouse.move(b.x + b.width / 2, b.y + 80, { steps: 20 });
+      await page.mouse.up();
+    }
+
+Many drag libraries announce the drop in a `status` region. Read it, then reload to confirm the server saved it.
+
+## Proving what you saw
+
+When the user asks what a page shows, or to prove you saw it, quote its visible content from a snapshot: headings, buttons, form values, messages. Add a screenshot when the look matters. Say what you did not check. Never report a page you only navigated to.
+
+## Accounts and data you create
+
+When the user asks you to sign up or create test data, use clearly fake names ("Ye Agent", "Ye Browser Test") and list everything you created in your answer (account, project, task keys) so the user can find and delete it. Read the form's terms text before you submit for the user. Passwords, 2FA codes and payment details follow the rules in the system prompt.
+
+## Leftovers
+
+The server writes snapshots, screenshots and console logs into `.playwright-mcp/` in the working directory. In a git project, mention the folder if it shows up as untracked rather than committing it.

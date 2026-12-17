@@ -1,3 +1,4 @@
+import browserSource from "./builtin/browser.SKILL.md" with { type: "text" };
 import frontendDesignSource from "./builtin/frontend-design.SKILL.md" with { type: "text" };
 import projectInitSource from "./builtin/project-init.SKILL.md" with { type: "text" };
 import { parseSkillFile } from "./parse.ts";
@@ -5,6 +6,7 @@ import type { Skill, SkillSource } from "./types.ts";
 import { SkillError } from "./types.ts";
 
 const BUILTIN_SOURCES: ReadonlyArray<{ readonly name: string; readonly text: string }> = [
+    { name: "browser", text: browserSource },
     { name: "frontend-design", text: frontendDesignSource },
     { name: "project-init", text: projectInitSource },
 ];

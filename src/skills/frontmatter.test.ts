@@ -164,6 +164,7 @@ describe("builtin skills", () => {
     test("still load, with their declared tool lists honoured", () => {
         const builtins = loadBuiltinSkills();
         expect(builtins.map((s) => s.manifest.name).sort()).toEqual([
+            "browser",
             "frontend-design",
             "project-init",
         ]);

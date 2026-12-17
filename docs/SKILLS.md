@@ -68,7 +68,7 @@ Aim for under ~500 lines. Anything longer should move to `references/some-doc.md
 
 Ye walks six tiers at session start, in increasing priority:
 
-1. **Builtin** — embedded in the binary at compile time. Today: `frontend-design` and `project-init`. Lowest priority — every other tier can shadow them by name.
+1. **Builtin** — embedded in the binary at compile time. Today: `browser`, `frontend-design` and `project-init`. Lowest priority — every other tier can shadow them by name.
 2. **Managed** — `/etc/ye/skills/<name>/SKILL.md`. For multi-user installs.
 3. **Claude user** — `~/.claude/skills/<name>/SKILL.md`. Read unconditionally so skills authored for Claude Code work in Ye without moving them.
 4. **User** — `~/.ye/skills/<name>/SKILL.md`. Personal, available across every project.
@@ -79,7 +79,7 @@ A skill is identified by its `name`. Higher tiers shadow lower tiers entirely �
 
 ### Overriding a builtin
 
-Ye ships with `frontend-design` and `project-init`. Both are opinionated defaults that reflect the maintainer's stack. To override either:
+Ye ships with `browser`, `frontend-design` and `project-init`. To override one:
 
 ```bash
 mkdir -p ~/.ye/skills/frontend-design
@@ -156,12 +156,13 @@ That description tells the model what category the skill belongs to but not when
 
 ## Bundled skills
 
-Ye ships with two:
+Ye ships with three:
 
+- **`browser`** — working rules for driving the user's Chrome through the Playwright MCP tools: one call at a time, reading pages before describing them, fresh refs, screenshots, forms, drag and drop, and proving what a page shows. The system prompt tells the model to load it before its first browser call in every conversation, since a skill fetched on demand would miss the simple "open this page" requests where those mistakes happen.
 - **`frontend-design`** — opinionated frontend stack guidance. MUI primary, Lucide icons, no Tailwind, no purple gradients, no glassmorphism, no emoji icons. Catches common LLM "vibecoded" tells before they ship.
 - **`project-init`** — opinionated project bootstrapping. Vite/React/TypeScript on Bun for frontend, Laravel for PHP backends, plain `bun init` for Node libraries. SQLite default, nginx + Ubuntu LTS for deploys.
 
-Both reflect the maintainer's stack. Both can be overridden by writing your own `~/.ye/skills/<name>/SKILL.md` with the same name. Both can be deleted from the model's surface entirely by writing an override with `disable-model-invocation: true`.
+`frontend-design` and `project-init` reflect the maintainer's stack. Each of the three can be overridden by writing your own `~/.ye/skills/<name>/SKILL.md` with the same name, and removed from the model's surface entirely by writing an override with `disable-model-invocation: true`.
 
 ## Authoring workflow
 

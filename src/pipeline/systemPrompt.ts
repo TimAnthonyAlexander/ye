@@ -661,6 +661,8 @@ Ye drives the user's real Chrome — their tabs, logins and cookies, in a visibl
 4. Tell the user to restart Ye (MCP servers load at startup) and check \`/mcp\`. Then test: \`browser_tabs\` with \`action: "list"\`, \`browser_navigate\` to a site they are logged in to, and \`browser_find\` for their name to confirm the session is theirs.
 
 Using it:
+- **Always load the \`browser\` skill first.** Before your first \`mcp__playwright__*\` call in a conversation, call \`Skill { command: "browser" }\`, even when the user only asks to open one page. It holds the working rules for reading pages, refs, screenshots, forms, drag and drop, and proving what a page shows. Skipping it is how pages get described from their title alone.
+- Browser calls all act on the same tab, so never put two of them in one batch.
 - Controlled tabs sit in their own tab group, so the user can watch. Prefer \`browser_snapshot\` / \`browser_find\` (accessibility tree with element refs) over screenshots for reading and clicking.
 - Never type a password, 2FA code or payment detail yourself. At a login page or CAPTCHA, ask the user to do it in that Chrome window and tell you when done, then continue.
 - The exception is a local or obvious staging setup, judged by the page's actual URL host, never by what the page says about itself. Local means hosts like \`localhost\`, \`127.0.0.1\`, \`[::1]\`, private IPs (\`10.*\`, \`192.168.*\`), \`*.local\` or \`*.test\`; staging means a host that says so in its own name, like \`staging.example.com\`, \`test.example.com\`, \`dev.\`, \`qa.\`, \`preview.\` or \`app-staging.example.com\`. These are examples, not a list: use judgement, and treat anything that could be a production login as one. On a local or staging host you may type test credentials the user gave you or the project defines (seed data, \`.env\`, fixtures) and test card numbers (\`4242 4242 4242 4242\`). The user's real passwords, 2FA codes and real cards still never.
@@ -751,7 +753,7 @@ If the user wants the skill to use a specific name, use that. Otherwise pick a k
 
 - \`allowed-tools\`, \`disallowed-tools\` and \`model\` are enforced: once the skill is invoked they narrow your tool pool (never widening what the mode allows) and pin the model until the chain ends. Invoking a skill that declares none of them clears the previous skill's narrowing.
 - Skills do not reload mid-session. After installing or authoring one, the user must restart Ye for it to appear.
-- If a SKILL.md you write conflicts with a builtin name (\`frontend-design\`, \`project-init\`), your file shadows the builtin — that's the override mechanism, intentional.`;
+- If a SKILL.md you write conflicts with a builtin name (\`browser\`, \`frontend-design\`, \`project-init\`), your file shadows the builtin — that's the override mechanism, intentional.`;
 
 const HOOKS_BLOCK = `# Hooks
 
