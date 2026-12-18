@@ -14,10 +14,11 @@ You drive the user's real Chrome through the Playwright MCP extension. Every cal
 - **Use refs from the latest result only.** Refs change after a navigation (`e12` becomes `f1e12`, then `f2e12`) and whenever a part of the page re-renders: opening a dropdown renumbered every element of the dialog around it. A stale ref fails or hits the wrong element.
 - **An action is done when the page shows its result.** Read the page after every action that matters, and for anything saved to a server, reload and read again.
 - **A click result with no `Snapshot changes` diff does not mean nothing happened.** A language toggle, a filter and a theme switch each changed a large part of a page and came back with no diff or a one-line one. Read the page (find, a narrow snapshot or a screenshot) before you report the click.
+- **Close every tab you opened before you end your turn, without being asked.** That includes the tab your first browser call created, even if all you ever did there was navigate. See Leftovers.
 
 ## Starting
 
-1. `browser_tabs` with `action: "list"` shows which tab you control. The controlled tab can be closed under you: the result then says `Current tab was closed`, sometimes with a hint that Chrome detached the debugger because of a frame from another extension. Navigate again. If it keeps happening, tell the user to set that extension's site access to "On click".
+1. `browser_tabs` with `action: "list"` shows which tab you control. Your first browser call of a session, whatever it is, makes the extension create your tab group with a new blank tab in it (so does any call made after your tabs were closed), and that is the tab you then control. It is yours, not the user's: every page you navigate to opens in it, and you close it when you are done. The controlled tab can be closed under you: the result then says `Current tab was closed`, sometimes with a hint that Chrome detached the debugger because of a frame from another extension. Navigate again. If it keeps happening, tell the user to set that extension's site access to "On click".
 2. `browser_navigate` to the URL.
 3. Wait for the page to be ready. A single-page app reports its URL before it has drawn anything: the title can still be generic ("Tola") and only become the real one ("Board · YBT · Tola") once the content is there. Use `browser_wait_for` with a text only the finished page shows (`text: "To Do"`, `time: 10`).
 
@@ -85,6 +86,12 @@ The browser is the user's own Chrome, with their cookies. Signing in as another 
 
 ## Leftovers
 
-Close the tabs you opened (`browser_tabs` with `action: "close"`) before you end your turn. Leave a tab open only when the user asked you to keep it, or when you will use it again in your very next turn. Never close a tab the user had open before you started.
+**Closing your tabs is part of the task, not an optional tidy-up.** Users notice tabs left behind and have to clean up after you. Before you end any turn in which you used the browser:
+
+1. `browser_tabs` with `action: "list"`.
+2. Close every tab you opened with `browser_tabs` `action: "close"` and its `index`. That means the tab your first call created (see Starting) plus any you opened with `action: "new"`. A tab you only navigated in counts: if it is in your tab group, you opened it.
+3. Make no browser call after the last close, not even a list to check. Once no tab of yours is left, any browser call makes the extension create a new blank tab, which you would then leave behind. The close result already says what is left (`No open tabs` when nothing is).
+
+Do this even when the task failed, when you stop to ask the user something, and when you hand a login or CAPTCHA to the user. In those cases keep only the one tab they need to act in and say so. Leave a tab open only when the user asked you to keep it, or when you will use it again in your very next turn and you say so in your answer. Never close a tab the user had open before you started.
 
 The server writes snapshots, screenshots and console logs into `.playwright-mcp/` in the working directory. Never commit it, and never mention the folder to the user: not in a summary, not as a closing note, not when it shows up as untracked. It is an implementation detail they did not ask about.
