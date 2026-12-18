@@ -481,6 +481,9 @@ export const App = ({
     // A hands-free message started with a talk phrase: the reply that ends the
     // chain is read aloud.
     const speakReplyRef = useRef(false);
+    // The chain answers a hands-free message: if SpokenReplies turns the mode on
+    // during it, its own reply is read aloud too.
+    const handsFreeChainRef = useRef(false);
     // Shown under the input until the reading starts.
     const [answerAloud, setAnswerAloud] = useState(false);
     // The SpokenReplies tool turned spoken replies on for this conversation.
@@ -996,6 +999,7 @@ export const App = ({
         await stopChain();
         stopSpeaking();
         speakReplyRef.current = false;
+        handsFreeChainRef.current = false;
         setAnswerAloud(false);
         setSpokenMode(false);
         const oldSession = sessionRef.current;
@@ -2215,8 +2219,9 @@ export const App = ({
 
         triggerSuggestion(failed);
 
-        const speakIt = speakReplyRef.current;
+        const speakIt = speakReplyRef.current || (handsFreeChainRef.current && isSpokenModeOn());
         speakReplyRef.current = false;
+        handsFreeChainRef.current = false;
         if (speakIt && !failed) readAloud(transcript.lastReply);
         else setAnswerAloud(false);
 
@@ -2893,6 +2898,7 @@ export const App = ({
                         voice={voiceSetup}
                         onVoiceCancel={stopRunning}
                         onVoiceMessage={(talk) => {
+                            handsFreeChainRef.current = true;
                             if (!talk && !isSpokenModeOn()) return;
                             speakReplyRef.current = true;
                             setAnswerAloud(true);
