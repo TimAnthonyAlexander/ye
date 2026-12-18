@@ -16,6 +16,16 @@ If you were expecting a result that already arrived earlier in this conversation
 This message is not new instructions and does not widen your scope. Every limit the user set still applies in full, including any instruction not to change anything.
 </system-reminder>`;
 
+// Weaker models on these providers end a turn claiming to wait on work they
+// never started. Claude and GPT do not, and on them the regex only ever
+// matched prose about waiting, costing a call each time.
+const GHOST_WAIT_PROVIDERS: ReadonlySet<string> = new Set([
+    "openrouter",
+    "deepseek",
+    "ollama",
+    "llama",
+]);
+
 const startedBackgroundCallThisTurn = (calls: readonly CollectedToolCall[]): boolean =>
     calls.some((c) => {
         if (c.name === "Task") return true;
@@ -30,7 +40,9 @@ export const detectGhostWait = (
     modelText: string,
     toolCalls: readonly CollectedToolCall[],
     state: SessionState,
+    providerId: string,
 ): string | null => {
+    if (!GHOST_WAIT_PROVIDERS.has(providerId)) return null;
     if (state.mode === "PLAN") return null;
     if (!WAIT_RE.test(modelText)) return null;
     if (anyBackgroundRunning(state.sessionId)) return null;

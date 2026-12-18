@@ -11,13 +11,14 @@ import type {
     ProviderInput,
 } from "../providers/index.ts";
 import type { SessionEvent, SessionHandle } from "../storage/index.ts";
+import type { MailboxDrain } from "../subagents/mailbox.ts";
 import type { Event } from "./events.ts";
 import { GHOST_WAIT_REMINDER } from "./ghostWait.ts";
 import { queryLoop } from "./index.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 
 class ScriptedProvider implements Provider {
-    readonly id = "mock";
+    readonly id = "openrouter";
     readonly capabilities: ProviderCapabilities = {
         promptCache: false,
         toolUse: true,
@@ -106,7 +107,11 @@ const TEXT_THEN_GLOB: readonly ProviderEvent[] = [
 const run = async (
     projectRoot: string,
     provider: Provider,
-    opts: { readonly mode?: SessionState["mode"]; readonly onEvent?: (evt: Event) => void } = {},
+    opts: {
+        readonly mode?: SessionState["mode"];
+        readonly onEvent?: (evt: Event) => void;
+        readonly mailbox?: MailboxDrain;
+    } = {},
 ): Promise<{ state: SessionState; events: readonly Event[] }> => {
     const state = makeState(projectRoot, opts.mode);
     const events: Event[] = [];
@@ -118,6 +123,7 @@ const run = async (
         userPrompt: "start working",
         signal: new AbortController().signal,
         maxTurnsOverride: 6,
+        ...(opts.mailbox ? { mailbox: opts.mailbox } : {}),
     })) {
         events.push(evt);
         opts.onEvent?.(evt);
@@ -192,6 +198,38 @@ describe("queryLoop ghost-wait suppression", () => {
         expect(events.filter((e) => e.type === "permission.prompt")).toHaveLength(1);
         expect(streamedText(events)).toContain("written");
     }, 5_000);
+
+    // The main chat's mailbox: a message typed during the nudged reply is
+    // drained at the top of the held turn, which then answers the user.
+    test("a reply to a message drained into the held turn is shown and kept", async () => {
+        let drains = 0;
+        const mailbox: MailboxDrain = {
+            drain: () => {
+                drains += 1;
+                if (drains !== 2) return [];
+                return [
+                    {
+                        id: "q1",
+                        text: "is it timezone related?",
+                        queuedAt: 0,
+                        status: "delivered",
+                        rejection: "",
+                    },
+                ];
+            },
+            hasQueued: () => false,
+            rejectQueued: () => {},
+        };
+        const { state, events } = await run(
+            workDir,
+            new ScriptedProvider([GHOST_TURN, TEXT_TURN("It isn't.")]),
+            { mailbox },
+        );
+
+        expect(streamedText(events)).toBe("Waiting for the build to finish.It isn't.");
+        expect(state.history.at(-2)?.content).toBe("is it timezone related?");
+        expect(state.history.at(-1)).toMatchObject({ role: "assistant", content: "It isn't." });
+    });
 
     test("the nudge fires at most once per prompt", async () => {
         const { state } = await run(

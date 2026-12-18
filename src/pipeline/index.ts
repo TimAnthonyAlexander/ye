@@ -141,7 +141,8 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         // Drained here, at the top, rather than after the turn that observed it:
         // a message pushed into history is only "delivered" once a turn actually
         // reads it, and only this position guarantees one follows.
-        for (const steer of input.mailbox?.drain() ?? []) {
+        const steers = input.mailbox?.drain() ?? [];
+        for (const steer of steers) {
             const steerImages =
                 steer.images && steer.images.length > 0 ? { images: steer.images } : {};
             input.state.history.push({ role: "user", content: steer.text, ...steerImages });
@@ -179,7 +180,9 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             signal,
         });
 
-        const suppress = input.state.ghostWaitSuppressNext;
+        // A turn that read a message the user sent answers that message, not
+        // the nudge, so it is never held back as a trivial ack.
+        const suppress = input.state.ghostWaitSuppressNext && steers.length === 0;
         input.state.ghostWaitSuppressNext = false;
 
         const buf: Event[] = [];

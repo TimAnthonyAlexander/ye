@@ -478,7 +478,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // The model said it is waiting but nothing is actually running. Nudge it:
     // either the work is done (report it) or verification is missing (spawn it).
     if (stopReason === "end_turn" && !state.ghostWaitFiredThisPrompt) {
-        const ghostNudge = detectGhostWait(modelText, toolCalls, state);
+        const ghostNudge = detectGhostWait(modelText, toolCalls, state, provider.id);
         if (ghostNudge !== null) {
             state.ghostWaitFiredThisPrompt = true;
             state.ghostWaitSuppressNext = true;
