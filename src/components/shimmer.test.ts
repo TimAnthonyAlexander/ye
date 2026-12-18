@@ -78,11 +78,11 @@ describe("shimmerRuns", () => {
     test("16 colours keep the three steps", () => {
         const runs = shimmerRuns(text, 2 * WAVE_STEP_MS, "ansi16", ANSI);
         expect(runs).toEqual([
-            { text: "P", color: "magenta", bold: false, dim: true },
-            { text: "o", color: "magenta", bold: false, dim: false },
-            { text: "n", color: "magentaBright", bold: true, dim: false },
-            { text: "d", color: "magenta", bold: false, dim: false },
-            { text: "ering…", color: "magenta", bold: false, dim: true },
+            { text: "P", color: "gray", bold: false, dim: true },
+            { text: "o", color: "gray", bold: false, dim: false },
+            { text: "n", color: "white", bold: true, dim: false },
+            { text: "d", color: "gray", bold: false, dim: false },
+            { text: "ering…", color: "gray", bold: false, dim: true },
         ]);
     });
 

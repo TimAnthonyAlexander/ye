@@ -47,7 +47,7 @@ const TRUECOLOR: Palette = {
     danger: "red",
     muted: "#888888",
     text: undefined,
-    thinking: "magenta",
+    thinking: "#888888",
     // Set only by the black background; otherwise the terminal's own shows.
     background: undefined,
     // Derived from the terminal's own background once it answers; until then,
@@ -64,8 +64,8 @@ const TRUECOLOR: Palette = {
     modeNormal: "#4fc3d4",
     modeAuto: "#7f9cf5",
     modePlan: "#e6c15a",
-    shimmerBase: "#8a5a96",
-    shimmerPeak: "#ffa8ff",
+    shimmerBase: "#666666",
+    shimmerPeak: "#d8d8d8",
 };
 
 // What chalk's own downsampling produced from the hex values above, except
@@ -81,7 +81,7 @@ const ANSI16: Palette = {
     danger: "red",
     muted: "gray",
     text: undefined,
-    thinking: "magenta",
+    thinking: "gray",
     background: undefined,
     surface: undefined,
     surfaceRaised: undefined,
@@ -94,8 +94,8 @@ const ANSI16: Palette = {
     modeNormal: "cyan",
     modeAuto: "blueBright",
     modePlan: "yellow",
-    shimmerBase: "magenta",
-    shimmerPeak: "magentaBright",
+    shimmerBase: "gray",
+    shimmerPeak: "white",
 };
 
 const NONE: Palette = Object.fromEntries(

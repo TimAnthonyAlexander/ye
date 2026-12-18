@@ -25,10 +25,14 @@ const EAST_ASIAN_WIDTH: ReadonlyMap<number, "N" | "Na" | "A" | "W"> = new Map([
     [0x273d, "A"], // ✽
 ]);
 
+// Braille Patterns (U+2800–U+28FF) are Neutral throughout.
+const eastAsianWidth = (cp: number): "N" | "Na" | "A" | "W" | undefined =>
+    cp >= 0x2800 && cp <= 0x28ff ? "N" : EAST_ASIAN_WIDTH.get(cp);
+
 const isOneColumn = (glyph: string): boolean => {
     const points = [...glyph];
     if (points.length !== 1) return false;
-    const width = EAST_ASIAN_WIDTH.get(glyph.codePointAt(0)!);
+    const width = eastAsianWidth(glyph.codePointAt(0)!);
     return (width === "N" || width === "Na") && !/\p{Extended_Pictographic}/u.test(glyph);
 };
 
@@ -41,9 +45,7 @@ describe("spinner FRAMES", () => {
         for (const glyph of ["·", "✽", "✳", "✨", "✢️"]) expect(isOneColumn(glyph)).toBe(false);
     });
 
-    test("cycles as a ping-pong with no repeated or snapping frame", () => {
-        const n = FRAMES.length;
-        for (let i = 0; i < n; i++) expect(FRAMES[i]).not.toBe(FRAMES[(i + 1) % n]);
-        for (let i = 1; i < n; i++) expect(FRAMES[i]).toBe(FRAMES[n - i]);
+    test("cycles with no repeated frame", () => {
+        expect(new Set(FRAMES).size).toBe(FRAMES.length);
     });
 });
