@@ -465,6 +465,14 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         defaultValue: DEFAULT_WAKE_PHRASES,
     },
     {
+        path: "voice.wakeAliases",
+        section: "voice",
+        label: "wakeAliases",
+        description:
+            "How the wake phrase was heard in your voice, separated by commas; /voice-always train sets it.",
+        spec: str(),
+    },
+    {
         path: "voice.stopPhrases",
         section: "voice",
         label: "stopPhrases",

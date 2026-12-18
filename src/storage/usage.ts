@@ -12,6 +12,7 @@ export type UsageCallKind =
     | "webFetch"
     | "suggestion"
     | "speech"
+    | "wakeAliases"
     | "goal";
 
 export interface UsageRecord {

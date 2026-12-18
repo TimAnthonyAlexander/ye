@@ -18,6 +18,7 @@ const KIND_ORDER: readonly string[] = [
     "webFetch",
     "goal",
     "speech",
+    "wakeAliases",
 ];
 
 const orderKinds = (kinds: readonly string[]): readonly string[] => {

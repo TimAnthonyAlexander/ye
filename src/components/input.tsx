@@ -977,9 +977,11 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAl
             return (
                 <>
                     <Text wrap="truncate">
-                        <Text color={theme.accent}>◉ wake test</Text>
+                        <Text color={theme.accent}>
+                            {summary.target === null ? "◉ wake test" : "◉ wake training"}
+                        </Text>
                         <Text dimColor>
-                            {` · ${summaryLine(summary)} · /voice-always test stops it`}
+                            {` · ${summaryLine(summary)} · /voice-always ${summary.target === null ? "test" : "train"} stops it`}
                         </Text>
                     </Text>
                     {summary.last !== null && (

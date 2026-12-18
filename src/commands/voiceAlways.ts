@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ConfigEdit } from "../config/edit.ts";
+import type { VoiceConfig } from "../config/types.ts";
 import { DEFAULT_VOICE_MODEL, SPEECH_MODEL, modelFor } from "../voice/catalogue.ts";
 import { configuredModel } from "../voice/index.ts";
 import { isSpeechEngineInstalled, isSpeechInstalled } from "../voice/install.ts";
@@ -14,6 +15,13 @@ import {
     wakeSettings,
 } from "../voice/wake.ts";
 import {
+    TRAIN_TRIES,
+    aliasCandidates,
+    aliasMessages,
+    mergeAliases,
+    parseKept,
+} from "../voice/wakeAliases.ts";
+import {
     WakeTest,
     activeWakeTest,
     startWakeTest,
@@ -24,7 +32,7 @@ import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./ty
 import { defaultVoiceRuntime, installIfMissing, unsupported, type VoiceRuntime } from "./voice.ts";
 
 const USAGE =
-    "/voice-always [on|off|status] · test [stop] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · clear <phrases|none|default> · talk <phrases|none|default> · speech on|off · silence <seconds> · sound on|off";
+    "/voice-always [on|off|status] · train [stop] · test [stop] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · clear <phrases|none|default> · talk <phrases|none|default> · speech on|off · silence <seconds> · sound on|off";
 const NONE = new Set(["none", "clear", "off", "-"]);
 
 const speechInstalled = (rt: VoiceRuntime): boolean => {
@@ -46,6 +54,7 @@ const statusLines = (ctx: SlashCommandContext, rt: VoiceRuntime): string => {
     return [
         `Hands-free voice ${on ? "on" : "off"}`,
         `  wake     ${voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES}`,
+        `  aliases  ${voice?.wakeAliases || "none (/voice-always train learns them from your voice)"}`,
         `  stop     ${voice?.stopPhrases || "none"}`,
         `  cancel   ${cancelPhrasesOf(voice) || "none"}${voice?.cancelPhrases === undefined ? " (follows the wake phrases)" : ""}`,
         `  clear    ${clearPhrasesOf(voice) || "none"}${voice?.clearPhrases === undefined ? " (follows the wake phrases)" : ""}`,
@@ -179,7 +188,13 @@ const shortPath = (path: string): string => {
     return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 };
 
+const handsFreeOn = (voice: VoiceConfig | undefined): boolean =>
+    voice?.always === true && voice.enabled === true;
+
+const TRAINING_RUNS = "Wake training is running; /voice-always train stops it.";
+
 const endTest = (ctx: SlashCommandContext): SlashCommandResult => {
+    if (activeWakeTest()?.target != null) return { kind: "error", message: TRAINING_RUNS };
     const test = stopWakeTest();
     if (test === null) {
         ctx.addSystemMessage("No wake test is running.");
@@ -193,10 +208,8 @@ const endTest = (ctx: SlashCommandContext): SlashCommandResult => {
 
 const startTest = (ctx: SlashCommandContext, rt: VoiceRuntime): SlashCommandResult => {
     const voice = ctx.config.voice;
-    if (voice?.always !== true || voice.enabled !== true) {
-        return { kind: "error", message: "Turn hands-free voice on first: /voice-always on" };
-    }
-    const wakeText = voice.wakePhrases ?? DEFAULT_WAKE_PHRASES;
+    if (!handsFreeOn(voice)) return { kind: "error", message: HANDS_FREE_OFF };
+    const wakeText = voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES;
     const test = new WakeTest(wakeSettings(voice), join(rt.root, "wake-test.log"), wakeText);
     startWakeTest(test);
     const wake = wakeText.split(",")[0]!.trim();
@@ -208,6 +221,115 @@ const startTest = (ctx: SlashCommandContext, rt: VoiceRuntime): SlashCommandResu
         ].join("\n"),
     );
     return { kind: "ok" };
+};
+
+const HANDS_FREE_OFF = "Turn hands-free voice on first: /voice-always on";
+
+const listOf = (texts: readonly string[]): string => texts.map((text) => `"${text}"`).join(", ");
+
+// Listens for TRAIN_TRIES tries at the wake phrase, then has the session's model
+// pick which misses to keep as aliases. `voice` is the config to train for,
+// which may not be saved yet when a new wake phrase starts it.
+const train = async (
+    ctx: SlashCommandContext,
+    rt: VoiceRuntime,
+    voice: VoiceConfig | undefined,
+): Promise<SlashCommandResult> => {
+    if (!handsFreeOn(voice)) return { kind: "error", message: HANDS_FREE_OFF };
+    const wakeText = voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES;
+    const wake = wakeText.split(",")[0]!.trim();
+    const test = new WakeTest(
+        wakeSettings(voice),
+        join(rt.root, "wake-train.log"),
+        wakeText,
+        TRAIN_TRIES,
+    );
+    startWakeTest(test);
+    ctx.addSystemMessage(
+        [
+            `Wake training: say "${wake}" ${TRAIN_TRIES} times from where you usually sit, at your normal volume, with a pause after each.`,
+            "Each one shows under the input as it is heard; nothing is sent meanwhile.",
+            "/voice-always train again stops early and uses what was heard so far.",
+        ].join("\n"),
+    );
+
+    const end = await test.done;
+    stopWakeTest(end);
+    const summary = test.finish();
+    if (end === "cancelled") {
+        ctx.addSystemMessage("Wake training cancelled. Nothing changes.");
+        return { kind: "ok" };
+    }
+    if (summary.phrases === 0) {
+        ctx.addSystemMessage("Wake training heard nothing. Nothing changes.");
+        return { kind: "ok" };
+    }
+    const candidates = aliasCandidates(test.misses(), voice?.wakeAliases);
+    const heard = `Heard ${summary.phrases}, ${summary.woke} woke as is.`;
+    if (candidates.length === 0) {
+        ctx.addSystemMessage(`Wake training done. ${heard} No new spellings to keep.`);
+        return { kind: "ok" };
+    }
+
+    ctx.addSystemMessage(
+        `${heard} Asking ${ctx.model} which of the ${candidates.length} other spellings to keep…`,
+    );
+    const log = shortPath(test.logPath);
+    let raw: string;
+    try {
+        raw = await ctx.callModel(aliasMessages(wake, candidates), "wakeAliases");
+    } catch (err) {
+        return {
+            kind: "error",
+            message: `Could not ask the model (${(err as Error).message}). Nothing changes; what was heard is in ${log}.`,
+        };
+    }
+    const kept = parseKept(raw, candidates);
+    if (kept === null) {
+        return {
+            kind: "error",
+            message: `The model's answer was not the list asked for. Nothing changes; what was heard is in ${log}.`,
+        };
+    }
+    const dropped = candidates.filter((text) => !kept.includes(text));
+    const all = mergeAliases(voice?.wakeAliases, kept);
+    if (kept.length > 0) await ctx.saveConfigEdits([{ path: "voice.wakeAliases", value: all }]);
+    ctx.addSystemMessage(
+        [
+            `Wake training done. ${heard}`,
+            kept.length > 0 ? `Kept as aliases: ${listOf(kept)}` : "Kept none of them.",
+            ...(dropped.length > 0 ? [`Dropped: ${listOf(dropped)}`] : []),
+            ...(kept.length > 0
+                ? [`All aliases: ${all}. Edit them in /config (wakeAliases).`]
+                : []),
+        ].join("\n"),
+    );
+    return { kind: "ok" };
+};
+
+const setWake = async (
+    ctx: SlashCommandContext,
+    rt: VoiceRuntime,
+    value: string,
+): Promise<SlashCommandResult> => {
+    if (value.length === 0 || NONE.has(value.toLowerCase()) || parsePhrases(value).length === 0) {
+        return await setPhrases(ctx, rt, "voice.wakePhrases", "wake", value, false);
+    }
+    // Aliases are spellings of the old phrase.
+    await ctx.saveConfigEdits([
+        { path: "voice.wakePhrases", value },
+        { path: "voice.wakeAliases", value: undefined },
+    ]);
+    ctx.addSystemMessage(`Wake phrases: ${value}`);
+    const { wakeAliases: _old, ...rest } = ctx.config.voice ?? {};
+    const voice: VoiceConfig = { ...rest, wakePhrases: value };
+    if (!handsFreeOn(voice)) {
+        ctx.addSystemMessage("Once hands-free is on, /voice-always train teaches it your voice.");
+        return { kind: "ok" };
+    }
+    // A training still running was for the old phrase.
+    stopWakeTest("cancelled")?.finish();
+    return await train(ctx, rt, voice);
 };
 
 const speechOn = async (
@@ -266,7 +388,7 @@ const speechOn = async (
 export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
     name: "voice-always",
     description: 'Hands-free voice: say a wake phrase ("hey clanker"), then your message.',
-    usage: "/voice-always [on|off|status|test|wake|stop|cancel|clear|talk|speech|silence|sound]",
+    usage: "/voice-always [on|off|status|train|test|wake|stop|cancel|clear|talk|speech|silence|sound]",
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const trimmed = args.trim();
         const verb = (trimmed.split(/\s+/)[0] ?? "").toLowerCase();
@@ -277,7 +399,7 @@ export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
             case "on":
                 return await turnOn(ctx, rt);
             case "off":
-                stopWakeTest()?.finish();
+                stopWakeTest("cancelled")?.finish();
                 return await save(
                     ctx,
                     [{ path: "voice.always", value: false }],
@@ -295,8 +417,27 @@ export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
                     return { kind: "error", message: "Usage: /voice-always test [stop]" };
                 return startTest(ctx, rt);
             }
+            case "train": {
+                const sub = value.toLowerCase();
+                const running = activeWakeTest();
+                if (running !== null && running.target === null) {
+                    return {
+                        kind: "error",
+                        message: "A wake test is running; /voice-always test ends it.",
+                    };
+                }
+                // The command that started the training reports what it kept.
+                if (sub === "stop" || (sub === "" && running !== null)) {
+                    if (stopWakeTest() === null)
+                        ctx.addSystemMessage("No wake training is running.");
+                    return { kind: "ok" };
+                }
+                if (sub !== "")
+                    return { kind: "error", message: "Usage: /voice-always train [stop]" };
+                return await train(ctx, rt, ctx.config.voice);
+            }
             case "wake":
-                return await setPhrases(ctx, rt, "voice.wakePhrases", "wake", value, false);
+                return await setWake(ctx, rt, value);
             case "stop":
                 return await setPhrases(ctx, rt, "voice.stopPhrases", "stop", value, true);
             case "cancel":

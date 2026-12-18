@@ -764,6 +764,7 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
         model?: string;
         always?: boolean;
         wakePhrases?: string;
+        wakeAliases?: string;
         stopPhrases?: string;
         cancelPhrases?: string;
         clearPhrases?: string;
@@ -784,6 +785,9 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
     }
     if (value.wakePhrases !== undefined) {
         out.wakePhrases = validateString("voice.wakePhrases", value.wakePhrases);
+    }
+    if (value.wakeAliases !== undefined) {
+        out.wakeAliases = validateString("voice.wakeAliases", value.wakeAliases);
     }
     if (value.stopPhrases !== undefined) {
         out.stopPhrases = validateString("voice.stopPhrases", value.stopPhrases);

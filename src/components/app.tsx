@@ -89,6 +89,7 @@ import {
 } from "../permissions/index.ts";
 import { createSessionState, queryLoop, type SessionState } from "../pipeline/index.ts";
 import { resetShapingFlags } from "../pipeline/state.ts";
+import { callModel } from "../commands/callModel.ts";
 import {
     anyBackgroundRunning,
     waitForAnyBackgroundCompletion,
@@ -1650,6 +1651,20 @@ export const App = ({
                 return result;
             },
             askAside,
+            callModel: async (messages, callKind) => {
+                const s = stateRef.current;
+                const p = providerRef.current;
+                if (!s || !p) throw new Error("session not ready");
+                return await callModel({
+                    provider: p,
+                    config: cfgRef.current,
+                    model: s.activeModel ?? cfgRef.current.defaultModel.model,
+                    sessionId: s.sessionId,
+                    projectId: s.projectId,
+                    messages,
+                    callKind,
+                });
+            },
         };
         const result = await dispatch(parsed, ctx);
         if (result.kind === "error") {

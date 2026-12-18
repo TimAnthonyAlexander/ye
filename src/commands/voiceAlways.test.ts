@@ -20,6 +20,7 @@ import {
     type Engine,
     type VoiceModel,
 } from "../voice/catalogue.ts";
+import type { Message } from "../providers/types.ts";
 import type { SlashCommandContext } from "./types.ts";
 import type { VoiceRuntime } from "./voice.ts";
 import { activeWakeTest, stopWakeTest } from "../voice/wakeTest.ts";
@@ -57,14 +58,25 @@ const place = (root: string, model: VoiceModel): void => {
     for (const file of model.files) writeFileSync(join(modelDir(model, root), file), "");
 };
 
-const setup = (voice: VoiceConfig | undefined, pick: string | null = null) => {
+const setup = (
+    voice: VoiceConfig | undefined,
+    pick: string | null = null,
+    answer: (messages: readonly Message[]) => string = () => '{"keep": []}',
+) => {
     const root = mkdtempSync(join(tmpdir(), "ye-voice-always-"));
     roots.push(root);
     const messages: string[] = [];
     const edits: ConfigEdit[] = [];
     const installs: string[] = [];
+    const asked: (readonly Message[])[] = [];
     const ctx = {
         config: { voice },
+        model: "claude-opus-5-5",
+        callModel: async (sent: readonly Message[], kind: string) => {
+            expect(kind).toBe("wakeAliases");
+            asked.push(sent);
+            return answer(sent);
+        },
         addSystemMessage: (text: string) => messages.push(text),
         streamOutput: () => ({ write: () => {}, close: () => {} }),
         pick: async () => pick,
@@ -89,8 +101,21 @@ const setup = (voice: VoiceConfig | undefined, pick: string | null = null) => {
         },
     };
     const run = (args: string) => buildVoiceAlwaysCommand(rt).execute(args, ctx);
-    return { root, run, messages, edits, installs };
+    return { root, run, messages, edits, installs, asked };
 };
+
+// Says each phrase as one finished phrase to the running training or test.
+const speak = (...phrases: string[]): void => {
+    const running = activeWakeTest()!;
+    const sentences: string[] = [];
+    running.frame({ sentences: [], partial: "" });
+    for (const phrase of phrases) {
+        sentences.push(phrase);
+        running.frame({ sentences: [...sentences], partial: "" });
+    }
+};
+
+const flush = () => Bun.sleep(0);
 
 describe("/voice-always", () => {
     test("turns on with an installed streaming model and says how to use it", async () => {
@@ -135,6 +160,7 @@ describe("/voice-always", () => {
         await s.run("cancel none");
         expect(s.edits).toEqual([
             { path: "voice.wakePhrases", value: "hey clanker, computer" },
+            { path: "voice.wakeAliases", value: undefined },
             { path: "voice.stopPhrases", value: "send it" },
             { path: "voice.cancelPhrases", value: "" },
         ]);
@@ -216,6 +242,97 @@ describe("/voice-always", () => {
         expect(activeWakeTest()).toBeNull();
         expect(s.messages.at(-1)).toContain("woke on 1 of 1 phrases");
         expect(readFileSync(join(s.root, "wake-test.log"), "utf8")).toContain('✓ "Hey Clanker."');
+    });
+
+    test("train asks for the misses and keeps what the model picks", async () => {
+        const s = setup({ enabled: true, always: true, wakeAliases: "Ek linker" }, null, () =>
+            JSON.stringify({ keep: [1, 3] }),
+        );
+        const done = s.run("train");
+        await flush();
+        expect(activeWakeTest()?.target).toBe(15);
+        speak(
+            ...Array<string>(9).fill("Hey Clanker."),
+            "Hey Kleinker.",
+            "Hey Kla",
+            "Hey, Klenger.",
+            "Hey Kleinker.",
+            "Ek linker.",
+            "I clean her.",
+        );
+        expect(await done).toEqual({ kind: "ok" });
+        expect(activeWakeTest()).toBeNull();
+        expect(s.asked[0]?.[1]?.content).toBe(
+            'Wake phrase: "hey clanker"\nTranscripts:\n1. Hey Kleinker\n2. Hey Kla\n3. Hey Klenger\n4. I clean her',
+        );
+        expect(s.edits).toEqual([
+            { path: "voice.wakeAliases", value: "Ek linker, Hey Kleinker, Hey Klenger" },
+        ]);
+        expect(s.messages.at(-1)).toContain('Kept as aliases: "Hey Kleinker", "Hey Klenger"');
+        expect(s.messages.at(-1)).toContain('Dropped: "Hey Kla", "I clean her"');
+    });
+
+    test("train stopped early uses what was heard so far", async () => {
+        const s = setup({ enabled: true, always: true }, null, () => '{"keep": [1]}');
+        const done = s.run("train");
+        await flush();
+        speak("Hey Kleinker.", "Hey Clanker.");
+        await s.run("train");
+        await done;
+        expect(s.edits).toEqual([{ path: "voice.wakeAliases", value: "Hey Kleinker" }]);
+    });
+
+    test("train with every try heard as is asks nothing", async () => {
+        const s = setup({ enabled: true, always: true });
+        const done = s.run("train");
+        await flush();
+        speak(...Array<string>(15).fill("Hey Clanker."));
+        await done;
+        expect(s.asked).toEqual([]);
+        expect(s.edits).toEqual([]);
+        expect(s.messages.at(-1)).toContain("No new spellings to keep");
+    });
+
+    test("a model answer that is not the list changes nothing", async () => {
+        const s = setup({ enabled: true, always: true }, null, () => "Keep the first.");
+        const done = s.run("train");
+        await flush();
+        speak("Hey Kleinker.");
+        await s.run("train stop");
+        expect((await done).kind).toBe("error");
+        expect(s.edits).toEqual([]);
+    });
+
+    test("off during training cancels it", async () => {
+        const s = setup({ enabled: true, always: true });
+        const done = s.run("train");
+        await flush();
+        speak("Hey Kleinker.");
+        await s.run("off");
+        await done;
+        expect(s.asked).toEqual([]);
+        expect(s.messages).toContain("Wake training cancelled. Nothing changes.");
+    });
+
+    test("a new wake phrase clears the aliases and trains it", async () => {
+        const s = setup({ enabled: true, always: true, wakeAliases: "Hey Kleinker" });
+        const done = s.run("wake hey claude");
+        await flush();
+        expect(s.edits).toEqual([
+            { path: "voice.wakePhrases", value: "hey claude" },
+            { path: "voice.wakeAliases", value: undefined },
+        ]);
+        speak("Hey Claude.");
+        expect(activeWakeTest()?.summary().woke).toBe(1);
+        await s.run("train stop");
+        await done;
+    });
+
+    test("a new wake phrase with hands-free off only says to train later", async () => {
+        const s = setup({ enabled: true });
+        await s.run("wake hey claude");
+        expect(activeWakeTest()).toBeNull();
+        expect(s.messages.at(-1)).toContain("/voice-always train");
     });
 
     test("off ends a running test", async () => {

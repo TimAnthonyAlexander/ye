@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { WakeMachine, parsePhrases, wakeSettings, type WakeEvent } from "./wake.ts";
+import {
+    WakeMachine,
+    checkWake,
+    parsePhrases,
+    wakeSettings,
+    withAliases,
+    type WakeEvent,
+} from "./wake.ts";
 
 const settings = (voice: Parameters<typeof wakeSettings>[0] = {}, speech = false) => ({
     ...wakeSettings(voice, speech),
@@ -323,5 +330,119 @@ describe("WakeMachine", () => {
         machine.cancelCapture();
         s.wait(3000);
         expect(s.sent()).toEqual([]);
+    });
+
+    test("a wake phrase in a phrase still open from the reply read aloud wakes it", () => {
+        const machine = new WakeMachine(settings({}, true));
+        const events: WakeEvent[] = [];
+        machine.mute(true);
+        events.push(...machine.frame({ sentences: [], partial: "and all tests pass" }, 0));
+        machine.mute(false);
+        events.push(
+            ...machine.frame({ sentences: [], partial: "and all tests pass hey clanker" }, 500),
+            ...machine.frame(
+                { sentences: ["and all tests pass hey clanker deploy it"], partial: "" },
+                1000,
+            ),
+            ...machine.tick(4000),
+        );
+        expect(events.flatMap((e) => (e.kind === "send" ? [e.text] : []))).toEqual(["deploy it"]);
+    });
+
+    test("words heard before a reset are not read again when the phrase grows", () => {
+        const machine = new WakeMachine(settings());
+        const events: WakeEvent[] = [];
+        events.push(...machine.frame({ sentences: [], partial: "hey clanker never mind" }, 0));
+        machine.cancelCapture();
+        events.push(
+            ...machine.frame({ sentences: [], partial: "hey clanker never mind then" }, 500),
+            ...machine.frame({ sentences: ["hey clanker never mind then"], partial: "" }, 1000),
+            ...machine.tick(4000),
+        );
+        expect(events.map((e) => e.kind)).toEqual(["woke", "heard"]);
+    });
+});
+
+describe("wake aliases", () => {
+    const voice = { wakeAliases: "Hey Kleinker, Ek linker, Headlinker" };
+
+    test("an alias wakes it, spelled loosely too", () => {
+        const s = new Speaker(new WakeMachine(settings(voice)));
+        s.say("Hey Kleinker deploy it").wait(3500);
+        s.say("Ek lijker run the tests").wait(3500);
+        s.say("Headlinker ship").wait(3500);
+        expect(s.sent()).toEqual(["deploy it", "run the tests", "ship"]);
+    });
+
+    test("an alias followed by stop cancels, and followed by clear the chat clears", () => {
+        const s = new Speaker(new WakeMachine(settings(voice)));
+        s.say("Hey Kleinker stop");
+        s.say("Ek linker clear the chat");
+        expect(s.kinds()).toEqual(["woke", "cancel", "woke", "clear"]);
+    });
+
+    test("an alias followed by talk to me asks for a spoken reply", () => {
+        const s = new Speaker(new WakeMachine(settings(voice, true)));
+        s.say("Hey Kleinker talk to me what changed").wait(3500);
+        const send = s.events.find((e) => e.kind === "send");
+        expect(send).toEqual({ kind: "send", text: "what changed", talk: true });
+    });
+
+    test("everyday speech does not wake it", () => {
+        const s = new Speaker(new WakeMachine(settings(voice)));
+        s.say("the linker failed again").wait(3500);
+        s.say("hey can you check the blinker").wait(3500);
+        s.say("okay that headline is fine").wait(3500);
+        expect(s.events).toEqual([]);
+    });
+});
+
+// From a real /voice-always test in a room with echo: 14 of 33 tries missed.
+describe("aliases trained on a real voice", () => {
+    const trained = settings({
+        wakeAliases:
+            "Okay Clanker, Hey Kleinker, Hi Clanker, Ek lijker, Hey Klenger, Ek linker, Headlinker, Hey K lijker, Hi Kleinker",
+    });
+    const misses = [
+        "Okay, Clanker.",
+        "Hey Kleinker.",
+        "Hi Clanker.",
+        "Ek lijker.",
+        "Hey Klenger.",
+        "Ek linker.",
+        "Headlinker.",
+        "Hey, K lijker.",
+        "Hi Kleinker.",
+        "Hey Kleinkar.",
+    ];
+
+    test("every kept miss now wakes it", () => {
+        expect(misses.filter((text) => checkWake(text, trained).hits === 0)).toEqual([]);
+    });
+
+    test("ordinary sentences still do not", () => {
+        const everyday = [
+            "okay clean up the branch",
+            "hi there",
+            "I like the linker flags",
+            "the headline is wrong",
+            "check the blinker",
+            "hey can you look at this",
+            "ok let's link her account",
+        ];
+        expect(everyday.filter((text) => checkWake(text, trained).hits > 0)).toEqual([]);
+    });
+});
+
+describe("withAliases", () => {
+    test("a phrase opening with a wake phrase gets a copy per alias", () => {
+        const wake = parsePhrases("hey clanker");
+        const aliases = parsePhrases("hey kleinker, ek linker");
+        expect(withAliases(parsePhrases("hey clanker shut up, enough"), wake, aliases)).toEqual([
+            ["hey", "clanker", "shut", "up"],
+            ["hey", "kleinker", "shut", "up"],
+            ["ek", "linker", "shut", "up"],
+            ["enough"],
+        ]);
     });
 });

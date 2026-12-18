@@ -187,6 +187,10 @@ export interface VoiceConfig {
     readonly always?: boolean;
     // Comma-separated. Default "hey clanker".
     readonly wakePhrases?: string;
+    // Comma-separated: how the recognizer heard the wake phrase in your voice,
+    // kept by /voice-always train. Each also stands in for a wake phrase at the
+    // start of a cancel, clear or talk phrase.
+    readonly wakeAliases?: string;
     // Comma-separated phrases that end a message early and send it. Unset: none.
     readonly stopPhrases?: string;
     // Comma-separated phrases that, said on their own, stop the running turn

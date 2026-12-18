@@ -28,6 +28,9 @@ type Phrase = readonly string[];
 
 export interface WakeSettings {
     readonly wake: readonly Phrase[];
+    // How the recognizer heard the wake phrase in the user's voice; matched
+    // tighter than the wake phrases (see findAlias).
+    readonly aliases: readonly Phrase[];
     // Wake phrases that also ask for the reply to be read aloud; empty while
     // spoken replies are off.
     readonly talk: readonly Phrase[];
@@ -58,18 +61,40 @@ export const parsePhrases = (text: string | undefined): readonly Phrase[] =>
         )
         .filter((phrase) => phrase.length > 0);
 
+const startsWith = (phrase: Phrase, prefix: Phrase): boolean =>
+    prefix.length <= phrase.length && prefix.every((word, i) => phrase[i] === word);
+
+// "hey kleinker stop" has to cancel like "hey clanker stop": a phrase that
+// opens with a wake phrase gets a copy opening with each alias.
+export const withAliases = (
+    phrases: readonly Phrase[],
+    wake: readonly Phrase[],
+    aliases: readonly Phrase[],
+): readonly Phrase[] =>
+    phrases.flatMap((phrase) => {
+        const prefix = wake.find((w) => startsWith(phrase, w));
+        if (prefix === undefined) return [phrase];
+        const tail = phrase.slice(prefix.length);
+        return [phrase, ...aliases.map((alias) => [...alias, ...tail])];
+    });
+
 export const wakeSettings = (voice: VoiceConfig | undefined, speech = false): WakeSettings => {
     const wakeText = voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES;
-    const wake = parsePhrases(wakeText);
+    const parsed = parsePhrases(wakeText);
+    const wake = parsed.length > 0 ? parsed : parsePhrases(DEFAULT_WAKE_PHRASES);
+    const aliases = parsePhrases(voice?.wakeAliases);
+    const aliased = (text: string): readonly Phrase[] =>
+        withAliases(parsePhrases(text), wake, aliases);
     return {
-        wake: wake.length > 0 ? wake : parsePhrases(DEFAULT_WAKE_PHRASES),
-        talk: speech ? parsePhrases(talkPhrasesOf(voice)) : [],
+        wake,
+        aliases,
+        talk: speech ? aliased(talkPhrasesOf(voice)) : [],
         stop: parsePhrases(voice?.stopPhrases),
-        cancel: parsePhrases(cancelPhrasesOf(voice)),
-        clear: parsePhrases(clearPhrasesOf(voice)),
+        cancel: aliased(cancelPhrasesOf(voice)),
+        clear: aliased(clearPhrasesOf(voice)),
         silenceMs: (voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS) * 1000,
         sound: voice?.wakeSound ?? true,
-        label: wake.length > 0 ? wakeText.split(",")[0]!.trim() : DEFAULT_WAKE_PHRASES,
+        label: parsed.length > 0 ? wakeText.split(",")[0]!.trim() : DEFAULT_WAKE_PHRASES,
     };
 };
 
@@ -128,6 +153,29 @@ const findPhrase = (
     }
     return null;
 };
+
+// An alias is a spelling the recognizer already produced, so it needs little
+// slack, and the third a wake phrase gets made "linker" pass for "ek linker"
+// and "headline" for "headlinker". Spaces are dropped, since the recognizer
+// splits and joins these words freely, and one letter in six may differ.
+const findAlias = (words: readonly string[], aliases: readonly Phrase[]): Span | null => {
+    for (let start = 0; start < words.length; start++) {
+        for (const alias of aliases) {
+            const target = alias.join("");
+            for (const size of [alias.length, alias.length - 1, alias.length + 1]) {
+                if (size < 1 || start + size > words.length) continue;
+                const heard = words.slice(start, start + size).join("");
+                if (distance(heard, target) <= Math.floor(target.length / 6)) {
+                    return { start, end: start + size };
+                }
+            }
+        }
+    }
+    return null;
+};
+
+const findWake = (words: readonly string[], settings: WakeSettings): Span | null =>
+    findPhrase(words, settings.wake) ?? findAlias(words, settings.aliases);
 
 const isWhole = (words: readonly string[], phrases: readonly Phrase[]): boolean =>
     words.length > 0 && phrases.some((phrase) => similar(words, phrase));
@@ -190,7 +238,7 @@ export const checkWake = (text: string, settings: WakeSettings): WakeCheck => {
     let hits = 0;
     let rest = words;
     for (;;) {
-        const hit = findPhrase(rest, settings.wake);
+        const hit = findWake(rest, settings);
         if (hit === null) break;
         hits += 1;
         rest = rest.slice(hit.end);
@@ -215,6 +263,8 @@ type Command = "cancel" | "clear";
 interface Capture {
     // The segment the wake phrase is in, and where in it the phrase starts and ends.
     readonly index: number;
+    // Words of that segment from before the last reset, never read as the wake phrase.
+    readonly floor: number;
     wakeStart: number;
     offset: number;
     // Once heard, a talk phrase stays: the open phrase is decoded again on
@@ -230,8 +280,15 @@ interface WakeHit extends Span {
     readonly talk: boolean;
 }
 
-const captureOf = (index: number, hit: WakeHit, now: number): Capture => ({
+const shift = <T extends Span>(span: T, by: number): T => ({
+    ...span,
+    start: span.start + by,
+    end: span.end + by,
+});
+
+const captureOf = (index: number, floor: number, hit: WakeHit, now: number): Capture => ({
     index,
+    floor,
     wakeStart: hit.start,
     offset: hit.end,
     talk: hit.talk,
@@ -249,6 +306,11 @@ const captureOf = (index: number, hit: WakeHit, now: number): Capture => ({
 export class WakeMachine {
     // Segments before this one have been looked at and are never read again.
     private base = 0;
+    // Words at the start of segment `base` that were heard before the last
+    // reset. The phrase in progress is kept, not its words so far: echo or
+    // noise can hold it open for seconds, and skipping all of it swallowed a
+    // wake phrase said right after a message or a reply read aloud.
+    private skip = 0;
     private capture: Capture | null = null;
     private sentences: readonly string[] = [];
     private partial = "";
@@ -285,13 +347,13 @@ export class WakeMachine {
         this.muted = on;
         if (!on && this.capture !== null) return;
         this.capture = null;
-        this.base = this.seen();
+        this.skipHeard();
     }
 
     // Drops what is being gathered; nothing heard so far wakes it again.
     cancelCapture(): void {
         this.capture = null;
-        this.base = this.seen();
+        this.skipHeard();
     }
 
     // Someone else had the microphone (a Space hold): the first `seen`
@@ -299,10 +361,22 @@ export class WakeMachine {
     interrupted(seen: number): void {
         this.capture = null;
         this.base = seen;
+        this.skip = 0;
     }
 
-    private seen(): number {
-        return this.sentences.length + (this.partial === "" ? 0 : 1);
+    private skipHeard(): void {
+        this.base = this.sentences.length;
+        this.skip = this.partial === "" ? 0 : tokensOf(this.partial).length;
+    }
+
+    private wordsFrom(i: number): readonly string[] {
+        const words = normsOf(tokensOf(this.segments()[i] ?? ""));
+        return i === this.base ? words.slice(this.skip) : words;
+    }
+
+    private moveBase(to: number): void {
+        this.base = to;
+        this.skip = 0;
     }
 
     private segments(): readonly string[] {
@@ -312,21 +386,22 @@ export class WakeMachine {
     private look(now: number, events: WakeEvent[]): void {
         const segments = this.segments();
         for (let i = this.base; i < segments.length; i++) {
-            const words = normsOf(tokensOf(segments[i]!));
+            const floor = i === this.base ? this.skip : 0;
+            const words = this.wordsFrom(i);
             const closed = i < this.sentences.length;
             const command = closed ? this.commandOf(words) : null;
             if (command !== null) {
                 events.push({ kind: command });
-                this.base = i + 1;
+                this.moveBase(i + 1);
                 continue;
             }
             const hit = this.wakeHit(words);
             if (hit !== null) {
-                this.capture = captureOf(i, hit, now);
+                this.capture = captureOf(i, floor, shift(hit, floor), now);
                 events.push({ kind: "woke" });
                 return;
             }
-            if (closed) this.base = i + 1;
+            if (closed) this.moveBase(i + 1);
         }
     }
 
@@ -336,7 +411,7 @@ export class WakeMachine {
     private wakeHit(words: readonly string[]): WakeHit | null {
         const talk = findPhrase(words, this.settings.talk, false);
         if (talk !== null) return { ...talk, talk: true };
-        const wake = findPhrase(words, this.settings.wake);
+        const wake = findWake(words, this.settings);
         return wake === null ? null : { ...wake, talk: false };
     }
 
@@ -346,20 +421,21 @@ export class WakeMachine {
     private listenWhileMuted(now: number, events: WakeEvent[]): void {
         const segments = this.segments();
         for (let i = this.base; i < segments.length; i++) {
-            const words = normsOf(tokensOf(segments[i]!));
+            const floor = i === this.base ? this.skip : 0;
+            const words = this.wordsFrom(i);
             if (findPhrase(words, this.settings.cancel) !== null) {
                 events.push({ kind: "cancel" });
-                this.base = this.seen();
+                this.skipHeard();
                 return;
             }
             const hit = this.wakeHit(words);
             if (hit !== null) {
                 this.muted = false;
-                this.capture = captureOf(i, hit, now);
+                this.capture = captureOf(i, floor, shift(hit, floor), now);
                 events.push({ kind: "interrupt" }, { kind: "woke" });
                 return;
             }
-            if (i < this.sentences.length) this.base = i + 1;
+            if (i < this.sentences.length) this.moveBase(i + 1);
         }
     }
 
@@ -367,7 +443,8 @@ export class WakeMachine {
         const capture = this.capture!;
         const segments = this.segments();
         const first = tokensOf(segments[capture.index] ?? "");
-        const hit = this.wakeHit(normsOf(first));
+        const found = this.wakeHit(normsOf(first).slice(capture.floor));
+        const hit = found === null ? null : shift(found, capture.floor);
         if (hit !== null) {
             capture.wakeStart = hit.start;
             capture.offset = hit.end;
@@ -451,7 +528,7 @@ export class WakeMachine {
 
     private end(text: string, talk = false): WakeEvent {
         this.capture = null;
-        this.base = this.seen();
+        this.skipHeard();
         return text.length > 0 ? { kind: "send", text, talk } : { kind: "empty" };
     }
 }

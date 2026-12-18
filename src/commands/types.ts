@@ -3,6 +3,7 @@ import type { ConfigEdit } from "../config/edit.ts";
 import type { ConfigRow } from "../config/registry.ts";
 import type { ManualCompactResult } from "../pipeline/shapers/manualCompact.ts";
 import type { Message } from "../providers/index.ts";
+import type { UsageCallKind } from "../storage/usage.ts";
 
 export type SlashCommandResult =
     | { readonly kind: "ok" }
@@ -94,6 +95,9 @@ export interface SlashCommandContext {
     // the chat, then discards both sides. Nothing reaches history or the
     // session file.
     askAside(question: string): Promise<void>;
+    // One call to the session's model with these messages and nothing of the
+    // conversation; resolves with the reply's text. Rejects when the call fails.
+    callModel(messages: readonly Message[], callKind: UsageCallKind): Promise<string>;
     // `/effort max`, held for this session only; undefined clears it.
     getSessionEffort(): ReasoningEffort | undefined;
     setSessionEffort(effort: ReasoningEffort | undefined): void;
