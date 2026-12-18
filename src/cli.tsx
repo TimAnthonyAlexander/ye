@@ -9,6 +9,7 @@ import { resolveResumeTarget, type ResumeTarget } from "./cli/resume.ts";
 import { readStdinPrompt } from "./cli/stdin.ts";
 import { writeErr, writeOut } from "./cli/write.ts";
 import { ConfigValidationError, loadConfig, type LoadResult } from "./config/index.ts";
+import { takeExitNote } from "./onboarding/exitNote.ts";
 import { runHeadless } from "./pipeline/headless.ts";
 import { resolveBudgetCap } from "./pipeline/stop.ts";
 import { getProjectId } from "./storage/index.ts";
@@ -161,6 +162,8 @@ const main = async (): Promise<void> => {
         );
         await waitUntilExit();
         leaveFullscreen();
+        const note = takeExitNote();
+        if (note !== null) writeOut(`${note}\n`);
     } catch (error) {
         // Back on the main screen first, or the error is printed on the
         // alternate screen and thrown away with it.

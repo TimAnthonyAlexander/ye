@@ -29,7 +29,7 @@ const HDR_OLLAMA_DEFAULTS_ID = "__hdr_ollama_defaults__";
 const HDR_DARIO_LIVE_ID = "__hdr_dario_live__";
 const HDR_DARIO_BUILTIN_ID = "__hdr_dario_builtin__";
 
-const DARIO_FAMILIES: Readonly<Record<string, DarioFamily>> = {
+export const DARIO_FAMILIES: Readonly<Record<string, DarioFamily>> = {
     dario: "claude",
     "dario-openai": "chatgpt",
 };
@@ -62,7 +62,7 @@ const buildOpenRouterOptions = (
     return opts;
 };
 
-const buildOllamaOptions = (tags: readonly OllamaTag[]): PickerOption[] => {
+export const buildOllamaOptions = (tags: readonly OllamaTag[]): PickerOption[] => {
     const opts: PickerOption[] = [];
     const staticIds = new Set(listModels("ollama").map((m) => m.id));
     if (tags.length > 0) {
@@ -92,7 +92,7 @@ const sameModel = (discoveredId: string, builtinId: string): boolean =>
     (discoveredId.startsWith(`${builtinId}-`) &&
         /^\d{8}$/.test(discoveredId.slice(builtinId.length + 1)));
 
-const buildDarioOptions = (
+export const buildDarioOptions = (
     providerId: string,
     discovered: readonly string[] | null,
 ): PickerOption[] => {

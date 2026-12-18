@@ -87,8 +87,9 @@ const formatSize = (bytes: number): string => {
 export const fetchOllamaTags = async (
     baseUrl: string,
     headers: Record<string, string>,
+    signal?: AbortSignal,
 ): Promise<readonly OllamaTag[]> => {
-    const res = await fetch(`${baseUrl}/api/tags`, { headers });
+    const res = await fetch(`${baseUrl}/api/tags`, { headers, ...(signal ? { signal } : {}) });
     if (!res.ok) {
         throw new Error(`Ollama /api/tags HTTP ${res.status}`);
     }

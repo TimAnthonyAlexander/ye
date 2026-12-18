@@ -90,6 +90,9 @@ import {
 import { createSessionState, queryLoop, type SessionState } from "../pipeline/index.ts";
 import { resetShapingFlags } from "../pipeline/state.ts";
 import { callModel } from "../commands/callModel.ts";
+import { setExitNote } from "../onboarding/exitNote.ts";
+import { needsWelcome, runWelcome, type WelcomeSurface } from "../onboarding/welcome.ts";
+import { WelcomeScreen, welcomeFit, type WelcomeLine } from "./welcome.tsx";
 import {
     anyBackgroundRunning,
     waitForAnyBackgroundCompletion,
@@ -267,6 +270,14 @@ interface PendingUserQuestion {
 interface PendingPicker {
     readonly payload: PickerPayload;
     readonly respond: (id: string | null) => void;
+    // The welcome's own lists: one line a row.
+    readonly compact?: boolean;
+}
+
+interface WelcomeView {
+    readonly steps: readonly string[];
+    readonly current: number;
+    readonly lines: readonly WelcomeLine[];
 }
 
 interface PendingKeyPrompt {
@@ -434,6 +445,7 @@ export const App = ({
     const [lspOffer, setLspOffer] = useState<InstallOffer | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [bootError, setBootError] = useState<string | null>(null);
+    const [welcome, setWelcome] = useState<WelcomeView | null>(null);
     const [currentInput, setCurrentInput] = useState("");
     const [currentCursor, setCurrentCursor] = useState(0);
     const [fileIndex, setFileIndex] = useState<readonly IndexEntry[]>([]);
@@ -1368,16 +1380,38 @@ export const App = ({
         await saveConfig(nextCfg);
     };
 
-    const pick = (payload: PickerPayload): Promise<string | null> => {
+    const pick = (payload: PickerPayload, compact = false): Promise<string | null> => {
         return new Promise<string | null>((resolve) => {
             setPendingPicker({
                 payload,
+                compact,
                 respond: (id) => {
                     setPendingPicker(null);
                     resolve(id);
                 },
             });
         });
+    };
+
+    const addWelcomeLines = (text: string, tone: WelcomeLine["tone"]): void => {
+        const added = text
+            .split("\n")
+            .filter((line) => line.trim().length > 0)
+            .map((line) => ({ text: line, tone }));
+        setWelcome((w) => (w === null ? w : { ...w, lines: [...w.lines, ...added] }));
+    };
+
+    const welcomeSurface: WelcomeSurface = {
+        pick: (payload) => pick(payload, true),
+        pickDetailed: (payload) => pick(payload),
+        askSecret: (title, description) => askForKey({ title, description }),
+        askText: (title, description, initial) =>
+            askForKey({ title, description, plain: true, ...(initial ? { initial } : {}) }),
+        steps: (steps, current) => setWelcome((w) => (w === null ? w : { ...w, steps, current })),
+        say: (text, tone = "plain") => addWelcomeLines(text, tone),
+        clearLines: () => setWelcome((w) => (w === null ? w : { ...w, lines: [] })),
+        streamOutput: () => ({ write: (line) => addWelcomeLines(line, "plain"), close: () => {} }),
+        suspendTty,
     };
 
     const editConfig = (rows: readonly ConfigRow[]): Promise<readonly ConfigEdit[] | null> => {
@@ -1797,6 +1831,25 @@ export const App = ({
         let cancelled = false;
         (async () => {
             try {
+                // A run with --provider or --model keeps the plain key prompt:
+                // the flags already say which provider, and nothing is saved.
+                if (persistedModel == null && needsWelcome(cfgRef.current)) {
+                    setWelcome({ steps: ["Provider"], current: 0, lines: [] });
+                    const chosen = await runWelcome(welcomeSurface, cfgRef.current);
+                    if (cancelled) return;
+                    if (chosen === null) {
+                        setExitNote(
+                            "Ye needs a provider to start. Run ye again to choose one, or set an API key such as OPENROUTER_API_KEY.",
+                        );
+                        exit();
+                        return;
+                    }
+                    await saveConfigEdits(chosen.edits);
+                    if (cancelled) return;
+                    setProviderId(chosen.providerId);
+                    setModelState(chosen.model);
+                    setWelcome(null);
+                }
                 const built = await tryBuildProvider({
                     cfg: cfgRef.current,
                     providerId: cfgRef.current.defaultProvider,
@@ -2667,6 +2720,36 @@ export const App = ({
             <Box flexDirection="column" paddingX={1}>
                 <Text color={theme.danger}>Failed to start: {bootError}</Text>
             </Box>
+        );
+    }
+
+    if (welcome !== null) {
+        return (
+            <WelcomeScreen
+                rows={termRows}
+                width={heroWidth(termCols)}
+                steps={welcome.steps}
+                current={welcome.current}
+                lines={welcome.lines}
+            >
+                {pendingPicker ? (
+                    <Picker
+                        payload={pendingPicker.payload}
+                        onRespond={pendingPicker.respond}
+                        compact={pendingPicker.compact === true}
+                        maxVisible={welcomeFit(termRows).listRows}
+                    />
+                ) : pendingKeyPrompt ? (
+                    <KeyPrompt
+                        payload={pendingKeyPrompt.payload}
+                        onRespond={pendingKeyPrompt.respond}
+                    />
+                ) : (
+                    <Box marginBottom={1}>
+                        <Text dimColor>One moment…</Text>
+                    </Box>
+                )}
+            </WelcomeScreen>
         );
     }
 

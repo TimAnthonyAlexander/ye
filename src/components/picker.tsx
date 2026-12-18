@@ -31,6 +31,10 @@ export interface PickerPayload {
 interface PickerProps {
     readonly payload: PickerPayload;
     readonly onRespond: (id: string | null) => void;
+    // One line a row, the description beside the label in an aligned column,
+    // no ids and no filter line until something is typed. The welcome screen.
+    readonly compact?: boolean;
+    readonly maxVisible?: number;
 }
 
 const isSelectable = (opt: PickerOption): boolean => opt.kind !== "header";
@@ -86,7 +90,12 @@ const initialActiveIndex = (payload: PickerPayload): number => {
     return 0;
 };
 
-export const Picker = ({ payload, onRespond }: PickerProps) => {
+export const Picker = ({
+    payload,
+    onRespond,
+    compact = false,
+    maxVisible = MAX_VISIBLE,
+}: PickerProps) => {
     const [query, setQuery] = useState("");
     const [active, setActive] = useState(() => initialActiveIndex(payload));
 
@@ -104,7 +113,7 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
     // ref isn't read by anything React tracks.
     const lastWindowStart = useRef(0);
     let windowStart = lastWindowStart.current;
-    if (filtered.length <= MAX_VISIBLE) {
+    if (filtered.length <= maxVisible) {
         windowStart = 0;
     } else {
         // A header directly above the cursor scrolls in with it; left out, the
@@ -112,13 +121,13 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
         let top = safeActive;
         while (top > 0 && !isSelectable(filtered[top - 1] as PickerOption)) top--;
         if (top < windowStart) windowStart = top;
-        if (safeActive >= windowStart + MAX_VISIBLE) {
-            windowStart = safeActive - MAX_VISIBLE + 1;
+        if (safeActive >= windowStart + maxVisible) {
+            windowStart = safeActive - maxVisible + 1;
         }
-        windowStart = Math.max(0, Math.min(windowStart, filtered.length - MAX_VISIBLE));
+        windowStart = Math.max(0, Math.min(windowStart, filtered.length - maxVisible));
     }
     lastWindowStart.current = windowStart;
-    const windowEnd = Math.min(filtered.length, windowStart + MAX_VISIBLE);
+    const windowEnd = Math.min(filtered.length, windowStart + maxVisible);
     const windowed = filtered.slice(windowStart, windowEnd);
     const itemsBefore = windowStart;
     const itemsAfter = filtered.length - windowEnd;
@@ -170,6 +179,60 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
             setActive(0);
         }
     });
+
+    if (compact) {
+        const labelWidth = Math.max(
+            0,
+            ...payload.options.filter(isSelectable).map((o) => o.label.length),
+        );
+        return (
+            <Panel bar={theme.accent} raised marginBottom={1}>
+                <Text bold>{payload.title}</Text>
+                {query.length > 0 && (
+                    <Box marginTop={1}>
+                        <Text>
+                            {query}
+                            <Text inverse> </Text>
+                        </Text>
+                    </Box>
+                )}
+                <Box marginTop={1} flexDirection="column">
+                    {filtered.length === 0 && <Text dimColor>no matches</Text>}
+                    {itemsBefore > 0 && <Text dimColor>{`  ↑ ${itemsBefore} more`}</Text>}
+                    {windowed.map((opt, idxInWindow) => {
+                        if (opt.kind === "header") {
+                            return (
+                                <Box key={opt.id} marginTop={idxInWindow === 0 ? 0 : 1}>
+                                    <Text dimColor>{`  ${opt.label}`}</Text>
+                                </Box>
+                            );
+                        }
+                        const isActive = windowStart + idxInWindow === safeActive;
+                        return (
+                            <SelectRow key={opt.id} active={isActive}>
+                                <Text wrap="truncate-end">
+                                    <Text bold={isActive}>{opt.label.padEnd(labelWidth)}</Text>
+                                    {opt.description && (
+                                        <Text dimColor>{`   ${opt.description}`}</Text>
+                                    )}
+                                </Text>
+                            </SelectRow>
+                        );
+                    })}
+                    {itemsAfter > 0 && <Text dimColor>{`  ↓ ${itemsAfter} more`}</Text>}
+                </Box>
+                <Box marginTop={1}>
+                    <KeyHints
+                        hints={[
+                            ["↑↓", "move"],
+                            ["enter", "choose"],
+                            ["esc", "back"],
+                        ]}
+                    />
+                </Box>
+            </Panel>
+        );
+    }
 
     return (
         <Panel bar={theme.accent} raised marginBottom={1}>
