@@ -23,26 +23,35 @@ export const SlashPicker = ({ matches, activeIndex }: SlashPickerProps) => {
     const end = Math.min(matches.length, start + MAX_VISIBLE);
     const above = start;
     const below = matches.length - end;
+    const visible = matches.slice(start, end);
+    const nameWidth = Math.max(...visible.map((cmd) => cmd.name.length + 1));
 
     return (
         <Box flexDirection="column" marginBottom={1}>
             {above > 0 && <Text dimColor>↑ {above} more</Text>}
-            {matches.slice(start, end).map((cmd, i) => {
+            {visible.map((cmd, i) => {
                 const isActive = start + i === safeActive;
                 return (
                     <Box key={cmd.name}>
-                        <Text color={isActive ? theme.accent : undefined}>
-                            {isActive ? "▸ " : "  "}
+                        <Box flexShrink={0}>
+                            <Text color={isActive ? theme.accent : undefined}>
+                                {isActive ? "▸ " : "  "}
+                            </Text>
+                            <Text color={theme.accent} bold={isActive}>
+                                {`/${cmd.name}`.padEnd(nameWidth)}
+                            </Text>
+                        </Box>
+                        <Text dimColor wrap="truncate-end">
+                            {" · "}
+                            {cmd.description.split("\n")[0]}
                         </Text>
-                        <Text color={theme.accent} bold={isActive}>
-                            /{cmd.name}
-                        </Text>
-                        <Text dimColor> · {cmd.description}</Text>
                     </Box>
                 );
             })}
             {below > 0 && <Text dimColor>↓ {below} more</Text>}
-            <Text dimColor>↑↓ move · Enter run · Tab complete · Esc dismiss</Text>
+            <Text dimColor wrap="truncate-end">
+                ↑↓ move · Enter run · Tab complete · Esc dismiss
+            </Text>
         </Box>
     );
 };
