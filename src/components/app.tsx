@@ -161,6 +161,12 @@ import { ChatInput, type ChatInputHandle } from "./input.tsx";
 import { resolveVoice } from "../voice/index.ts";
 import { isSpeaking, speak, stopSpeaking } from "../voice/speak.ts";
 import { spokenReply } from "../voice/spokenReply.ts";
+import {
+    isSpokenModeOn,
+    onSpokenModeChange,
+    setSpokenMode,
+    setSpokenModeAvailable,
+} from "../voice/spokenMode.ts";
 import { runBangCommand } from "./bangCommand.ts";
 import { runEventHooks } from "../hooks/index.ts";
 import { destroyBackgroundManager, getBackgroundManager } from "../tools/bash/background.ts";
@@ -477,6 +483,11 @@ export const App = ({
     const speakReplyRef = useRef(false);
     // Shown under the input until the reading starts.
     const [answerAloud, setAnswerAloud] = useState(false);
+    // The SpokenReplies tool turned spoken replies on for this conversation.
+    const spokenMode = useSyncExternalStore(onSpokenModeChange, isSpokenModeOn);
+    useEffect(() => {
+        setSpokenModeAvailable(voiceSetup?.always != null && voiceSetup.speech !== null);
+    }, [voiceSetup]);
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -986,6 +997,7 @@ export const App = ({
         stopSpeaking();
         speakReplyRef.current = false;
         setAnswerAloud(false);
+        setSpokenMode(false);
         const oldSession = sessionRef.current;
         const newSession = await openSession(state.projectId);
         sessionRef.current = newSession;
@@ -2880,11 +2892,13 @@ export const App = ({
                         onClipboardPaste={pasteClipboardImage}
                         voice={voiceSetup}
                         onVoiceCancel={stopRunning}
-                        onVoiceTalk={() => {
+                        onVoiceMessage={(talk) => {
+                            if (!talk && !isSpokenModeOn()) return;
                             speakReplyRef.current = true;
                             setAnswerAloud(true);
                         }}
                         answerAloud={answerAloud}
+                        alwaysAloud={spokenMode}
                         {...(showHome
                             ? {
                                   width: heroWidth(termCols),

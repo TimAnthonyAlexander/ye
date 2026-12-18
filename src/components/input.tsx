@@ -183,11 +183,13 @@ interface ChatInputProps {
     readonly voice?: VoiceSetup | null;
     // A cancel phrase was heard (/voice-always): stop what is running.
     readonly onVoiceCancel?: () => void;
-    // A message started with a talk phrase is about to be sent: read the
-    // reply to it aloud.
-    readonly onVoiceTalk?: () => void;
+    // A hands-free message is about to be sent; `talk` when it started with
+    // the talk phrase.
+    readonly onVoiceMessage?: (talk: boolean) => void;
     // The running chain's reply will be read aloud.
     readonly answerAloud?: boolean;
+    // Spoken-replies mode is on: every hands-free message is answered aloud.
+    readonly alwaysAloud?: boolean;
 }
 
 export interface ChatInputHandle {
@@ -257,8 +259,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         footer,
         voice,
         onVoiceCancel,
-        onVoiceTalk,
+        onVoiceMessage,
         answerAloud,
+        alwaysAloud,
     },
     ref,
 ) {
@@ -482,7 +485,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         send: (heard, talk) => {
             const text = applyReplacements(heard, voice?.replacements ?? []);
             const draft = valueRef.current.trimEnd();
-            if (talk) onVoiceTalk?.();
+            onVoiceMessage?.(talk);
             onSubmit(
                 draft.length > 0
                     ? `${draft} ${text}`
@@ -873,7 +876,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                       bang ? theme.warning : undefined,
                   )}
             {voiceHold.status.kind === "idle"
-                ? renderAlwaysStatus(voiceAlways.status, answerAloud === true)
+                ? renderAlwaysStatus(voiceAlways.status, answerAloud === true, alwaysAloud === true)
                 : renderVoiceStatus(voiceHold.status)}
             {footer !== undefined && <Box marginTop={1}>{footer}</Box>}
         </Panel>
@@ -920,7 +923,7 @@ const renderVoiceStatus = (status: VoiceStatus) => {
 
 const ALOUD = "◉ answers aloud";
 
-const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean) => {
+const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAloud: boolean) => {
     switch (status.kind) {
         case "off":
             return null;
@@ -933,14 +936,19 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean) => {
                     >{` when the reply is done · say "${status.phrase}" to talk`}</Text>
                 </Text>
             ) : (
-                <Text dimColor wrap="truncate">{`◦ say "${status.phrase}" to talk`}</Text>
+                <Text wrap="truncate">
+                    <Text dimColor>{`◦ say "${status.phrase}" to talk`}</Text>
+                    {alwaysAloud && <Text color={theme.accent}> · replies read aloud</Text>}
+                </Text>
             );
         case "capturing":
             return (
                 <>
                     <Text wrap="truncate">
                         <Text color={theme.danger}>● listening</Text>
-                        {status.talk && <Text color={theme.accent}>{`  ${ALOUD}`}</Text>}
+                        {(status.talk || alwaysAloud) && (
+                            <Text color={theme.accent}>{`  ${ALOUD}`}</Text>
+                        )}
                         <Text dimColor>
                             {` · sends after ${status.silenceSeconds}s of silence · Esc cancels`}
                         </Text>

@@ -20,6 +20,8 @@ import { SaveMemoryTool } from "./saveMemory/index.ts";
 import { ScheduleWakeupTool } from "./scheduleWakeup/index.ts";
 import { SendMessageTool } from "./sendMessage/index.ts";
 import { SkillTool } from "./skill/index.ts";
+import { SpokenRepliesTool } from "./spokenReplies/index.ts";
+import { spokenModeAvailable } from "../voice/spokenMode.ts";
 import { TaskOutputTool } from "./taskOutput/index.ts";
 import { TaskStopTool } from "./taskStop/index.ts";
 import { TaskTool } from "./task/index.ts";
@@ -58,6 +60,7 @@ const TOOLS: readonly Tool[] = [
     ForgetMemoryTool,
     KillShellTool,
     ScheduleWakeupTool,
+    SpokenRepliesTool,
 ];
 
 // Executable but never advertised: reached only through resolveToolAlias, for a
@@ -78,8 +81,13 @@ export const getTool = (name: string): Tool | undefined =>
 // The navigation tools are only useful with a configured language server; with
 // none, they are dropped so the model never spends a turn calling them. MCP
 // tools follow the built-ins, in the order their servers connected.
+// SpokenReplies only while hands-free voice can speak: anywhere else it would
+// switch on something that never happens.
 export const listTools = (): readonly Tool[] => {
-    const builtins = lspToolsAvailable() ? TOOLS : TOOLS_WITHOUT_LSP;
+    const withLsp = lspToolsAvailable() ? TOOLS : TOOLS_WITHOUT_LSP;
+    const builtins = spokenModeAvailable()
+        ? withLsp
+        : withLsp.filter((t) => t.name !== SpokenRepliesTool.name);
     const mcp = mcpTools();
     return mcp.length > 0 ? [...builtins, ...mcp] : builtins;
 };
