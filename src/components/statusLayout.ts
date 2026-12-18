@@ -15,8 +15,6 @@ export interface StatusPart {
     // Higher survives longer. Ties shorten and drop later-in-the-list first.
     readonly priority: number;
     readonly must?: boolean;
-    // Which line the part sits on when the bar needs two.
-    readonly row: 0 | 1;
     readonly full: Line;
     // null: the part has no short form, so shortening it drops it (a `must`
     // part with no short form is left whole).
@@ -76,25 +74,6 @@ export const fitLine = (parts: readonly StatusPart[], width: number): Line => {
     return assemble(parts, forms);
 };
 
-// One line when everything fits whole; otherwise two (each part on its `row`),
-// each shortened on its own. S9 (choosing one or two lines more cleverly) is
-// deferred.
-export const layoutStatus = (parts: readonly StatusPart[], width: number): readonly Line[] => {
-    const single = assemble(
-        parts,
-        parts.map(() => "full"),
-    );
-    if (lineWidth(single) <= width) return [single];
-    return [0, 1]
-        .map((row) =>
-            fitLine(
-                parts.filter((p) => p.row === row),
-                width,
-            ),
-        )
-        .filter((line) => line.length > 0);
-};
-
 export const formatPct = (pct: number): string => {
     if (pct < 1) return "0%";
     return `${Math.round(pct)}%`;
@@ -105,11 +84,6 @@ export const usageRole = (pct: number): Role => {
     if (pct < 75) return "warning";
     if (pct < 90) return "caution";
     return "danger";
-};
-
-export const bar = (pct: number, cells: number): string => {
-    const filled = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
-    return "▓".repeat(filled) + "░".repeat(cells - filled);
 };
 
 export const formatUsd = (n: number): string => {
@@ -221,35 +195,38 @@ export const MODE_ROLE: Readonly<Record<PermissionMode, Role>> = {
     PLAN: "modePlan",
 };
 
-export interface StatusInput {
+// The last row of the composer: what the prompt is sent with on the left, what
+// is going on in the conversation on the right.
+export interface ComposerInput {
     readonly mode: PermissionMode;
     readonly providerId: string;
     readonly modelLabel: string;
     // Percent of the compaction trigger, as /context reports it. Null before
     // the context window is known.
     readonly contextPct: number | null;
-    readonly costUsd: number | null;
-    // True on a subscription: the cost is what the API would have charged.
-    readonly costIsApiEquivalent: boolean;
-    readonly branch: string | null;
-    readonly dirty: boolean;
-    readonly cwd: string;
     readonly streaming: boolean;
     readonly queuedCount: number;
     readonly bgTaskCount: number;
     readonly monitorCount: number;
     // How long the active /goal has run, already formatted; null without one.
     readonly goalAge: string | null;
-    readonly update: { readonly current: string; readonly latest: string } | null;
 }
 
-export const buildStatusParts = (s: StatusInput): readonly StatusPart[] => {
-    const parts: StatusPart[] = [
+export interface ComposerLine {
+    readonly left: Line;
+    readonly right: Line;
+}
+
+const GAP = 2;
+
+export const composerParts = (
+    s: ComposerInput,
+): { readonly left: readonly StatusPart[]; readonly right: readonly StatusPart[] } => {
+    const left: StatusPart[] = [
         {
             id: "mode",
             priority: 100,
             must: true,
-            row: 0,
             full: [{ text: s.mode, role: MODE_ROLE[s.mode], bold: true }],
             short: [{ text: s.mode[0] ?? "", role: MODE_ROLE[s.mode], bold: true }],
         },
@@ -257,21 +234,57 @@ export const buildStatusParts = (s: StatusInput): readonly StatusPart[] => {
             id: "model",
             priority: 100,
             must: true,
-            row: 0,
             full: [{ text: displayModel(s.modelLabel) }, { text: ` · ${s.providerId}`, dim: true }],
             short: [{ text: shortModel(s.modelLabel) }],
         },
     ];
+    const right: StatusPart[] = [];
+    if (s.streaming) {
+        right.push({
+            id: "working",
+            priority: 20,
+            full: [{ text: "✢ working", role: "thinking" }],
+            short: [{ text: "✢", role: "thinking" }],
+        });
+    }
+    if (s.goalAge !== null) {
+        right.push({
+            id: "goal",
+            priority: 75,
+            full: [{ text: `◎ goal ${s.goalAge}`, role: "accent" }],
+            short: [{ text: "◎", role: "accent" }],
+        });
+    }
+    if (s.queuedCount > 0) {
+        right.push({
+            id: "queued",
+            priority: 70,
+            full: [{ text: `+${s.queuedCount} queued`, role: "accent" }],
+            short: [{ text: `+${s.queuedCount}`, role: "accent" }],
+        });
+    }
+    if (s.bgTaskCount > 0) {
+        right.push({
+            id: "bg",
+            priority: 30,
+            full: [{ text: `${s.bgTaskCount} bg`, dim: true }],
+            short: null,
+        });
+    }
+    if (s.monitorCount > 0) {
+        right.push({
+            id: "monitors",
+            priority: 30,
+            full: [{ text: `${s.monitorCount} mon`, dim: true }],
+            short: null,
+        });
+    }
     if (s.contextPct !== null) {
         const role = usageRole(s.contextPct);
         const pct = formatPct(s.contextPct);
-        parts.push({
+        right.push({
             id: "context",
             priority: 80,
-            row: 0,
-            // No bar here: the plan block below draws its bars in an aligned
-            // table, and a bar at a column set by the mode and model lengths
-            // landed beside those and read as misaligned.
             full: [
                 { text: "ctx ", dim: true },
                 { text: pct, role },
@@ -279,89 +292,54 @@ export const buildStatusParts = (s: StatusInput): readonly StatusPart[] => {
             short: [{ text: pct, role }],
         });
     }
-    if (s.goalAge !== null) {
-        parts.push({
-            id: "goal",
-            priority: 75,
-            row: 0,
-            full: [{ text: `◎ goal ${s.goalAge}`, role: "accent" }],
-            short: [{ text: "◎", role: "accent" }],
-        });
-    }
-    if (s.queuedCount > 0) {
-        parts.push({
-            id: "queued",
-            priority: 70,
-            row: 0,
-            full: [{ text: `+${s.queuedCount} queued`, role: "accent" }],
-            short: [{ text: `+${s.queuedCount}`, role: "accent" }],
-        });
-    }
-    if (s.costUsd !== null && s.costUsd > 0) {
-        const text = s.costIsApiEquivalent
-            ? `≈${formatBarUsd(s.costUsd)} API`
-            : formatBarUsd(s.costUsd);
-        parts.push({ id: "cost", priority: 40, row: 0, full: [{ text, dim: true }], short: null });
-    }
-    if (s.bgTaskCount > 0) {
-        parts.push({
-            id: "bg",
-            priority: 30,
-            row: 0,
-            full: [{ text: `${s.bgTaskCount} bg`, dim: true }],
-            short: null,
-        });
-    }
-    if (s.monitorCount > 0) {
-        parts.push({
-            id: "monitors",
-            priority: 30,
-            row: 0,
-            full: [{ text: `${s.monitorCount} mon`, dim: true }],
-            short: null,
-        });
-    }
-    if (s.streaming) {
-        parts.push({
-            id: "streaming",
-            priority: 20,
-            row: 0,
-            full: [{ text: "streaming", role: "warning" }],
-            short: null,
-        });
-    }
-    parts.push({
-        id: "cwd",
-        priority: 10,
-        row: 1,
-        full: [{ text: s.cwd, dim: true }],
-        short: null,
-    });
-    if (s.branch !== null) {
-        const dot: Segment = { text: "●", role: "warning" };
-        parts.push({
-            id: "branch",
-            priority: 35,
-            row: 1,
-            full: s.dirty
-                ? [{ text: `${s.branch} `, dim: true }, dot]
-                : [{ text: s.branch, dim: true }],
-            short: s.dirty ? [dot] : null,
-        });
-    }
-    if (s.update !== null) {
-        parts.push({
-            id: "update",
-            priority: 15,
-            row: 1,
-            full: [
-                {
-                    text: `update ${s.update.current} → ${s.update.latest} (ye --update)`,
-                    role: "accent",
-                },
-            ],
-            short: [{ text: `update ${s.update.latest}`, role: "accent" }],
-        });
-    }
-    return parts;
+    return { left, right };
 };
+
+// The left side stays whole while it can; the right shortens into what is left.
+export const composerLine = (s: ComposerInput, width: number): ComposerLine => {
+    const { left, right } = composerParts(s);
+    const whole = fitLine(left, Number.POSITIVE_INFINITY);
+    const leftLine = lineWidth(whole) + GAP <= width ? whole : fitLine(left, width);
+    return { left: leftLine, right: fitLine(right, width - lineWidth(leftLine) - GAP) };
+};
+
+// Under the composer, on the left: where you are, the session's cost, and an
+// update waiting.
+export interface FooterInput {
+    readonly cwd: string;
+    readonly branch: string | null;
+    readonly dirty: boolean;
+    readonly costUsd: number | null;
+    // True on a subscription: the cost is what the API would have charged.
+    readonly costIsApiEquivalent: boolean;
+    readonly update: { readonly current: string; readonly latest: string } | null;
+}
+
+export const placeLine = (s: FooterInput): Line => [
+    { text: s.cwd, dim: true },
+    ...(s.branch === null
+        ? []
+        : [
+              { text: " on ", dim: true },
+              { text: s.branch },
+              ...(s.dirty ? [{ text: " ●", role: "warning" as const }] : []),
+          ]),
+];
+
+// Kept quiet: on a subscription it is what the API would have charged, a
+// figure for interest rather than a bill.
+export const costLine = (s: FooterInput): Line | null =>
+    s.costUsd === null || s.costUsd <= 0
+        ? null
+        : [
+              {
+                  text: `${s.costIsApiEquivalent ? "≈" : ""}${formatBarUsd(s.costUsd)}`,
+                  role: "muted",
+                  dim: true,
+              },
+          ];
+
+export const updateLine = (s: FooterInput): Line | null =>
+    s.update === null
+        ? null
+        : [{ text: `update ${s.update.latest} · ye --update`, role: "accent" }];

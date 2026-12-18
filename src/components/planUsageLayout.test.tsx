@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { parsePlanUsage, type PlanUsage, type SeatWindow } from "../dario/usage.ts";
 import { renderFrame } from "../ui/renderFrame.ts";
-import { formatResetIn, orderSeats, planUsageBlock, windowRole } from "./planUsageLayout.ts";
+import { footerRows, type PlanReading } from "./footerLayout.ts";
+import { formatResetIn, meter, orderSeats, planUsageBlock, windowRole } from "./planUsageLayout.ts";
 import { StatusBar } from "./statusBar.tsx";
-import type { Line } from "./statusLayout.ts";
+import { type Line, lineWidth } from "./statusLayout.ts";
 
 const NOW = 1_797_388_455_397;
 const MIN = 60_000;
@@ -52,17 +53,27 @@ const block = (usage: PlanUsage | null, width: number): readonly string[] =>
 describe("planUsageBlock", () => {
     test("one aligned line per seat, the lead first", () => {
         expect(block(TWO, 100)).toEqual([
-            "work   5h ▓░░░░ 26% ↺46m  ·  7d ▓▓▓▓░ 76% ↺3d",
-            "login  5h ░░░░░  3% ↺3h   ·  7d ▓▓▓▓▓ 99% ↺50m",
+            "work   5h ━━━───────  26% ↺46m   7d ━━━━━━━━──  76% ↺3d",
+            "login  5h ──────────   3% ↺3h    7d ━━━━━━━━━━  99% ↺50m",
         ]);
     });
 
-    test("narrow: bars go first, then every window but the longest", () => {
-        expect(block(TWO, 69)).toEqual([
+    test("narrow: meters go first, then every window but the longest", () => {
+        expect(block(TWO, 50)).toEqual([
             "work   5h 26% ↺46m · 7d 76% ↺3d",
             "login  5h  3% ↺3h  · 7d 99% ↺50m",
         ]);
         expect(block(TWO, 30)).toEqual(["work   7d 76% ↺3d", "login  7d 99% ↺50m"]);
+    });
+
+    test("a meter's used part takes the window's colour, its track stays dark", () => {
+        const [, line] = planUsageBlock(TWO, "claude", 100, NOW);
+        const used = line?.filter((s) => s.text.startsWith("━━━━━━━━━━"));
+        expect(used?.[0]?.role).toBe("muted");
+        expect(meter(30, "danger", 10)).toEqual([
+            { text: "━━━", role: "danger" },
+            { text: "───────", dim: true },
+        ]);
     });
 
     test("the lead alias is in normal weight, the others dim", () => {
@@ -76,7 +87,7 @@ describe("planUsageBlock", () => {
             seat("work", [{ name: "7d", usedPercent: 40, resetAt: null }]),
             seat("spare", []),
         ]);
-        expect(block(usage, 100)).toEqual(["work   7d ▓▓░░░ 40%", "spare  …"]);
+        expect(block(usage, 100)).toEqual(["work   7d ━━━━──────  40%", "spare  …"]);
     });
 
     test("a missing window leaves its column blank so the next one still lines up", () => {
@@ -146,18 +157,68 @@ describe("formatResetIn", () => {
     });
 });
 
+describe("footerRows", () => {
+    const FOOT = {
+        cwd: "~/ye",
+        branch: "main",
+        dirty: true,
+        costUsd: 0.54,
+        costIsApiEquivalent: true,
+        update: null,
+    };
+    const rows = (
+        plan: PlanReading | null,
+        width: number,
+        over = {},
+        planOnly = false,
+    ): readonly (readonly [string, string])[] =>
+        footerRows({ ...FOOT, ...over }, plan, width, NOW, planOnly).map(
+            (r) => [text(r.left), text(r.right).trimEnd()] as const,
+        );
+    const PLAN: PlanReading = { provider: "claude", usage: TWO };
+
+    test("place and cost on the left, the accounts beside them", () => {
+        expect(rows(PLAN, 100)).toEqual([
+            ["~/ye on main ●", "work   5h ━━━───────  26% ↺46m   7d ━━━━━━━━──  76% ↺3d"],
+            ["≈$0.54", "login  5h ──────────   3% ↺3h    7d ━━━━━━━━━━  99% ↺50m"],
+        ]);
+    });
+
+    test("the accounts' lines are padded to one width, so right-aligned they line up", () => {
+        const [a, b] = footerRows(FOOT, PLAN, 100, NOW);
+        expect(lineWidth(a?.right ?? [])).toBe(lineWidth(b?.right ?? []));
+    });
+
+    test("too narrow to sit beside: the accounts move under the left column", () => {
+        expect(rows(PLAN, 30)).toEqual([
+            ["~/ye on main ●", ""],
+            ["≈$0.54", ""],
+            ["", "work   7d 76% ↺3d"],
+            ["", "login  7d 99% ↺50m"],
+        ]);
+    });
+
+    test("no accounts: the cost sits on the right of the first row", () => {
+        expect(rows(null, 80)).toEqual([["~/ye on main ●", "≈$0.54"]]);
+        expect(rows(null, 80, { update: { current: "1.0.0", latest: "1.0.1" } })).toEqual([
+            ["~/ye on main ●", "≈$0.54"],
+            ["update 1.0.1 · ye --update", ""],
+        ]);
+    });
+
+    test("the home screen shows the accounts alone", () => {
+        expect(rows(PLAN, 100, {}, true).map(([l]) => l)).toEqual(["", ""]);
+        expect(rows(null, 100, {}, true)).toEqual([]);
+    });
+});
+
 describe("StatusBar frame", () => {
     const frame = (columns: number): readonly string[] =>
         plain(
             renderFrame(
                 <StatusBar
                     columns={columns}
-                    mode="AUTO"
-                    providerId="dario"
-                    modelLabel="Opus 5.5 (Subscription)"
                     cwd="~/ye"
-                    streaming={false}
-                    contextPct={12}
                     costUsd={0.09}
                     costIsApiEquivalent
                     branch="main"
@@ -173,25 +234,22 @@ describe("StatusBar frame", () => {
             .filter((l) => l.length > 0);
 
     test.each([60, 100, 200])("every line fits at %i columns", (columns) => {
-        const lines = frame(columns);
-        for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
-        expect(lines[0]).toStartWith("AUTO · Opus 5.5 · dario");
+        for (const line of frame(columns)) {
+            expect(Bun.stringWidth(line)).toBeLessThanOrEqual(columns);
+        }
     });
 
-    test("60 columns: two status lines, then the seats without bars", () => {
+    test("text starts in the composer's column and ends two short of the edge", () => {
+        const lines = frame(100);
+        expect(lines[0]).toStartWith("   ~/ye on main ●");
+        expect(lines[1]).toStartWith("   ≈$0.09");
+        expect(Bun.stringWidth(lines[1] ?? "")).toBe(98);
+    });
+
+    test("60 columns: the accounts without meters", () => {
         expect(frame(60)).toEqual([
-            "AUTO · Opus 5.5 · dario · ctx 12% · ≈$0.09 API",
-            "~/ye · main ●",
-            "work   5h 26% ↺46m · 7d 76% ↺3d",
-            "login  5h  3% ↺3h  · 7d 99% ↺50m",
-        ]);
-    });
-
-    test("200 columns: one status line, then the seats with bars", () => {
-        expect(frame(200)).toEqual([
-            "AUTO · Opus 5.5 · dario · ctx 12% · ≈$0.09 API · ~/ye · main ●",
-            "work   5h ▓░░░░ 26% ↺46m  ·  7d ▓▓▓▓░ 76% ↺3d",
-            "login  5h ░░░░░  3% ↺3h   ·  7d ▓▓▓▓▓ 99% ↺50m",
+            "   ~/ye on main ●         work   5h 26% ↺46m · 7d 76% ↺3d",
+            "   ≈$0.09                 login  5h  3% ↺3h  · 7d 99% ↺50m",
         ]);
     });
 });

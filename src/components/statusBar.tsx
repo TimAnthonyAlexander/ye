@@ -1,14 +1,15 @@
 import { Box, Text } from "ink";
 import { useEffect, useState } from "react";
 import type { PermissionMode } from "../config/index.ts";
-import type { PlanUsage, SeatProvider } from "../dario/usage.ts";
 import type { UpdateStatus } from "../update/check.ts";
 import { formatGoalAge } from "../pipeline/goal.ts";
 import { onCopy } from "../ui/screen.ts";
 import { theme } from "../ui/theme.ts";
-import { planUsageBlock } from "./planUsageLayout.ts";
-import { buildStatusParts, type Line, layoutStatus } from "./statusLayout.ts";
+import { footerRows, type PlanReading } from "./footerLayout.ts";
+import { EDGE_MARGIN, PANEL_CHROME_COLS } from "./panel.tsx";
+import { composerLine, type Line } from "./statusLayout.ts";
 
+export type { PlanReading } from "./footerLayout.ts";
 export { formatPct, formatUsd, usageRole } from "./statusLayout.ts";
 
 export const formatK = (n: number): string => {
@@ -18,35 +19,6 @@ export const formatK = (n: number): string => {
     if (n < 10_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     return `${Math.round(n / 1_000_000)}M`;
 };
-
-export interface PlanReading {
-    readonly provider: SeatProvider;
-    readonly usage: PlanUsage | null;
-}
-
-interface StatusBarProps {
-    readonly columns: number;
-    readonly mode: PermissionMode;
-    readonly providerId: string;
-    readonly modelLabel: string;
-    readonly cwd: string;
-    readonly streaming: boolean;
-    readonly queuedCount?: number;
-    readonly contextPct: number | null;
-    readonly costUsd: number | null;
-    readonly costIsApiEquivalent: boolean;
-    readonly branch: string | null;
-    readonly dirty: boolean;
-    readonly updateStatus?: UpdateStatus | null;
-    readonly bgTaskCount?: number;
-    readonly monitorCount?: number;
-    readonly goalSince?: number | null;
-    readonly plan?: PlanReading | null;
-    readonly now?: number;
-    // The home screen shows mode, model and folder itself; only the plan
-    // block is drawn there.
-    readonly planOnly?: boolean;
-}
 
 const COPIED_MS = 2000;
 
@@ -82,69 +54,124 @@ const LineView = ({ line }: { readonly line: Line }) => (
     </Text>
 );
 
-export const StatusBar = ({
-    columns,
+const SplitRow = ({ left, right }: { readonly left: Line; readonly right: Line }) => (
+    <Box flexGrow={1}>
+        <Box flexGrow={1} flexShrink={1}>
+            <LineView line={left} />
+        </Box>
+        {right.length > 0 && (
+            <Box flexShrink={0} marginLeft={1}>
+                <LineView line={right} />
+            </Box>
+        )}
+    </Box>
+);
+
+interface ComposerStatusProps {
+    // The composer's content width.
+    readonly width: number;
+    readonly mode: PermissionMode;
+    readonly providerId: string;
+    readonly modelLabel: string;
+    readonly contextPct: number | null;
+    readonly streaming: boolean;
+    readonly queuedCount?: number;
+    readonly bgTaskCount?: number;
+    readonly monitorCount?: number;
+    readonly goalSince?: number | null;
+    readonly now?: number;
+}
+
+// The composer's last row: mode, model and provider on the left; what is going
+// on in the conversation on the right.
+export const ComposerStatus = ({
+    width,
     mode,
     providerId,
     modelLabel,
-    cwd,
+    contextPct,
     streaming,
     queuedCount = 0,
-    contextPct,
+    bgTaskCount = 0,
+    monitorCount = 0,
+    goalSince = null,
+    now = Date.now(),
+}: ComposerStatusProps) => {
+    const { left, right } = composerLine(
+        {
+            mode,
+            providerId,
+            modelLabel,
+            contextPct,
+            streaming,
+            queuedCount,
+            bgTaskCount,
+            monitorCount,
+            goalAge: goalSince === null ? null : formatGoalAge(now - goalSince),
+        },
+        width,
+    );
+    return <SplitRow left={left} right={right} />;
+};
+
+interface StatusBarProps {
+    readonly columns: number;
+    readonly cwd: string;
+    readonly costUsd: number | null;
+    readonly costIsApiEquivalent: boolean;
+    readonly branch: string | null;
+    readonly dirty: boolean;
+    readonly updateStatus?: UpdateStatus | null;
+    readonly plan?: PlanReading | null;
+    readonly now?: number;
+    // The home screen shows the folder and branch itself; only the plan's
+    // accounts are drawn there.
+    readonly planOnly?: boolean;
+}
+
+// Under the composer, its text lined up with the composer's.
+export const StatusBar = ({
+    columns,
+    cwd,
     costUsd,
     costIsApiEquivalent,
     branch,
     dirty,
     updateStatus,
-    bgTaskCount = 0,
-    monitorCount = 0,
-    goalSince = null,
     plan = null,
     now = Date.now(),
     planOnly = false,
 }: StatusBarProps) => {
-    const parts = buildStatusParts({
-        mode,
-        providerId,
-        modelLabel,
-        contextPct,
-        costUsd,
-        costIsApiEquivalent,
-        branch,
-        dirty,
-        cwd,
-        streaming,
-        queuedCount,
-        bgTaskCount,
-        monitorCount,
-        goalAge: goalSince === null ? null : formatGoalAge(now - goalSince),
-        update:
-            updateStatus?.hasUpdate === true
-                ? { current: updateStatus.current, latest: updateStatus.latest }
-                : null,
-    });
     const copied = useCopied();
-    const lines = planOnly ? [] : layoutStatus(parts, columns);
-    const planLines =
-        plan === null ? [] : planUsageBlock(plan.usage, plan.provider, columns, now, planOnly);
+    const rows = footerRows(
+        {
+            cwd,
+            branch,
+            dirty,
+            costUsd,
+            costIsApiEquivalent,
+            update:
+                updateStatus?.hasUpdate === true
+                    ? { current: updateStatus.current, latest: updateStatus.latest }
+                    : null,
+        },
+        plan,
+        columns - PANEL_CHROME_COLS,
+        now,
+        planOnly,
+    );
     return (
-        <Box flexDirection="column">
-            {lines.map((line, i) =>
-                i === 0 && copied ? (
-                    <Box key={`s${i}`}>
-                        <Box flexGrow={1} flexShrink={1}>
-                            <LineView line={line} />
-                        </Box>
-                        <Text color={theme.success} dimColor>
-                            {" ✓ copied"}
-                        </Text>
-                    </Box>
-                ) : (
-                    <LineView key={`s${i}`} line={line} />
-                ),
-            )}
-            {planLines.map((line, i) => (
-                <LineView key={`p${i}`} line={line} />
+        <Box flexDirection="column" paddingLeft={EDGE_MARGIN + 2} paddingRight={EDGE_MARGIN + 1}>
+            {rows.map((row, i) => (
+                <SplitRow
+                    key={i}
+                    left={
+                        i === 0 && copied
+                            ? [...row.left, { text: " ✓ copied", role: "success", dim: true }]
+                            : row.left
+                    }
+                    right={row.right}
+                />
             ))}
         </Box>
     );

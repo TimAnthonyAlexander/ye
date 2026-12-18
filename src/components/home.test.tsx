@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Box, Text } from "ink";
+import { EventEmitter } from "node:events";
+import { Box, render, Text } from "ink";
 import type { SessionSummary } from "../storage/index.ts";
 import { renderFrame } from "../ui/renderFrame.ts";
-import { HeroInputFooter, HomeBelow, HomeHero, heroWidth, RecentList } from "./home.tsx";
-import { Panel } from "./panel.tsx";
+import { closedRecentsLabel, HomeBelow, HomeHero, heroWidth, RecentList } from "./home.tsx";
+import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
+import { ComposerStatus } from "./statusBar.tsx";
 import { Screen } from "./screen.tsx";
 import { WORDMARK_WIDTH } from "./wordmark.ts";
 
@@ -67,6 +69,128 @@ describe("RecentList", () => {
     });
 });
 
+// Hands Ink one queued key per read, as patch-stdin does.
+class KeyStdin extends EventEmitter {
+    readonly isTTY = true;
+    private queue: string[] = [];
+    setRawMode(): this {
+        return this;
+    }
+    setEncoding(): this {
+        return this;
+    }
+    ref(): this {
+        return this;
+    }
+    unref(): this {
+        return this;
+    }
+    read(): string | null {
+        return this.queue.shift() ?? null;
+    }
+    async press(key: string): Promise<void> {
+        this.queue.push(key);
+        this.emit("readable");
+        await Bun.sleep(0);
+    }
+}
+
+class FrameStdout extends EventEmitter {
+    readonly isTTY = false;
+    readonly columns = 80;
+    frame = "";
+    write(chunk: string): boolean {
+        this.frame = chunk;
+        return true;
+    }
+}
+
+const DOWN = "\x1b[B";
+const UP = "\x1b[A";
+
+describe("the hero's recents", () => {
+    const TITLES = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
+
+    const mount = (inputEmpty = true, resumed: string[] = []) => {
+        const stdout = new FrameStdout();
+        const stdin = new KeyStdin();
+        const props = {
+            cwd: "~/ye",
+            branch: "main",
+            recents: TITLES.map((t) => session(t.toLowerCase(), t, "x")),
+            recentsLoaded: true,
+            tip: "Type @ to mention a file.",
+            version: "5.0.0",
+            onResume: (id: string) => resumed.push(id),
+        };
+        const instance = render(<HomeBelow {...props} inputEmpty={inputEmpty} />, {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            patchConsole: false,
+            exitOnCtrlC: false,
+        });
+        return {
+            stdin,
+            frame: () => plain(stdout.frame),
+            rerender: (empty: boolean) =>
+                instance.rerender(<HomeBelow {...props} inputEmpty={empty} />),
+            unmount: () => {
+                instance.unmount();
+                instance.cleanup();
+            },
+        };
+    };
+
+    test("closed at first: one line with the count, no titles", () => {
+        const home = mount();
+        expect(home.frame()).toContain("   ↓ 7 recent sessions");
+        expect(home.frame()).toContain("↓ recent");
+        for (const t of TITLES) expect(home.frame()).not.toContain(t);
+        home.unmount();
+    });
+
+    test("↓ opens the list on the newest session, ↑ off its top closes it", async () => {
+        const home = mount();
+        await home.stdin.press(DOWN);
+        expect(home.frame()).toContain("Alpha");
+        expect(home.frame()).toContain("Echo");
+        expect(home.frame()).toContain("↓ load 2 more");
+        expect(home.frame()).not.toContain("recent sessions");
+        expect(home.frame()).toContain("↑↓ recent");
+        await home.stdin.press(UP);
+        expect(home.frame()).toContain("↓ 7 recent sessions");
+        expect(home.frame()).not.toContain("Alpha");
+        home.unmount();
+    });
+
+    test("Enter on an open list resumes the selected session", async () => {
+        const resumed: string[] = [];
+        const home = mount(true, resumed);
+        await home.stdin.press(DOWN);
+        await home.stdin.press(DOWN);
+        await home.stdin.press("\r");
+        expect(resumed).toEqual(["bravo"]);
+        home.unmount();
+    });
+
+    test("typing in the composer closes it again", async () => {
+        const home = mount();
+        await home.stdin.press(DOWN);
+        expect(home.frame()).toContain("Alpha");
+        home.rerender(false);
+        await Bun.sleep(0);
+        expect(home.frame()).toContain("↓ 7 recent sessions");
+        expect(home.frame()).not.toContain("Alpha");
+        home.unmount();
+    });
+
+    test("one session reads in the singular", () => {
+        expect(closedRecentsLabel(1)).toBe("   ↓ 1 recent session");
+        expect(closedRecentsLabel(338)).toBe("   ↓ 338 recent sessions");
+    });
+});
+
 describe("the hero", () => {
     // Laid out as App lays it out: the mark above the input, the rest below it.
     const frame = (columns: number, rows: number): readonly string[] =>
@@ -97,7 +221,14 @@ describe("the hero", () => {
                     <Panel bar={undefined} marginBottom={1}>
                         <Text>draft</Text>
                         <Box marginTop={1}>
-                            <HeroInputFooter mode="AUTO" modelLabel="Opus 5.5" providerId="dario" />
+                            <ComposerStatus
+                                width={heroWidth(columns) - PANEL_CHROME_COLS}
+                                mode="AUTO"
+                                modelLabel="Opus 5.5"
+                                providerId="dario"
+                                contextPct={null}
+                                streaming={false}
+                            />
                         </Box>
                     </Panel>
                 </Screen>,
@@ -118,7 +249,7 @@ describe("the hero", () => {
         const width = heroWidth(columns);
         const left = Math.floor((columns - width) / 2);
         const draft = lines.findIndex((l) => l.includes("draft"));
-        expect(lines[draft]!.indexOf("draft")).toBe(left + 2);
+        expect(lines[draft]!.indexOf("draft")).toBe(left + 3);
         expect(lines[draft + 2]).toContain("AUTO · Opus 5.5 · dario");
 
         const mark = lines.findIndex((l) => l.includes("██  ██"));

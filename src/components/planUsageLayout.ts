@@ -1,12 +1,9 @@
 import type { PlanUsage, Seat, SeatProvider, SeatWindow } from "../dario/usage.ts";
-import type { Role } from "../ui/theme.ts";
-import { bar, type Line, lineWidth, type Segment } from "./statusLayout.ts";
+import { type Role, theme } from "../ui/theme.ts";
+import { type Line, lineWidth, type Segment } from "./statusLayout.ts";
 
 const MAX_SEATS = 3;
-const BAR_CELLS = 5;
-// Below this the bars go first even when they would technically fit: the
-// block sits under the status bar, and at that width it reads as noise.
-const MIN_COLS_FOR_BARS = 70;
+const METER_CELLS = 10;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -37,12 +34,34 @@ export const windowRole = (w: SeatWindow, pace7d: number | null, now: number): R
 
 type Detail = "bars" | "plain" | "last";
 
-const cellText = (w: SeatWindow, detail: Detail, now: number): string => {
+// A hairline: the used part in the window's colour, the rest a dark track of
+// the same glyph. Without a track colour to draw it in, the rest is a thin dim
+// line instead.
+export const meter = (pct: number, role: Role | null, cells: number): readonly Segment[] => {
+    const used = Math.max(0, Math.min(cells, Math.round((pct / 100) * cells)));
+    const rest = cells - used;
+    const track: Segment =
+        theme.selection === undefined
+            ? { text: "─".repeat(rest), dim: true }
+            : { text: "━".repeat(rest), role: "selection" };
+    return [{ text: "━".repeat(used), role: role ?? "muted" }, track];
+};
+
+const cellSegments = (
+    w: SeatWindow,
+    detail: Detail,
+    role: Role | null,
+    now: number,
+): readonly Segment[] => {
     const pct = `${Math.round(w.usedPercent)}%`.padStart(4);
     const reset = w.resetAt === null ? "" : ` ↺${formatResetIn(w.resetAt - now)}`;
-    return detail === "bars"
-        ? `${w.name} ${bar(w.usedPercent, BAR_CELLS)}${pct}${reset}`
-        : `${w.name}${pct}${reset}`;
+    const tone = (text: string): Segment => (role === null ? { text, dim: true } : { text, role });
+    if (detail !== "bars") return [tone(`${w.name}${pct}${reset}`)];
+    return [
+        { text: `${w.name} `, dim: true },
+        ...meter(w.usedPercent, role, METER_CELLS),
+        tone(` ${pct}${reset}`),
+    ];
 };
 
 const hasReading = (seat: Seat): boolean => seat.readingAgeMs !== null && seat.windows.length > 0;
@@ -73,13 +92,13 @@ const render = (
     grayscale: boolean,
 ): readonly Line[] => {
     const aliasWidth = Math.max(...seats.map((s) => Bun.stringWidth(s.alias)));
-    const sep = detail === "bars" ? "  ·  " : " · ";
+    const sep = detail === "bars" ? "   " : " · ";
     const widths = columns.map((name) =>
         Math.max(
             0,
             ...seats.map((s) => {
                 const w = s.windows.find((x) => x.name === name);
-                return w === undefined ? 0 : Bun.stringWidth(cellText(w, detail, now));
+                return w === undefined ? 0 : lineWidth(cellSegments(w, detail, null, now));
             }),
         ),
     );
@@ -103,19 +122,19 @@ const render = (
                 if (!last) segs.push({ text: " ".repeat(width) });
                 return;
             }
-            const text = cellText(w, detail, now);
             const role = grayscale ? null : windowRole(w, seat.pace7d, now);
-            segs.push(role === null ? { text, dim: true } : { text, role });
-            if (!last) segs.push({ text: " ".repeat(width - Bun.stringWidth(text)) });
+            const cell = cellSegments(w, detail, role, now);
+            segs.push(...cell);
+            if (!last) segs.push({ text: " ".repeat(width - lineWidth(cell)) });
         });
         while (segs.length > 1 && segs[segs.length - 1]?.text.trim() === "") segs.pop();
         return segs;
     });
 };
 
-// One aligned line per seat, under the status bar. Narrowing drops the bars
-// first, then every window but the longest (the last dario lists, 7d on a
-// Claude seat). More than three seats collapse into a `+N more` line.
+// One aligned line per seat, in the footer's right column. Narrowing drops the
+// meters first, then every window but the longest (the last dario lists, 7d on
+// a Claude seat). More than three seats collapse into a `+N more` line.
 export const planUsageBlock = (
     usage: PlanUsage | null,
     provider: SeatProvider,
@@ -130,7 +149,7 @@ export const planUsageBlock = (
     const leadAlias = usage.lead[provider] ?? null;
     const columns = columnsOf(seats);
     const attempts: readonly [Detail, readonly string[]][] = [
-        ...(width >= MIN_COLS_FOR_BARS ? [["bars", columns] as [Detail, readonly string[]]] : []),
+        ["bars", columns],
         ["plain", columns],
         ["last", columns.slice(-1)],
     ];

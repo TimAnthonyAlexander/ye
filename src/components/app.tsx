@@ -189,14 +189,8 @@ import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
 import { GenerationSpeed } from "./genSpeed.ts";
 import { QueuedMessage } from "./message.tsx";
-import {
-    HeroInputFooter,
-    HomeBelow,
-    HomeHero,
-    HOME_MIN_COLS,
-    HOME_MIN_ROWS,
-    heroWidth,
-} from "./home.tsx";
+import { HomeBelow, HomeHero, HOME_MIN_COLS, HOME_MIN_ROWS, heroWidth } from "./home.tsx";
+import { PANEL_CHROME_COLS } from "./panel.tsx";
 import { LspOffer } from "./lspOffer.tsx";
 import { pickTip } from "./homeTips.ts";
 import { KeyPrompt } from "./keyPrompt.tsx";
@@ -209,7 +203,7 @@ import { Screen } from "./screen.tsx";
 import { onMainScreen, redrawScreen } from "../ui/screen.ts";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
-import { type PlanReading, StatusBar } from "./statusBar.tsx";
+import { ComposerStatus, type PlanReading, StatusBar } from "./statusBar.tsx";
 import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from "./statusLayout.ts";
 import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
@@ -979,25 +973,7 @@ export const App = ({
                 result: { ok: true, value: "" },
             },
         }));
-        // First message of a fresh session: prepend a small Ye banner so the
-        // wordmark sits at the top of the transcript. It scrolls away naturally
-        // once enough rows accumulate — relative, not pinned.
-        setItems((prev) => {
-            const lead: ChatItem[] =
-                prev.length === 0
-                    ? [
-                          {
-                              kind: "banner",
-                              id: newChatItemId(),
-                              version: pkg.version,
-                              providerId,
-                              model: displayModel(modelLabel),
-                              cwd: prettyCwd(),
-                          },
-                      ]
-                    : [];
-            return [...prev, ...lead, userItem, ...readItems];
-        });
+        setItems((prev) => [...prev, userItem, ...readItems]);
     };
 
     // A chain left running would keep writing to the session being replaced
@@ -2824,17 +2800,7 @@ export const App = ({
                 <>
                     <StatusBar
                         columns={termCols}
-                        mode={mode}
-                        providerId={providerId}
-                        modelLabel={modelLabel}
                         cwd={prettyCwd()}
-                        streaming={streaming}
-                        queuedCount={queuedCount}
-                        contextPct={contextPct(
-                            usedTokens,
-                            contextWindow,
-                            cfgRef.current.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD,
-                        )}
                         {...statusCost(
                             providerId,
                             sessionCost,
@@ -2843,9 +2809,6 @@ export const App = ({
                         branch={gitInfo?.branch ?? null}
                         dirty={gitInfo?.dirty ?? false}
                         updateStatus={updateStatus}
-                        bgTaskCount={bgTaskCount}
-                        monitorCount={monitorCount}
-                        goalSince={goalSince}
                         plan={plan}
                         planOnly={showHome}
                     />
@@ -2955,9 +2918,6 @@ export const App = ({
                 ) : null}
                 {!promptOpen && (
                     <>
-                        {slashOpen && (
-                            <SlashPicker matches={slashMatches} activeIndex={slashActive} />
-                        )}
                         {mentionOpen && (
                             <MentionPicker matches={mentionMatches} activeIndex={mentionActive} />
                         )}
@@ -3022,18 +2982,43 @@ export const App = ({
                         }}
                         answerAloud={answerAloud}
                         alwaysAloud={spokenMode}
-                        {...(showHome
+                        {...(showHome ? { width: heroWidth(termCols) } : {})}
+                        {...(slashOpen && !promptOpen
                             ? {
-                                  width: heroWidth(termCols),
-                                  footer: (
-                                      <HeroInputFooter
-                                          mode={mode}
-                                          modelLabel={modelLabel}
-                                          providerId={providerId}
+                                  header: (
+                                      <SlashPicker
+                                          matches={slashMatches}
+                                          activeIndex={slashActive}
+                                          query={(slashQuery ?? "/").slice(1)}
                                       />
                                   ),
                               }
                             : {})}
+                        footer={
+                            <ComposerStatus
+                                width={
+                                    (showHome ? heroWidth(termCols) : termCols) - PANEL_CHROME_COLS
+                                }
+                                mode={mode}
+                                providerId={providerId}
+                                modelLabel={modelLabel}
+                                contextPct={
+                                    showHome
+                                        ? null
+                                        : contextPct(
+                                              usedTokens,
+                                              contextWindow,
+                                              cfgRef.current.compact?.threshold ??
+                                                  DEFAULT_COMPACT_THRESHOLD,
+                                          )
+                                }
+                                streaming={streaming}
+                                queuedCount={queuedCount}
+                                bgTaskCount={bgTaskCount}
+                                monitorCount={monitorCount}
+                                goalSince={goalSince}
+                            />
+                        }
                     />
                 </Box>
             </>

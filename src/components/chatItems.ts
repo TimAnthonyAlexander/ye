@@ -1,5 +1,4 @@
 import type { ContextSnapshot } from "../context/snapshot.ts";
-import type { ChatHeaderInfo } from "./chatBanner.tsx";
 import type { ToolCallEntry } from "./toolCall.tsx";
 
 export type ChatItem =
@@ -21,7 +20,6 @@ export type ChatItem =
           readonly startedAt: number;
           readonly elapsedMs?: number;
       }
-    | ({ readonly kind: "banner"; readonly id: string } & ChatHeaderInfo)
     | { readonly kind: "context"; readonly id: string; readonly snapshot: ContextSnapshot };
 
 // Sequence-based IDs for messages/system items. Module-level is fine because

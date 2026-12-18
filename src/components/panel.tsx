@@ -4,24 +4,42 @@ import { theme } from "../ui/theme.ts";
 
 type CustomBorder = Exclude<NonNullable<ComponentProps<typeof Box>["borderStyle"]>, string>;
 
-// Only the left edge is drawn; it is the panel's accent bar, and spans the
-// padding rows too.
+// The accent bar is a column of its own on the terminal's background, capped
+// half a row above and below the content to match the fill.
 const BAR: CustomBorder = {
-    topLeft: " ",
-    top: " ",
-    topRight: " ",
-    right: " ",
-    bottomRight: " ",
-    bottom: " ",
-    bottomLeft: " ",
-    left: "▎",
+    topLeft: "╻",
+    top: "",
+    topRight: "",
+    right: "",
+    bottomRight: "",
+    bottom: "",
+    bottomLeft: "╹",
+    left: "┃",
 };
 
-// Columns a panel takes from its content: the bar and one cell of padding on
-// either side.
-export const PANEL_CHROME_COLS = 3;
+// The fill reaches half a row past the content: a lower half block above it, an
+// upper half block below, in the fill's colour on the terminal's background.
+const HALF_ROWS: CustomBorder = {
+    topLeft: "",
+    top: "▄",
+    topRight: "",
+    right: "",
+    bottomRight: "",
+    bottom: "▀",
+    bottomLeft: "",
+    left: "",
+};
+
+// Columns a panel and a transcript line keep free at either edge of the screen.
+export const EDGE_MARGIN = 1;
+// Columns a panel takes from its content: the edge margins, the bar and one
+// cell of padding on either side.
+export const PANEL_CHROME_COLS = 2 * EDGE_MARGIN + 3;
 // Rows it adds around its content.
 export const PANEL_CHROME_ROWS = 2;
+
+// The width a transcript line gets inside the edge margins.
+export const lineColumns = (columns: number): number => columns - 2 * EDGE_MARGIN;
 
 interface PanelProps {
     readonly bar: string | undefined;
@@ -38,21 +56,26 @@ interface PanelProps {
 export const Panel = ({ bar, raised = false, marginBottom = 0, children }: PanelProps) => {
     const fill = raised ? theme.surfaceRaised : theme.surface;
     return (
-        <Box
-            width="100%"
-            marginBottom={marginBottom}
-            flexDirection="column"
-            backgroundColor={fill}
-            borderStyle={BAR}
-            borderTop={false}
-            borderRight={false}
-            borderBottom={false}
-            borderLeftColor={bar}
-            borderLeftBackgroundColor={fill}
-            paddingX={1}
-            paddingY={1}
-        >
-            {children}
+        <Box marginX={EDGE_MARGIN} marginBottom={marginBottom}>
+            <Box flexShrink={0} borderStyle={BAR} borderRight={false} borderColor={bar} />
+            {fill === undefined ? (
+                <Box flexDirection="column" flexGrow={1} paddingX={1} paddingY={1}>
+                    {children}
+                </Box>
+            ) : (
+                <Box
+                    flexDirection="column"
+                    flexGrow={1}
+                    borderStyle={HALF_ROWS}
+                    borderLeft={false}
+                    borderRight={false}
+                    borderColor={fill}
+                >
+                    <Box flexDirection="column" backgroundColor={fill} paddingX={1}>
+                        {children}
+                    </Box>
+                </Box>
+            )}
         </Box>
     );
 };

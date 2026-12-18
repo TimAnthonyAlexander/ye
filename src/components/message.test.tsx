@@ -11,7 +11,7 @@ const visible = (frame: string): readonly string[] =>
         .replace(ANSI, "")
         .split("\n")
         .map((l) => l.trimEnd())
-        .filter((l) => l.replace(/[▎\s]/g, "").length > 0);
+        .filter((l) => l.replace(/[┃╻╹\s]/g, "").length > 0);
 
 describe("ultrathink in sent and queued messages", () => {
     test("the keyword's letters split into runs without changing the text", () => {
@@ -19,9 +19,9 @@ describe("ultrathink in sent and queued messages", () => {
             <MessageView message={{ role: "user", content: "please ultrathink\nthis one" }} />,
             60,
         );
-        expect(visible(sent)).toEqual(["▎ please ultrathink", "▎ this one"]);
+        expect(visible(sent)).toEqual([" ┃ please ultrathink", " ┃ this one"]);
         const queued = renderFrame(<QueuedMessage text="ultrathink it" hint="next step" />, 60);
-        expect(visible(queued)).toEqual(["▎ ultrathink it", "▎ next step"]);
+        expect(visible(queued)).toEqual([" ┃ ultrathink it", " ┃ next step"]);
     });
 
     test("each letter takes the next rainbow colour; plain text takes none", () => {
@@ -37,14 +37,12 @@ describe("ultrathink in sent and queued messages", () => {
 
 describe("QueuedMessage", () => {
     test("several queued messages read as one message with one hint", () => {
-        const lines = renderFrame(
-            <QueuedMessage text={"first\nsecond\nthird"} hint="sent at the next step" />,
-            60,
-        )
-            .replace(ANSI, "")
-            .split("\n")
-            .map((l) => l.trimEnd())
-            .filter((l) => l.replace(/[▎\s]/g, "").length > 0);
-        expect(lines).toEqual(["▎ first", "▎ second", "▎ third", "▎ sent at the next step"]);
+        const lines = visible(
+            renderFrame(
+                <QueuedMessage text={"first\nsecond\nthird"} hint="sent at the next step" />,
+                60,
+            ),
+        );
+        expect(lines).toEqual([" ┃ first", " ┃ second", " ┃ third", " ┃ sent at the next step"]);
     });
 });

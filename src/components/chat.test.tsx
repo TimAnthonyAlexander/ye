@@ -63,7 +63,11 @@ describe("Chat spacing", () => {
             { kind: "message", id: "a3", role: "assistant", content: "Third." },
         ]);
         expect(pieces).toEqual(whole);
-        expect(pieces.filter((l) => l.length > 0)).toEqual(["  First.", "  Second.", "  Third."]);
+        expect(pieces.filter((l) => l.length > 0)).toEqual([
+            "   First.",
+            "   Second.",
+            "   Third.",
+        ]);
     });
 
     test("a short think folds into the next tool line", () => {
@@ -144,13 +148,13 @@ describe("Chat alignment", () => {
 
     test("a conversation shorter than the pane starts at the top", () => {
         const lines = pane([reply("a", "hello")], 10);
-        expect(lines[0]).toBe("  hello");
+        expect(lines[0]).toBe("   hello");
     });
 
     test("one taller than the pane keeps the newest output at the bottom", () => {
         const items = Array.from({ length: 12 }, (_, i) => reply(`a${i}`, `line ${i}`));
         const lines = pane(items, 10);
-        expect(lines.filter((l) => l.length > 0).at(-1)).toBe("  line 11");
+        expect(lines.filter((l) => l.length > 0).at(-1)).toBe("   line 11");
         expect(lines.some((l) => l.includes("line 0"))).toBe(false);
     });
 });
@@ -166,22 +170,27 @@ describe("Chat runs", () => {
         tool("4", "Edit", { path: "/x/a.ts" }, { status: "error" }),
     ];
 
+    // Transcript lines sit one column in; the sent message is a panel.
+    const lineRows = (lines: readonly string[]): readonly string[] =>
+        lines.filter((l) => l.length > 0 && !/^ [┃╻╹]/.test(l));
+
     test("a finished run is one line with its thinking summed", () => {
-        const lines = chat(run).filter((l) => l.length > 0 && !l.startsWith("▎"));
-        expect(lines).toEqual(["+ 2 reads, 1 search · 7s thought · ctrl+o", "✗ Edit · /x/a.ts"]);
+        expect(lineRows(chat(run))).toEqual([
+            " + 2 reads, 1 search · 7s thought · ctrl+o",
+            " ✗ Edit · /x/a.ts",
+        ]);
     });
 
     test("a failure joins the run once the model moves on", () => {
-        const lines = chat([...run, tool("5", "Edit", { path: "/x/a.ts" })]).filter(
-            (l) => l.length > 0 && !l.startsWith("▎"),
-        );
-        expect(lines).toEqual(["+ 2 reads, 1 search, 2 edits · 1 failed · 7s thought · ctrl+o"]);
+        expect(lineRows(chat([...run, tool("5", "Edit", { path: "/x/a.ts" })]))).toEqual([
+            " + 2 reads, 1 search, 2 edits · 1 failed · 7s thought · ctrl+o",
+        ]);
     });
 
     test("Ctrl+O expands the run into its calls", () => {
         const lines = chat(run, 80, true);
-        expect(lines.some((l) => l.startsWith("✓ Read · /x/a.ts"))).toBe(true);
-        expect(lines.some((l) => l.startsWith("✓ Grep · foo"))).toBe(true);
+        expect(lines.some((l) => l.startsWith(" ✓ Read · /x/a.ts"))).toBe(true);
+        expect(lines.some((l) => l.startsWith(" ✓ Grep · foo"))).toBe(true);
         expect(lines.some((l) => l.includes("2 reads"))).toBe(false);
     });
 
@@ -207,7 +216,7 @@ describe("Chat runs", () => {
             .split("\n")
             .filter((l) => l.trim().length > 0);
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toMatch(/^. Running bun test… · 1 read, 1 command$/);
+        expect(lines[0]).toMatch(/^ . Running bun test… · 1 read, 1 command$/);
     });
 
     test("a summary is cut to the width", () => {

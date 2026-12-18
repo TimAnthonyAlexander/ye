@@ -52,10 +52,15 @@ describe("selectedText", () => {
     });
 
     test("reply indent and the panel bar are not copied; code keeps its own indent", () => {
-        const lines = ["▎ the question", "  if (x) {", "      y();", "  }"];
+        const lines = [" ┃ the question", "  if (x) {", "      y();", "  }"];
         expect(selectedText(lines, ordered(at(1, 1), at(4, 3)))).toBe(
             "the question\nif (x) {\n    y();\n}",
         );
+    });
+
+    test("a panel's half rows of fill are not copied", () => {
+        const lines = [" ╻▄▄▄▄▄▄▄▄ ", " ┃ asked   ", " ╹▀▀▀▀▀▀▀▀ ", "   answer"];
+        expect(selectedText(lines, ordered(at(1, 1), at(4, 9)))).toBe("asked\n\nanswer");
     });
 
     test("trailing spaces and empty rows at the end are dropped", () => {
@@ -81,8 +86,12 @@ describe("wordAt", () => {
 
 describe("lineAt", () => {
     test("the row's text without the margin or the panel bar", () => {
-        const lines = ["▎ sent message   "];
+        const lines = [" ┃ sent message   "];
         expect(selectedText(lines, lineAt(lines, at(1, 8))!)).toBe("sent message");
+    });
+
+    test("a panel's half row of fill selects nothing", () => {
+        expect(lineAt([" ╻▄▄▄▄▄▄ "], at(1, 4))).toBeNull();
     });
 
     test("a blank row selects nothing", () => {

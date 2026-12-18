@@ -1,92 +1,104 @@
 import { describe, expect, test } from "bun:test";
 import {
-    bar,
-    buildStatusParts,
+    type ComposerInput,
+    composerLine,
     contextPct,
+    costLine,
     displayModel,
     fitLine,
+    type FooterInput,
     formatBarUsd,
     type Line,
-    layoutStatus,
+    placeLine,
     shortModel,
-    type StatusInput,
     type StatusPart,
     statusCost,
+    updateLine,
 } from "./statusLayout.ts";
 
 const text = (line: Line): string => line.map((s) => s.text).join("");
 
-const BASE: StatusInput = {
+const BASE: ComposerInput = {
     mode: "AUTO",
     providerId: "dario",
     modelLabel: "Opus 5.5 (Subscription)",
     contextPct: 12,
-    costUsd: 0.09,
-    costIsApiEquivalent: true,
-    branch: "main",
-    dirty: true,
-    cwd: "~/ye",
     streaming: false,
     queuedCount: 0,
     bgTaskCount: 0,
     monitorCount: 0,
     goalAge: null,
-    update: null,
 };
 
-const lay = (width: number, over: Partial<StatusInput> = {}): readonly string[] =>
-    layoutStatus(buildStatusParts({ ...BASE, ...over }), width).map(text);
+const BUSY: Partial<ComposerInput> = {
+    streaming: true,
+    queuedCount: 2,
+    bgTaskCount: 1,
+    goalAge: "4m",
+};
 
-describe("layoutStatus", () => {
-    test.each<[number, readonly string[]]>([
-        [200, ["AUTO · Opus 5.5 · dario · ctx 12% · ≈$0.09 API · ~/ye · main ●"]],
-        [70, ["AUTO · Opus 5.5 · dario · ctx 12% · ≈$0.09 API · ~/ye · main ●"]],
-        [60, ["AUTO · Opus 5.5 · dario · ctx 12% · ≈$0.09 API", "~/ye · main ●"]],
-        [45, ["AUTO · Opus 5.5 · dario · ctx 12%", "~/ye · main ●"]],
-        [30, ["AUTO · Opus 5.5 · dario · 12%", "~/ye · main ●"]],
-        [20, ["AUTO · O5.5 · 12%", "~/ye · main ●"]],
-        [13, ["A · O5.5", "~/ye · main ●"]],
-        [12, ["A · O5.5", "main ●"]],
-        [6, ["A · O5.5", "main ●"]],
-        [5, ["A · O5.5", "●"]],
-    ])("at %i columns", (width, expected) => {
-        expect(lay(width)).toEqual(expected);
+const row = (width: number, over: Partial<ComposerInput> = {}): readonly [string, string] => {
+    const { left, right } = composerLine({ ...BASE, ...over }, width);
+    return [text(left), text(right)];
+};
+
+describe("composerLine", () => {
+    test.each<[number, string, string]>([
+        [100, "AUTO · Opus 5.5 · dario", "✢ working · ◎ goal 4m · +2 queued · 1 bg · ctx 12%"],
+        [60, "AUTO · Opus 5.5 · dario", "✢ · ◎ goal 4m · +2 queued · ctx 12%"],
+        [45, "AUTO · Opus 5.5 · dario", "✢ · ◎ · +2 · ctx 12%"],
+        [35, "AUTO · Opus 5.5 · dario", "◎ · 12%"],
+        [25, "AUTO · Opus 5.5 · dario", ""],
+        [15, "AUTO · O5.5", ""],
+        [8, "A · O5.5", ""],
+    ])("at %i columns", (width, left, right) => {
+        expect(row(width, BUSY)).toEqual([left, right]);
     });
 
-    test("an active goal shows its age, then just the glyph", () => {
-        expect(lay(200, { goalAge: "4m" })[0]).toContain("ctx 12% · ◎ goal 4m · ≈$0.09 API");
-        expect(lay(30, { goalAge: "4m" })[0]).toContain("◎");
+    test("an idle conversation shows only the context on the right", () => {
+        expect(row(100)).toEqual(["AUTO · Opus 5.5 · dario", "ctx 12%"]);
+        expect(row(100, { contextPct: null })).toEqual(["AUTO · Opus 5.5 · dario", ""]);
     });
 
-    test("model and mode never drop, even past the width", () => {
-        expect(lay(3)).toEqual(["A · O5.5", "●"]);
-    });
-
-    test("every line fits the width it was laid out for", () => {
-        for (const width of [8, 15, 25, 40, 55, 80, 120]) {
-            for (const line of lay(width, { queuedCount: 2, bgTaskCount: 1, streaming: true })) {
-                if (width >= 8) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
-            }
+    test("both sides and the gap between them fit the width", () => {
+        for (const width of [12, 20, 30, 45, 60, 100]) {
+            const [left, right] = row(width, BUSY);
+            const used = Bun.stringWidth(left) + (right === "" ? 0 : Bun.stringWidth(right) + 2);
+            expect(used).toBeLessThanOrEqual(width);
         }
     });
+});
 
-    test("a clean tree drops the branch rather than showing an empty dot", () => {
-        expect(lay(3, { dirty: false })).toEqual(["A · O5.5"]);
-        expect(lay(200, { dirty: false })[0]).toEndWith("· ~/ye · main");
+describe("footer lines", () => {
+    const FOOT: FooterInput = {
+        cwd: "~/ye",
+        branch: "main",
+        dirty: true,
+        costUsd: 0.54,
+        costIsApiEquivalent: true,
+        update: null,
+    };
+
+    test("the folder, the branch and a dot for uncommitted changes", () => {
+        expect(text(placeLine(FOOT))).toBe("~/ye on main ●");
+        expect(text(placeLine({ ...FOOT, dirty: false }))).toBe("~/ye on main");
+        expect(text(placeLine({ ...FOOT, branch: null }))).toBe("~/ye");
     });
 
-    test("no repository, no context window yet: the parts are simply absent", () => {
-        expect(lay(200, { branch: null, contextPct: null, costUsd: null })).toEqual([
-            "AUTO · Opus 5.5 · dario · ~/ye",
-        ]);
+    test("the cost: approximate on a subscription, with no label, and quiet", () => {
+        const line = costLine(FOOT);
+        expect(line === null ? null : text(line)).toBe("≈$0.54");
+        expect(line?.[0]).toMatchObject({ role: "muted", dim: true });
+        const metered = costLine({ ...FOOT, costIsApiEquivalent: false });
+        expect(metered === null ? null : text(metered)).toBe("$0.54");
+        expect(costLine({ ...FOOT, costUsd: 0 })).toBeNull();
+        expect(costLine({ ...FOOT, costUsd: null })).toBeNull();
     });
 
-    test("the update notice shortens before it drops", () => {
-        const update = { current: "3.9.0", latest: "3.9.1" };
-        expect(lay(200, { update })[0]).toContain("update 3.9.0 → 3.9.1 (ye --update)");
-        expect(lay(60, { update })[1]).toBe("~/ye · main ● · update 3.9.0 → 3.9.1 (ye --update)");
-        expect(lay(44, { update })[1]).toBe("main ● · update 3.9.0 → 3.9.1 (ye --update)");
-        expect(lay(30, { update })[1]).toBe("main ● · update 3.9.1");
+    test("an update waiting names the version and the command", () => {
+        const line = updateLine({ ...FOOT, update: { current: "3.9.0", latest: "3.9.1" } });
+        expect(line === null ? null : text(line)).toBe("update 3.9.1 · ye --update");
+        expect(updateLine(FOOT)).toBeNull();
     });
 });
 
@@ -99,7 +111,6 @@ describe("fitLine", () => {
     ): StatusPart => ({
         id,
         priority,
-        row: 0,
         full: [{ text: full }],
         short: short === null ? null : [{ text: short }],
     });
@@ -146,16 +157,6 @@ describe("formatting", () => {
     test("displayModel drops the trailing provider note", () => {
         expect(displayModel("Opus 5.5 (Subscription)")).toBe("Opus 5.5");
         expect(displayModel("Opus 5.5")).toBe("Opus 5.5");
-    });
-
-    test.each([
-        [0, "░░░░░░"],
-        [12, "▓░░░░░"],
-        [50, "▓▓▓░░░"],
-        [100, "▓▓▓▓▓▓"],
-        [140, "▓▓▓▓▓▓"],
-    ])("bar(%p)", (pct, expected) => {
-        expect(bar(pct, 6)).toBe(expected);
     });
 
     test.each([

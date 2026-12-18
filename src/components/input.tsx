@@ -179,7 +179,8 @@ interface ChatInputProps {
     // The panel's width when it is not the terminal's (the home screen's
     // centred column); the draft wraps to it.
     readonly width?: number;
-    // Drawn inside the panel under the draft.
+    // Drawn inside the panel above the draft (the slash picker) and under it.
+    readonly header?: ReactNode;
     readonly footer?: ReactNode;
     // Set while dictation is on and installed: holding Space records.
     readonly voice?: VoiceSetup | null;
@@ -258,6 +259,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onPasteText,
         onClipboardPaste,
         width,
+        header,
         footer,
         voice,
         onVoiceCancel,
@@ -879,6 +881,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
     return (
         <Panel bar={accent} marginBottom={1}>
+            {header !== undefined && (
+                <Box flexDirection="column" marginBottom={1}>
+                    {header}
+                </Box>
+            )}
             {ghostText !== null
                 ? renderGhost(ghostText)
                 : value === "" && voicePlaceholder !== undefined

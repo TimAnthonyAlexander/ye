@@ -1,11 +1,9 @@
 import { Box, Text, useInput } from "ink";
 import { memo, useEffect, useState } from "react";
-import type { PermissionMode } from "../config/index.ts";
 import { resolveTitle, type SessionSummary } from "../storage/index.ts";
 import { formatRelativeTime, RELATIVE_TIME_WIDTH } from "../ui/relativeTime.ts";
 import { theme } from "../ui/theme.ts";
 import { Wordmark } from "./homeBanner.tsx";
-import { displayModel, MODE_ROLE } from "./statusLayout.ts";
 
 const VISIBLE_INITIAL = 5;
 const VISIBLE_EXPANDED = 20;
@@ -31,27 +29,6 @@ export const HomeHero = memo(() => (
 ));
 HomeHero.displayName = "HomeHero";
 
-// Inside the hero's input panel, under the draft: what the prompt will be sent
-// with. The status bar that says the same is hidden until the chat begins.
-export const HeroInputFooter = ({
-    mode,
-    modelLabel,
-    providerId,
-}: {
-    readonly mode: PermissionMode;
-    readonly modelLabel: string;
-    readonly providerId: string;
-}) => (
-    <Text wrap="truncate-end">
-        <Text color={theme[MODE_ROLE[mode]]} bold>
-            {mode}
-        </Text>
-        <Text dimColor> · </Text>
-        <Text>{displayModel(modelLabel)}</Text>
-        <Text dimColor> · {providerId}</Text>
-    </Text>
-);
-
 interface HomeBelowProps {
     readonly cwd: string;
     readonly branch: string | null;
@@ -71,7 +48,12 @@ const Hint = ({ k, action }: { readonly k: string; readonly action: string }) =>
     </Text>
 );
 
-// Under the input: where you are and the keys on one line, then the recents.
+// Lined up with the rows the list draws when it opens.
+export const closedRecentsLabel = (count: number): string =>
+    `${" ".repeat(MARKER_WIDTH)}↓ ${count} recent session${count === 1 ? "" : "s"}`;
+
+// Under the input: where you are and the keys on one line, then the recents,
+// closed until asked for.
 export const HomeBelow = memo(
     ({
         cwd,
@@ -100,6 +82,15 @@ export const HomeBelow = memo(
             }
         }, [visibleCount, selectedIndex]);
 
+        // The list is shown only while a row is selected: ↓ from the input
+        // opens it, ↑ off its first row or typing closes it again.
+        const open = selectedIndex >= 0;
+        useEffect(() => {
+            if (inputEmpty) return;
+            setSelectedIndex(-1);
+            setShowMore(false);
+        }, [inputEmpty]);
+
         useInput(
             (_input, key) => {
                 if (key.downArrow) {
@@ -112,6 +103,7 @@ export const HomeBelow = memo(
                     return;
                 }
                 if (key.upArrow) {
+                    if (selectedIndex === 0) setShowMore(false);
                     if (selectedIndex > -1) setSelectedIndex(selectedIndex - 1);
                     return;
                 }
@@ -133,20 +125,28 @@ export const HomeBelow = memo(
                         </Text>
                     </Box>
                     <Box flexShrink={0}>
-                        {recents.length > 0 && <Hint k="↑↓" action="recent" />}
+                        {recents.length > 0 && <Hint k={open ? "↑↓" : "↓"} action="recent" />}
                         <Hint k="shift+tab" action="mode" />
                         <Hint k="/" action="commands" />
                     </Box>
                 </Box>
-                <Box marginTop={1} flexDirection="column">
-                    <RecentList
-                        recentsLoaded={recentsLoaded}
-                        visible={visible}
-                        selectedIndex={selectedIndex}
-                        hasMore={hasMore}
-                        totalCount={recents.length}
-                    />
-                </Box>
+                {open ? (
+                    <Box marginTop={1} flexDirection="column">
+                        <RecentList
+                            recentsLoaded={recentsLoaded}
+                            visible={visible}
+                            selectedIndex={selectedIndex}
+                            hasMore={hasMore}
+                            totalCount={recents.length}
+                        />
+                    </Box>
+                ) : (
+                    recents.length > 0 && (
+                        <Box marginTop={1}>
+                            <Text dimColor>{closedRecentsLabel(recents.length)}</Text>
+                        </Box>
+                    )
+                )}
                 <Box marginTop={1} justifyContent="space-between">
                     <Box flexShrink={1} minWidth={0}>
                         <Text dimColor wrap="truncate-end">

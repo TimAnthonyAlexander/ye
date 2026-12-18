@@ -5,7 +5,7 @@ import { InlineMarkdown, MarkdownTable } from "./markdown.tsx";
 import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
 import { columnsOf } from "../ui/tty.ts";
-import { Panel } from "./panel.tsx";
+import { lineColumns, Panel } from "./panel.tsx";
 import { UltrathinkText } from "./ultrathinkText.tsx";
 
 interface MessageViewProps {
@@ -36,8 +36,9 @@ export const QueuedMessage = ({ text, hint }: { text: string; hint: string }) =>
     </Panel>
 );
 
-// A reply starts at the column the text in a message panel does, so the page
-// has one left edge. The panel marks who spoke; a reply needs no marker.
+// A reply starts, inside the edge margin, at the column the text in a message
+// panel does, so the page has one left edge. The panel marks who spoke; a reply
+// needs no marker.
 export const REPLY_INDENT = 2;
 
 // Shared by committed assistant messages AND the in-progress streaming view
@@ -50,7 +51,7 @@ export const AssistantLine = ({
     footer?: string | undefined;
 }) => {
     const { stdout } = useStdout();
-    const width = columnsOf(stdout) - REPLY_INDENT;
+    const width = lineColumns(columnsOf(stdout)) - REPLY_INDENT;
     return (
         <Box marginBottom={1} paddingLeft={REPLY_INDENT}>
             <Box flexDirection="column" width={width}>

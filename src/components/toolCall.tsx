@@ -8,6 +8,7 @@ import { colorDepth, theme } from "../ui/theme.ts";
 import { columnsOf } from "../ui/tty.ts";
 import { diffRows, hiddenRowsLabel } from "./diffRows.ts";
 import { computeEditDiff, type EditDiff } from "./editDiff.ts";
+import { lineColumns } from "./panel.tsx";
 import { FRAME_MS, FRAMES } from "./spinner.ts";
 import {
     expandedResultLines,
@@ -217,7 +218,7 @@ interface Props {
 
 export const ToolCallView = ({ entry, verbose, thoughtMs }: Props) => {
     const { stdout } = useStdout();
-    const cols = columnsOf(stdout);
+    const cols = lineColumns(columnsOf(stdout));
     const final = finalGlyph(entry.status, entry.refusal);
     const failed = entry.result !== undefined && !entry.result.ok;
     const diff = useMemo(

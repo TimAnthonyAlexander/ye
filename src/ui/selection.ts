@@ -59,21 +59,29 @@ export const rowSpan = (
 const spanText = (cells: readonly string[], [from, to]: readonly [number, number]): string =>
     cells.slice(from - 1, to).join("");
 
-const PANEL_BAR = /^\s*▎/;
+const PANEL_BAR = /^\s*[┃╻╹]/;
+// The half rows of fill above and below a panel's text.
+const PANEL_EDGE = /^\s*[▄▀]+$/;
 
 const indentOf = (s: string): number => s.length - s.trimStart().length;
 
-// Panels draw a bar down their left edge and replies sit two columns in; none
-// of that is text. Rows after the first lose their common indent, so code keeps
-// its own.
+// Panels draw a bar and half rows of fill, and every line sits a few columns
+// in; none of that is text. The bar becomes spaces so a panel's text and a
+// reply keep the same indent, then rows after the first lose their common
+// indent, so code keeps its own.
 const tidy = (rows: readonly string[]): string => {
-    const bare = rows.map((r) => r.replace(PANEL_BAR, "").trimEnd());
+    const bare = rows.map((r) =>
+        r
+            .replace(PANEL_BAR, (bar) => " ".repeat(bar.length))
+            .trimEnd()
+            .replace(PANEL_EDGE, ""),
+    );
     const rest = bare.slice(1);
     const indents = rest.filter((r) => r.length > 0).map(indentOf);
     const cut = indents.length > 0 ? Math.min(...indents) : 0;
     return [(bare[0] ?? "").trimStart(), ...rest.map((r) => r.slice(cut))]
         .join("\n")
-        .replace(/\n+$/, "");
+        .replace(/^\n+|\n+$/g, "");
 };
 
 export const selectedText = (lines: readonly string[], range: Range): string => {
@@ -86,7 +94,7 @@ export const selectedText = (lines: readonly string[], range: Range): string => 
     return tidy(rows);
 };
 
-const WORD_STOP = /[\s"'`()[\]{}<>│▎]/u;
+const WORD_STOP = /[\s"'`()[\]{}<>│┃]/u;
 const TRAILING_PUNCTUATION = /[.,;:!?]/;
 
 // The word, path or URL under a double click.
@@ -107,9 +115,9 @@ export const wordAt = (lines: readonly string[], at: Point): Range | null => {
 // The row's text under a triple click, without the margin around it.
 export const lineAt = (lines: readonly string[], at: Point): Range | null => {
     const cells = cellsOf(lines[at.row - 1] ?? "");
-    const blank = (c: string | undefined): boolean => c === undefined || /^\s$/.test(c);
+    const blank = (c: string | undefined): boolean => c === undefined || /^[\s▄▀]$/.test(c);
     let from = 0;
-    while (from < cells.length && (blank(cells[from]) || cells[from] === "▎")) from++;
+    while (from < cells.length && (blank(cells[from]) || /^[┃╻╹]$/.test(cells[from]!))) from++;
     let to = cells.length - 1;
     while (to >= from && blank(cells[to])) to--;
     if (from > to) return null;

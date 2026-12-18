@@ -1,7 +1,6 @@
 import { Box, Text, useInput, useStdout } from "ink";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { onWheel } from "../ui/screen.ts";
-import { ChatBanner } from "./chatBanner.tsx";
 import { messageRows } from "./markdownBlocks.ts";
 import {
     AT_BOTTOM,
@@ -13,6 +12,7 @@ import {
 } from "./transcriptWindow.ts";
 import type { ChatItem } from "./chatItems.ts";
 import { ContextPanel } from "./contextPanel.tsx";
+import { EDGE_MARGIN, lineColumns } from "./panel.tsx";
 import { AssistantLine, MessageView, REPLY_INDENT } from "./message.tsx";
 import { Thinking } from "./thinking.tsx";
 import { ThinkingDone, ThinkingLive } from "./thinkingBlock.tsx";
@@ -78,16 +78,6 @@ export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) =
             />
         );
     }
-    if (item.kind === "banner") {
-        return (
-            <ChatBanner
-                version={item.version}
-                providerId={item.providerId}
-                model={item.model}
-                cwd={item.cwd}
-            />
-        );
-    }
     if (item.kind === "context") {
         return <ContextPanel snapshot={item.snapshot} />;
     }
@@ -112,7 +102,7 @@ const RUN_HINT = " · ctrl+o";
 // running it is the summary.
 const RunView = memo(({ entries, thoughtMs }: RunViewProps) => {
     const { stdout } = useStdout();
-    const cols = columnsOf(stdout);
+    const cols = lineColumns(columnsOf(stdout));
     const current = currentEntry(entries);
     if (current.status === "running") {
         const progress = current.progress ?? [];
@@ -165,8 +155,16 @@ interface RenderUnitProps {
     readonly expanded: boolean;
 }
 
+// A sent message is a panel, which keeps its own edge margins.
+const isPanel = (unit: RenderUnit): boolean =>
+    unit.kind === "single" && unit.item.kind === "message" && unit.item.role === "user";
+
 const RenderUnitView = ({ unit, prev, expanded }: RenderUnitProps) => (
-    <Box flexDirection="column" marginTop={blankBefore(prev, unit, expanded) ? 1 : 0}>
+    <Box
+        flexDirection="column"
+        marginTop={blankBefore(prev, unit, expanded) ? 1 : 0}
+        paddingX={isPanel(unit) ? 0 : EDGE_MARGIN}
+    >
         {unit.kind === "single" ? (
             <RenderItem
                 item={unit.item}
@@ -217,7 +215,7 @@ const ChatInner = ({
     const showThinking = streaming && !runningTool && !showStreamingText && !liveThinking;
     const afterTool = lastUnit !== undefined && !endsWithBlank(lastUnit);
     const tailRows = showStreamingText
-        ? messageRows(streamingText, cols - REPLY_INDENT) + 1 + (afterTool ? 1 : 0)
+        ? messageRows(streamingText, lineColumns(cols) - REPLY_INDENT) + 1 + (afterTool ? 1 : 0)
         : showThinking
           ? 2 + (afterTool ? 1 : 0)
           : afterTool
@@ -287,11 +285,11 @@ const ChatInner = ({
                     ))}
                     {showTail &&
                         (showStreamingText ? (
-                            <Box marginTop={afterTool ? 1 : 0}>
+                            <Box marginTop={afterTool ? 1 : 0} paddingX={EDGE_MARGIN}>
                                 <AssistantLine content={streamingText} />
                             </Box>
                         ) : showThinking ? (
-                            <Box marginTop={afterTool ? 1 : 0}>
+                            <Box marginTop={afterTool ? 1 : 0} paddingX={EDGE_MARGIN}>
                                 <Thinking />
                             </Box>
                         ) : (
@@ -301,7 +299,8 @@ const ChatInner = ({
             </Box>
             {offset > 0 && (
                 <Text dimColor>
-                    ↓ {offset} more row{offset === 1 ? "" : "s"} below · PgDn or scroll down
+                    {" ".repeat(EDGE_MARGIN)}↓ {offset} more row{offset === 1 ? "" : "s"} below ·
+                    PgDn or scroll down
                 </Text>
             )}
         </Box>
