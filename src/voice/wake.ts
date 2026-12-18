@@ -162,6 +162,42 @@ const textOf = (tokens: readonly Token[]): string =>
         .join(" ")
         .replace(/[\s,;:–—-]+$/u, "");
 
+export interface WakeCheck {
+    // How many times a wake phrase is in the text.
+    readonly hits: number;
+    // On a miss, the words that came closest and how many letters they are off.
+    readonly closest: { readonly words: string; readonly off: number } | null;
+}
+
+const closestTo = (words: readonly string[], phrases: readonly Phrase[]): WakeCheck["closest"] => {
+    let best: WakeCheck["closest"] = null;
+    for (const phrase of phrases) {
+        const target = phrase.join("");
+        for (const size of [phrase.length, phrase.length - 1, phrase.length + 1]) {
+            for (let start = 0; size >= 1 && start + size <= words.length; start++) {
+                const window = words.slice(start, start + size);
+                const off = distance(window.join(""), target);
+                if (best === null || off < best.off) best = { words: window.join(" "), off };
+            }
+        }
+    }
+    return best;
+};
+
+// For /voice-always test: what the matcher makes of one finished phrase.
+export const checkWake = (text: string, settings: WakeSettings): WakeCheck => {
+    const words = normsOf(tokensOf(text));
+    let hits = 0;
+    let rest = words;
+    for (;;) {
+        const hit = findPhrase(rest, settings.wake);
+        if (hit === null) break;
+        hits += 1;
+        rest = rest.slice(hit.end);
+    }
+    return { hits, closest: hits > 0 ? null : closestTo(words, settings.wake) };
+};
+
 export type WakeEvent =
     | { readonly kind: "woke" }
     // `talk`: woken by a talk phrase, so the reply is to be read aloud.

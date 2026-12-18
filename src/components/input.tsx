@@ -24,6 +24,7 @@ import { useVoiceAlways, type AlwaysStatus } from "./voiceAlways.ts";
 import { useVoiceHold, type VoiceStatus } from "./voiceHold.ts";
 import type { VoiceSetup } from "../voice/index.ts";
 import { applyReplacements } from "../voice/replace.ts";
+import { describeResult, summaryLine } from "../voice/wakeTest.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -963,6 +964,27 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAl
                     <Text dimColor> · any key or the wake phrase stops it</Text>
                 </Text>
             );
+        case "testing": {
+            const { summary } = status;
+            return (
+                <>
+                    <Text wrap="truncate">
+                        <Text color={theme.accent}>◉ wake test</Text>
+                        <Text dimColor>
+                            {` · ${summaryLine(summary)} · /voice-always test stops it`}
+                        </Text>
+                    </Text>
+                    {summary.last !== null && (
+                        <Text
+                            wrap="truncate"
+                            {...(summary.last.check.hits > 0 ? {} : { dimColor: true })}
+                        >
+                            {describeResult(summary.last)}
+                        </Text>
+                    )}
+                </>
+            );
+        }
         case "failed":
             return <Text color={theme.danger}>{status.text}</Text>;
     }

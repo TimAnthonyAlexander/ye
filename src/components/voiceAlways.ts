@@ -4,6 +4,7 @@ import { listenForWake } from "../voice/session.ts";
 import { playWakeSound } from "../voice/sound.ts";
 import { isSpeaking, onSpeakingChange, stopSpeaking } from "../voice/speak.ts";
 import { WakeMachine, type WakeEvent } from "../voice/wake.ts";
+import { activeWakeTest, onWakeTestChange, type WakeTestSummary } from "../voice/wakeTest.ts";
 
 export type AlwaysStatus =
     | { readonly kind: "off" }
@@ -15,6 +16,7 @@ export type AlwaysStatus =
           readonly talk: boolean;
       }
     | { readonly kind: "speaking" }
+    | { readonly kind: "testing"; readonly summary: WakeTestSummary }
     | { readonly kind: "failed"; readonly text: string };
 
 interface VoiceAlwaysOptions {
@@ -116,13 +118,42 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
         const speakingChanged = (): void => {
             stopTicking();
             current.mute(isSpeaking());
+            if (activeWakeTest() !== null) return;
             setStatus(isSpeaking() ? { kind: "speaking" } : waiting);
         };
         const unsubscribe = onSpeakingChange(speakingChanged);
-        if (isSpeaking()) speakingChanged();
+        // While /voice-always test runs it gets the frames; what was said
+        // during it never wakes the machine afterwards.
+        let testSeen: number | null = null;
+        const testChanged = (): void => {
+            const test = activeWakeTest();
+            stopTicking();
+            if (test !== null) {
+                current.cancelCapture();
+                setStatus({ kind: "testing", summary: test.summary() });
+                return;
+            }
+            if (testSeen !== null) current.interrupted(testSeen);
+            testSeen = null;
+            setStatus(isSpeaking() ? { kind: "speaking" } : waiting);
+        };
+        const unsubscribeTest = onWakeTestChange(testChanged);
+        if (activeWakeTest() !== null) testChanged();
+        else if (isSpeaking()) speakingChanged();
         else setStatus(waiting);
         const stop = listenForWake(voice.command, {
-            frame: (frame) => handle(current.frame(frame, performance.now())),
+            frame: (frame) => {
+                const test = activeWakeTest();
+                if (test === null) {
+                    handle(current.frame(frame, performance.now()));
+                    return;
+                }
+                testSeen = frame.sentences.length + (frame.partial === "" ? 0 : 1);
+                const fresh = test.frame(frame);
+                if (fresh.length === 0) return;
+                if (always.sound && fresh.some((r) => r.check.hits > 0)) playWakeSound();
+                setStatus({ kind: "testing", summary: test.summary() });
+            },
             interrupted: (seen) => {
                 if (current.capturing) {
                     stopTicking();
@@ -139,6 +170,7 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
         return () => {
             stop();
             unsubscribe();
+            unsubscribeTest();
             stopTicking();
             if (machine.current === current) machine.current = null;
         };

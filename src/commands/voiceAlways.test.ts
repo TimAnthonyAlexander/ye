@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConfigEdit } from "../config/edit.ts";
@@ -22,10 +22,12 @@ import {
 } from "../voice/catalogue.ts";
 import type { SlashCommandContext } from "./types.ts";
 import type { VoiceRuntime } from "./voice.ts";
+import { activeWakeTest, stopWakeTest } from "../voice/wakeTest.ts";
 import { buildVoiceAlwaysCommand } from "./voiceAlways.ts";
 
 const roots: string[] = [];
 afterEach(() => {
+    stopWakeTest();
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -195,6 +197,32 @@ describe("/voice-always", () => {
         expect((await s.run("wake none")).kind).toBe("error");
         expect((await s.run("wake , ,")).kind).toBe("error");
         expect(s.edits).toEqual([]);
+    });
+
+    test("test needs hands-free on", async () => {
+        const s = setup({ enabled: true });
+        expect((await s.run("test")).kind).toBe("error");
+        expect(activeWakeTest()).toBeNull();
+    });
+
+    test("test starts, and test again ends it with the summary and the log", async () => {
+        const s = setup({ enabled: true, always: true });
+        await s.run("test");
+        const running = activeWakeTest();
+        expect(running?.logPath).toBe(join(s.root, "wake-test.log"));
+        running!.frame({ sentences: [], partial: "" });
+        running!.frame({ sentences: ["Hey Clanker."], partial: "" });
+        await s.run("test");
+        expect(activeWakeTest()).toBeNull();
+        expect(s.messages.at(-1)).toContain("woke on 1 of 1 phrases");
+        expect(readFileSync(join(s.root, "wake-test.log"), "utf8")).toContain('✓ "Hey Clanker."');
+    });
+
+    test("off ends a running test", async () => {
+        const s = setup({ enabled: true, always: true });
+        await s.run("test");
+        await s.run("off");
+        expect(activeWakeTest()).toBeNull();
     });
 
     test("silence and sound", async () => {

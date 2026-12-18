@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { ConfigEdit } from "../config/edit.ts";
 import { DEFAULT_VOICE_MODEL, SPEECH_MODEL, modelFor } from "../voice/catalogue.ts";
 import { configuredModel } from "../voice/index.ts";
@@ -9,12 +11,20 @@ import {
     clearPhrasesOf,
     parsePhrases,
     talkPhrasesOf,
+    wakeSettings,
 } from "../voice/wake.ts";
+import {
+    WakeTest,
+    activeWakeTest,
+    startWakeTest,
+    stopWakeTest,
+    summaryLine,
+} from "../voice/wakeTest.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
 import { defaultVoiceRuntime, installIfMissing, unsupported, type VoiceRuntime } from "./voice.ts";
 
 const USAGE =
-    "/voice-always [on|off|status] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · clear <phrases|none|default> · talk <phrases|none|default> · speech on|off · silence <seconds> · sound on|off";
+    "/voice-always [on|off|status] · test [stop] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · clear <phrases|none|default> · talk <phrases|none|default> · speech on|off · silence <seconds> · sound on|off";
 const NONE = new Set(["none", "clear", "off", "-"]);
 
 const speechInstalled = (rt: VoiceRuntime): boolean => {
@@ -164,6 +174,42 @@ const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<Slash
     );
 };
 
+const shortPath = (path: string): string => {
+    const home = homedir();
+    return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+};
+
+const endTest = (ctx: SlashCommandContext): SlashCommandResult => {
+    const test = stopWakeTest();
+    if (test === null) {
+        ctx.addSystemMessage("No wake test is running.");
+        return { kind: "ok" };
+    }
+    ctx.addSystemMessage(
+        `Wake test done: ${summaryLine(test.finish())}.\nEvery phrase is in ${shortPath(test.logPath)}.`,
+    );
+    return { kind: "ok" };
+};
+
+const startTest = (ctx: SlashCommandContext, rt: VoiceRuntime): SlashCommandResult => {
+    const voice = ctx.config.voice;
+    if (voice?.always !== true || voice.enabled !== true) {
+        return { kind: "error", message: "Turn hands-free voice on first: /voice-always on" };
+    }
+    const wakeText = voice.wakePhrases ?? DEFAULT_WAKE_PHRASES;
+    const test = new WakeTest(wakeSettings(voice), join(rt.root, "wake-test.log"), wakeText);
+    startWakeTest(test);
+    const wake = wakeText.split(",")[0]!.trim();
+    ctx.addSystemMessage(
+        [
+            `Wake test running. Say "${wake}" from where you usually sit, with a pause after each, as many times as you like (20 is a good number).`,
+            "Every phrase heard shows under the input and is written to the log; a hit plays the wake sound. Nothing is sent meanwhile.",
+            `/voice-always test again ends it. Log: ${shortPath(test.logPath)}`,
+        ].join("\n"),
+    );
+    return { kind: "ok" };
+};
+
 const speechOn = async (
     ctx: SlashCommandContext,
     rt: VoiceRuntime,
@@ -220,7 +266,7 @@ const speechOn = async (
 export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
     name: "voice-always",
     description: 'Hands-free voice: say a wake phrase ("hey clanker"), then your message.',
-    usage: "/voice-always [on|off|status|wake|stop|cancel|clear|talk|speech|silence|sound]",
+    usage: "/voice-always [on|off|status|test|wake|stop|cancel|clear|talk|speech|silence|sound]",
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const trimmed = args.trim();
         const verb = (trimmed.split(/\s+/)[0] ?? "").toLowerCase();
@@ -231,6 +277,7 @@ export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
             case "on":
                 return await turnOn(ctx, rt);
             case "off":
+                stopWakeTest()?.finish();
                 return await save(
                     ctx,
                     [{ path: "voice.always", value: false }],
@@ -239,6 +286,15 @@ export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
             case "status":
                 ctx.addSystemMessage(statusLines(ctx, rt));
                 return { kind: "ok" };
+            case "test": {
+                const sub = value.toLowerCase();
+                if (sub === "stop" || (sub === "" && activeWakeTest() !== null)) {
+                    return endTest(ctx);
+                }
+                if (sub !== "")
+                    return { kind: "error", message: "Usage: /voice-always test [stop]" };
+                return startTest(ctx, rt);
+            }
             case "wake":
                 return await setPhrases(ctx, rt, "voice.wakePhrases", "wake", value, false);
             case "stop":
