@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ChatGptSeat } from "../dario/accounts.ts";
 import type { ClaudeAccount } from "../dario/pool.ts";
 import { DEFAULT_CONFIG } from "../config/index.ts";
-import { buildDarioCommand, validName, type DarioCommandDeps } from "./dario.ts";
+import { buildDarioCommand, validName, versionNotes, type DarioCommandDeps } from "./dario.ts";
 import type { PickerPayload, SlashCommandContext } from "./types.ts";
 
 const account = (alias: string, extra: Partial<ClaudeAccount> = {}): ClaudeAccount => ({
@@ -27,6 +27,8 @@ const setup = (
         picks?: (string | null)[];
         texts?: (string | null)[];
         signIn?: boolean;
+        version?: string;
+        installedVersion?: string;
     } = {},
 ) => {
     const messages: string[] = [];
@@ -42,7 +44,8 @@ const setup = (
         probe: async () =>
             opts.running === false
                 ? { status: "unreachable" }
-                : { status: "running", version: "6.30.5" },
+                : { status: "running", version: opts.version ?? "6.30.5" },
+        installedVersion: async () => opts.installedVersion ?? "6.30.5",
         claudeAccounts: async () => (opts.claude === undefined ? [account("work")] : opts.claude),
         chatgptAccounts: async () => (opts.chatgpt === undefined ? [] : opts.chatgpt),
         local: () => ({ claude: ["work"], chatgpt: [] }),
@@ -205,6 +208,29 @@ describe("/dario", () => {
         await s.run("restart");
         expect(s.restarts).toEqual(["http://localhost:3456"]);
         expect(s.messages).toEqual(["dario restarted (`dario proxy`)."]);
+    });
+});
+
+describe("an old dario still running", () => {
+    test("penny: 6.12.3 running, 6.32.2 installed", async () => {
+        const s = setup({ version: "6.12.3", installedVersion: "6.32.2" });
+        await s.run("");
+        const text = s.messages.at(-1)!;
+        expect(text).toContain(
+            "6.32.2 is installed, but the running proxy is still 6.12.3. /dario restart switches to it.",
+        );
+        expect(text).toContain("Ye needs dario 6.30.5 or newer");
+        expect(text).not.toContain("dario upgrade");
+    });
+
+    test("old on disk too: says to upgrade", () => {
+        expect(versionNotes("6.12.3", "6.12.3")).toEqual([
+            "  Ye needs dario 6.30.5 or newer: older ones show no plan usage under the status bar and miss the newest models. Run `dario upgrade`, then /dario restart.",
+        ]);
+    });
+
+    test("current: nothing to say", () => {
+        expect(versionNotes("6.32.2", "6.32.2")).toEqual([]);
     });
 });
 

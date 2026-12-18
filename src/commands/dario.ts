@@ -16,6 +16,7 @@ import {
     type TestResult,
 } from "../dario/pool.ts";
 import { restartDarioProxy, type RestartResult } from "../dario/restart.ts";
+import { isOlderThan, MIN_DARIO_VERSION, readDarioVersion } from "../dario/upgrade.ts";
 import { resetPlanUsageCache } from "../dario/usage.ts";
 import { resolveApiKey } from "../providers/apiKey.ts";
 import { DARIO_BASE_URL } from "../providers/dario/index.ts";
@@ -31,6 +32,7 @@ const USAGE =
 export interface DarioCommandDeps {
     installed(): boolean;
     probe(baseUrl: string): Promise<ProbeResult>;
+    installedVersion(): Promise<string | null>;
     claudeAccounts(baseUrl: string, apiKey?: string): Promise<readonly ClaudeAccount[] | null>;
     chatgptAccounts(baseUrl: string, apiKey?: string): Promise<readonly ChatGptSeat[] | null>;
     local(): { readonly claude: readonly string[]; readonly chatgpt: readonly string[] };
@@ -62,6 +64,7 @@ const quietDario = (args: readonly string[]): { ok: boolean; output: string } =>
 export const defaultDarioDeps: DarioCommandDeps = {
     installed: () => defaultWhich(DARIO_BINARY) !== null,
     probe: (baseUrl) => probeDario(baseUrl),
+    installedVersion: () => readDarioVersion(),
     claudeAccounts: (baseUrl, apiKey) => fetchClaudeAccounts(baseUrl, apiKey ? { apiKey } : {}),
     chatgptAccounts: (baseUrl, apiKey) => fetchChatGptAccounts(baseUrl, apiKey ? { apiKey } : {}),
     local: () => localAccounts(),
@@ -125,6 +128,24 @@ const describeTest = (result: TestResult): string =>
         ? `test request answered in ${(result.ms / 1000).toFixed(1)}s`
         : `test request failed: ${result.message}`;
 
+// dario binds its version when it starts, so an upgrade on disk changes nothing
+// until the proxy is restarted.
+export const versionNotes = (running: string | undefined, installed: string | null): string[] => {
+    if (running === undefined) return [];
+    const notes: string[] = [];
+    if (installed !== null && isOlderThan(running, installed)) {
+        notes.push(
+            `  ${installed} is installed, but the running proxy is still ${running}. /dario restart switches to it.`,
+        );
+    }
+    if (isOlderThan(running, MIN_DARIO_VERSION)) {
+        notes.push(
+            `  Ye needs dario ${MIN_DARIO_VERSION} or newer: older ones show no plan usage under the status bar and miss the newest models.${installed === null || isOlderThan(installed, MIN_DARIO_VERSION) ? " Run `dario upgrade`, then /dario restart." : ""}`,
+        );
+    }
+    return notes;
+};
+
 const NOT_INSTALLED = [
     "dario is not set up on this machine. It is the small local program that lets Ye use a Claude or ChatGPT subscription.",
     "/provider dario sets it up for a Claude plan, /provider dario-openai for a ChatGPT plan.",
@@ -161,6 +182,7 @@ const showStatus = async (
     lines.push(
         `dario${version} is running at ${baseUrl}${probe.status === "degraded" && probe.detail ? ` (${probe.detail})` : ""}.`,
     );
+    lines.push(...versionNotes(probe.version, await deps.installedVersion()));
 
     if (claude === null) {
         lines.push("Claude accounts: dario did not say (an older dario, or keyed against Ye).");
