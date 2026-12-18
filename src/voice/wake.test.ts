@@ -221,6 +221,20 @@ describe("WakeMachine", () => {
         expect(heard.some((t) => t.includes("talk"))).toBe(false);
     });
 
+    test("the end of a talk phrase repeated at the start of the message is dropped", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("Hey Clanker, talk to me.").say("To me. So I rebuilt it.").wait(3500);
+        expect(s.events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "So I rebuilt it.", talk: true },
+        ]);
+    });
+
+    test("a message that starts with me keeps it", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("hey clanker talk to me").say("me and the team broke it").wait(3500);
+        expect(s.sent()).toEqual(["me and the team broke it"]);
+    });
+
     test("the plain wake phrase does not ask for a spoken reply", () => {
         const s = new Speaker(new WakeMachine(settings({}, true)));
         s.say("hey clanker run the tests").wait(3500);

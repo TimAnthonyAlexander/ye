@@ -362,7 +362,8 @@ export class WakeMachine {
                 (here !== null && here.start === 0 ? here.end : capture.talkWords);
         }
         const all = [...first, ...laterTokens];
-        const captured = all.slice(capture.offset);
+        const rest = all.slice(capture.offset);
+        const captured = capture.talk ? rest.slice(this.talkLeftover(rest)) : rest;
 
         if (this.partial === "") {
             const utterance = normsOf(all.slice(capture.wakeStart));
@@ -390,6 +391,20 @@ export class WakeMachine {
             capture.changedAt = now;
             events.push({ kind: "heard", text, talk: capture.talk });
         }
+    }
+
+    // A decode that matched the talk phrase short leaves its last words ("to
+    // me") at the start of the message: how many to drop. Two words at least,
+    // so a message that starts with "me" keeps it.
+    private talkLeftover(tokens: readonly Token[]): number {
+        const words = normsOf(tokens);
+        for (const phrase of this.settings.talk) {
+            for (let size = phrase.length - 1; size >= 2; size--) {
+                if (size > words.length) continue;
+                if (similar(words.slice(0, size), phrase.slice(-size))) return size;
+            }
+        }
+        return 0;
     }
 
     private commandOf(words: readonly string[]): Command | null {
