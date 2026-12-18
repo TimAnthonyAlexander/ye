@@ -5,12 +5,17 @@ import { join } from "node:path";
 import type { ConfigEdit } from "../config/edit.ts";
 import type { VoiceConfig } from "../config/types.ts";
 import {
+    SPEECH_MODEL,
     engineFor,
     fileBinary,
     micBinary,
     modelDir,
     modelFor,
+    speakBinary,
+    speechEngineFor,
+    speechModelDir,
     streamBinary,
+    synthBinary,
     vadModel,
     type Engine,
     type VoiceModel,
@@ -25,6 +30,16 @@ afterEach(() => {
 });
 
 const engine: Engine = engineFor("darwin", "arm64")!;
+const speechEngine: Engine = speechEngineFor("darwin", "arm64")!;
+
+const placeSpeech = (root: string): void => {
+    mkdirSync(join(speakBinary(speechEngine, root), ".."), { recursive: true });
+    writeFileSync(speakBinary(speechEngine, root), "");
+    writeFileSync(synthBinary(speechEngine, root), "");
+    const dir = speechModelDir(SPEECH_MODEL, root);
+    mkdirSync(dir, { recursive: true });
+    for (const file of SPEECH_MODEL.files) writeFileSync(join(dir, file), "");
+};
 
 const place = (root: string, model: VoiceModel): void => {
     mkdirSync(join(micBinary(engine, root), ".."), { recursive: true });
@@ -64,6 +79,12 @@ const setup = (voice: VoiceConfig | undefined, pick: string | null = null) => {
             return { ok: true };
         },
         uninstall: () => {},
+        speechEngine: () => speechEngine,
+        installSpeech: async () => {
+            installs.push("speech");
+            placeSpeech(root);
+            return { ok: true };
+        },
     };
     const run = (args: string) => buildVoiceAlwaysCommand(rt).execute(args, ctx);
     return { root, run, messages, edits, installs };
@@ -125,6 +146,48 @@ describe("/voice-always", () => {
         expect(s.messages.at(-1)).toContain('Say "hey claude stop"');
         await s.run("cancel default");
         expect(s.edits.at(-1)).toEqual({ path: "voice.cancelPhrases", value: undefined });
+    });
+
+    test("clear phrases follow the wake phrase and can be set, cleared or reset", async () => {
+        const s = setup({ enabled: true, model: "parakeet", wakePhrases: "hey claude" });
+        place(s.root, modelFor("parakeet")!);
+        await s.run("");
+        expect(s.messages.at(-1)).toContain('Say "hey claude clear the chat"');
+        await s.run("clear hey claude fresh start");
+        await s.run("clear none");
+        await s.run("clear default");
+        expect(s.edits.slice(-3)).toEqual([
+            { path: "voice.clearPhrases", value: "hey claude fresh start" },
+            { path: "voice.clearPhrases", value: "" },
+            { path: "voice.clearPhrases", value: undefined },
+        ]);
+    });
+
+    test("speech asks, installs, and turns spoken replies on", async () => {
+        const s = setup({ enabled: true }, "install");
+        await s.run("speech");
+        expect(s.installs).toEqual(["speech"]);
+        expect(s.edits).toEqual([{ path: "voice.speech", value: true }]);
+        expect(s.messages.at(-1)).toContain('Say "hey clanker talk to me"');
+    });
+
+    test("declining the speech download changes nothing", async () => {
+        const s = setup({ enabled: true }, "cancel");
+        await s.run("speech on");
+        expect(s.installs).toEqual([]);
+        expect(s.edits).toEqual([]);
+    });
+
+    test("speech off, and talk phrases set or reset", async () => {
+        const s = setup({ enabled: true, speech: true });
+        await s.run("speech off");
+        await s.run("talk hey clanker out loud");
+        await s.run("talk default");
+        expect(s.edits).toEqual([
+            { path: "voice.speech", value: false },
+            { path: "voice.talkPhrases", value: "hey clanker out loud" },
+            { path: "voice.talkPhrases", value: undefined },
+        ]);
     });
 
     test("the wake phrase cannot be cleared or empty", async () => {

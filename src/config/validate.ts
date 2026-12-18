@@ -766,6 +766,10 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
         wakePhrases?: string;
         stopPhrases?: string;
         cancelPhrases?: string;
+        clearPhrases?: string;
+        speech?: boolean;
+        talkPhrases?: string;
+        replacements?: string;
         silenceSeconds?: number;
         wakeSound?: boolean;
     } = {};
@@ -786,6 +790,18 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
     }
     if (value.cancelPhrases !== undefined) {
         out.cancelPhrases = validateString("voice.cancelPhrases", value.cancelPhrases);
+    }
+    if (value.clearPhrases !== undefined) {
+        out.clearPhrases = validateString("voice.clearPhrases", value.clearPhrases);
+    }
+    if (value.speech !== undefined) {
+        out.speech = validateBoolean("voice.speech", value.speech);
+    }
+    if (value.talkPhrases !== undefined) {
+        out.talkPhrases = validateString("voice.talkPhrases", value.talkPhrases);
+    }
+    if (value.replacements !== undefined) {
+        out.replacements = validateString("voice.replacements", value.replacements);
     }
     if (value.silenceSeconds !== undefined) {
         out.silenceSeconds = validatePositiveNumber("voice.silenceSeconds", value.silenceSeconds);

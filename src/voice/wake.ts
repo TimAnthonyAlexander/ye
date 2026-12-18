@@ -4,24 +4,36 @@ import type { Frame } from "./frames.ts";
 export const DEFAULT_WAKE_PHRASES = "hey clanker";
 export const DEFAULT_SILENCE_SECONDS = 2.2;
 const CANCEL_WORDS = ["stop", "stop please", "cancel"];
+const CLEAR_WORDS = ["clear the chat", "clear chat", "new chat"];
 
-// Unset cancel phrases follow the wake phrases: each one followed by stop,
-// stop please or cancel.
-export const cancelPhrasesOf = (voice: VoiceConfig | undefined): string =>
-    voice?.cancelPhrases ??
+const afterWake = (voice: VoiceConfig | undefined, words: readonly string[]): string =>
     (voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES)
         .split(",")
         .map((phrase) => phrase.trim())
         .filter((phrase) => phrase.length > 0)
-        .flatMap((phrase) => CANCEL_WORDS.map((word) => `${phrase} ${word}`))
+        .flatMap((phrase) => words.map((word) => `${phrase} ${word}`))
         .join(", ");
+
+// Unset cancel and clear phrases follow the wake phrases.
+export const cancelPhrasesOf = (voice: VoiceConfig | undefined): string =>
+    voice?.cancelPhrases ?? afterWake(voice, CANCEL_WORDS);
+
+export const clearPhrasesOf = (voice: VoiceConfig | undefined): string =>
+    voice?.clearPhrases ?? afterWake(voice, CLEAR_WORDS);
+
+export const talkPhrasesOf = (voice: VoiceConfig | undefined): string =>
+    voice?.talkPhrases ?? afterWake(voice, ["talk to me"]);
 
 type Phrase = readonly string[];
 
 export interface WakeSettings {
     readonly wake: readonly Phrase[];
+    // Wake phrases that also ask for the reply to be read aloud; empty while
+    // spoken replies are off.
+    readonly talk: readonly Phrase[];
     readonly stop: readonly Phrase[];
     readonly cancel: readonly Phrase[];
+    readonly clear: readonly Phrase[];
     readonly silenceMs: number;
     readonly sound: boolean;
     // The first wake phrase as written, for the screen.
@@ -46,13 +58,15 @@ export const parsePhrases = (text: string | undefined): readonly Phrase[] =>
         )
         .filter((phrase) => phrase.length > 0);
 
-export const wakeSettings = (voice: VoiceConfig | undefined): WakeSettings => {
+export const wakeSettings = (voice: VoiceConfig | undefined, speech = false): WakeSettings => {
     const wakeText = voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES;
     const wake = parsePhrases(wakeText);
     return {
         wake: wake.length > 0 ? wake : parsePhrases(DEFAULT_WAKE_PHRASES),
+        talk: speech ? parsePhrases(talkPhrasesOf(voice)) : [],
         stop: parsePhrases(voice?.stopPhrases),
         cancel: parsePhrases(cancelPhrasesOf(voice)),
+        clear: parsePhrases(clearPhrasesOf(voice)),
         silenceMs: (voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS) * 1000,
         sound: voice?.wakeSound ?? true,
         label: wake.length > 0 ? wakeText.split(",")[0]!.trim() : DEFAULT_WAKE_PHRASES,
@@ -93,10 +107,18 @@ interface Span {
     readonly end: number;
 }
 
-const findPhrase = (words: readonly string[], phrases: readonly Phrase[]): Span | null => {
+// `joined`: also try one word fewer, for two words heard as one ("heyclanker").
+const findPhrase = (
+    words: readonly string[],
+    phrases: readonly Phrase[],
+    joined = true,
+): Span | null => {
     for (let start = 0; start < words.length; start++) {
         for (const phrase of phrases) {
-            for (const size of [phrase.length, phrase.length - 1, phrase.length + 1]) {
+            const sizes = joined
+                ? [phrase.length, phrase.length - 1, phrase.length + 1]
+                : [phrase.length, phrase.length + 1];
+            for (const size of sizes) {
                 if (size < 1 || start + size > words.length) continue;
                 if (similar(words.slice(start, start + size), phrase)) {
                     return { start, end: start + size };
@@ -142,32 +164,59 @@ const textOf = (tokens: readonly Token[]): string =>
 
 export type WakeEvent =
     | { readonly kind: "woke" }
-    | { readonly kind: "heard"; readonly text: string }
-    | { readonly kind: "send"; readonly text: string }
+    // `talk`: woken by a talk phrase, so the reply is to be read aloud.
+    | { readonly kind: "heard"; readonly text: string; readonly talk: boolean }
+    | { readonly kind: "send"; readonly text: string; readonly talk: boolean }
     // Woke, then nothing was said.
     | { readonly kind: "empty" }
-    | { readonly kind: "cancel" };
+    | { readonly kind: "cancel" }
+    | { readonly kind: "clear" }
+    // The wake phrase was heard while a reply was read aloud: stop reading.
+    | { readonly kind: "interrupt" };
+
+type Command = "cancel" | "clear";
 
 interface Capture {
     // The segment the wake phrase is in, and where in it the phrase starts and ends.
     readonly index: number;
     wakeStart: number;
     offset: number;
+    // Once heard, a talk phrase stays: the open phrase is decoded again on
+    // every frame, and one decode spelling it differently must not undo it.
+    talk: boolean;
+    // How many words the talk phrase took when it was heard.
+    talkWords: number;
     text: string;
     changedAt: number;
 }
+
+interface WakeHit extends Span {
+    readonly talk: boolean;
+}
+
+const captureOf = (index: number, hit: WakeHit, now: number): Capture => ({
+    index,
+    wakeStart: hit.start,
+    offset: hit.end,
+    talk: hit.talk,
+    talkWords: hit.talk ? hit.end - hit.start : 0,
+    text: "",
+    changedAt: now,
+});
 
 // Follows the live transcription (src/voice/stream.ts): finished phrases plus
 // the one in progress, which is decoded again on every frame. Waits for a wake
 // phrase, then gathers what follows it until the words stop changing for
 // `silenceMs`, a stop phrase ends a finished phrase, or a finished phrase is a
-// cancel phrase as a whole.
+// cancel or clear phrase as a whole. While muted (a reply is being read
+// aloud), it only listens for a cancel or wake phrase.
 export class WakeMachine {
     // Segments before this one have been looked at and are never read again.
     private base = 0;
     private capture: Capture | null = null;
     private sentences: readonly string[] = [];
     private partial = "";
+    private muted = false;
 
     constructor(private readonly settings: WakeSettings) {}
 
@@ -179,7 +228,8 @@ export class WakeMachine {
         this.sentences = frame.sentences;
         this.partial = frame.partial;
         const events: WakeEvent[] = [];
-        if (this.capture === null) this.look(now, events);
+        if (this.muted) this.listenWhileMuted(now, events);
+        else if (this.capture === null) this.look(now, events);
         if (this.capture !== null) this.follow(now, events);
         return events;
     }
@@ -188,7 +238,18 @@ export class WakeMachine {
     tick(now: number): readonly WakeEvent[] {
         const capture = this.capture;
         if (capture === null || now - capture.changedAt < this.settings.silenceMs) return [];
-        return [this.end(capture.text)];
+        return [this.end(capture.text, capture.talk)];
+    }
+
+    // The microphone hears the reply being read aloud. Muted, nothing but a
+    // cancel or wake phrase is acted on, and none of it is read once unmuted.
+    // A message the wake phrase started while muted is kept.
+    mute(on: boolean): void {
+        if (on === this.muted) return;
+        this.muted = on;
+        if (!on && this.capture !== null) return;
+        this.capture = null;
+        this.base = this.seen();
     }
 
     // Drops what is being gathered; nothing heard so far wakes it again.
@@ -217,20 +278,15 @@ export class WakeMachine {
         for (let i = this.base; i < segments.length; i++) {
             const words = normsOf(tokensOf(segments[i]!));
             const closed = i < this.sentences.length;
-            if (closed && isWhole(words, this.settings.cancel)) {
-                events.push({ kind: "cancel" });
+            const command = closed ? this.commandOf(words) : null;
+            if (command !== null) {
+                events.push({ kind: command });
                 this.base = i + 1;
                 continue;
             }
-            const hit = findPhrase(words, this.settings.wake);
+            const hit = this.wakeHit(words);
             if (hit !== null) {
-                this.capture = {
-                    index: i,
-                    wakeStart: hit.start,
-                    offset: hit.end,
-                    text: "",
-                    changedAt: now,
-                };
+                this.capture = captureOf(i, hit, now);
                 events.push({ kind: "woke" });
                 return;
             }
@@ -238,34 +294,92 @@ export class WakeMachine {
         }
     }
 
+    // A talk phrase holds a wake phrase, so it is looked for first. It must be
+    // heard whole: with a word missing, "hey clanker talk to the database"
+    // would pass for "hey clanker talk to me".
+    private wakeHit(words: readonly string[]): WakeHit | null {
+        const talk = findPhrase(words, this.settings.talk, false);
+        if (talk !== null) return { ...talk, talk: true };
+        const wake = findPhrase(words, this.settings.wake);
+        return wake === null ? null : { ...wake, talk: false };
+    }
+
+    // The speech and the user's voice land in the same transcript, so phrases
+    // are looked for anywhere in a segment, not as the whole of it. A cancel
+    // phrase stops the reading; a wake phrase stops it and starts a message.
+    private listenWhileMuted(now: number, events: WakeEvent[]): void {
+        const segments = this.segments();
+        for (let i = this.base; i < segments.length; i++) {
+            const words = normsOf(tokensOf(segments[i]!));
+            if (findPhrase(words, this.settings.cancel) !== null) {
+                events.push({ kind: "cancel" });
+                this.base = this.seen();
+                return;
+            }
+            const hit = this.wakeHit(words);
+            if (hit !== null) {
+                this.muted = false;
+                this.capture = captureOf(i, hit, now);
+                events.push({ kind: "interrupt" }, { kind: "woke" });
+                return;
+            }
+            if (i < this.sentences.length) this.base = i + 1;
+        }
+    }
+
     private follow(now: number, events: WakeEvent[]): void {
         const capture = this.capture!;
         const segments = this.segments();
         const first = tokensOf(segments[capture.index] ?? "");
-        const hit = findPhrase(normsOf(first), this.settings.wake);
+        const hit = this.wakeHit(normsOf(first));
         if (hit !== null) {
             capture.wakeStart = hit.start;
             capture.offset = hit.end;
+            if (hit.talk) {
+                capture.talk = true;
+                capture.talkWords = hit.end - hit.start;
+            }
         }
         const later = segments.slice(capture.index + 1);
-        const captured = [...first.slice(capture.offset), ...later.flatMap(tokensOf)];
+        const laterTokens = later.flatMap(tokensOf);
+        // A pause after the wake phrase puts the rest of a talk phrase in the
+        // next segment, so the talk phrase is also looked for across them.
+        if (!capture.talk) {
+            const words = normsOf([...first.slice(capture.wakeStart), ...laterTokens]);
+            const talk = findPhrase(words, this.settings.talk, false);
+            if (talk !== null && talk.start === 0) {
+                capture.talk = true;
+                capture.talkWords = talk.end;
+            }
+        }
+        if (capture.talk) {
+            // Where the phrase ends in this decode, which may have joined two
+            // of its words; the word count it was first heard with otherwise.
+            const words = normsOf([...first.slice(capture.wakeStart), ...laterTokens]);
+            const here = findPhrase(words, this.settings.talk);
+            capture.offset =
+                capture.wakeStart +
+                (here !== null && here.start === 0 ? here.end : capture.talkWords);
+        }
+        const all = [...first, ...laterTokens];
+        const captured = all.slice(capture.offset);
 
         if (this.partial === "") {
-            const utterance = normsOf([
-                ...first.slice(capture.wakeStart),
-                ...later.flatMap(tokensOf),
-            ]);
-            const cancelled =
-                isWhole(utterance, this.settings.cancel) ||
-                later.some((segment) => isWhole(normsOf(tokensOf(segment)), this.settings.cancel));
-            if (cancelled) {
+            const utterance = normsOf(all.slice(capture.wakeStart));
+            const command =
+                this.commandOf(utterance) ??
+                later
+                    .map((segment) => this.commandOf(normsOf(tokensOf(segment))))
+                    .find((found) => found !== null) ??
+                null;
+            if (command !== null) {
                 this.end("");
-                events.push({ kind: "cancel" });
+                events.push({ kind: command });
                 return;
             }
             const cut = stopAt(normsOf(captured), this.settings.stop);
             if (cut !== null) {
-                events.push(this.end(textOf(captured.slice(0, cut))));
+                events.push(this.end(textOf(captured.slice(0, cut)), capture.talk));
                 return;
             }
         }
@@ -274,13 +388,19 @@ export class WakeMachine {
         if (text !== capture.text) {
             capture.text = text;
             capture.changedAt = now;
-            events.push({ kind: "heard", text });
+            events.push({ kind: "heard", text, talk: capture.talk });
         }
     }
 
-    private end(text: string): WakeEvent {
+    private commandOf(words: readonly string[]): Command | null {
+        if (isWhole(words, this.settings.cancel)) return "cancel";
+        if (isWhole(words, this.settings.clear)) return "clear";
+        return null;
+    }
+
+    private end(text: string, talk = false): WakeEvent {
         this.capture = null;
         this.base = this.seen();
-        return text.length > 0 ? { kind: "send", text } : { kind: "empty" };
+        return text.length > 0 ? { kind: "send", text, talk } : { kind: "empty" };
     }
 }

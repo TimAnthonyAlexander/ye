@@ -1,4 +1,5 @@
 import { DEFAULT_VOICE_MODEL, VOICE_MODELS } from "../voice/catalogue.ts";
+import { DEFAULT_REPLACEMENTS } from "../voice/replace.ts";
 import { DEFAULT_SILENCE_SECONDS, DEFAULT_WAKE_PHRASES } from "../voice/wake.ts";
 import { getAt, segmentsOf } from "./dotted.ts";
 
@@ -477,6 +478,39 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description:
             "Phrases that stop the running turn like Ctrl+C. Unset: each wake phrase + stop, stop please or cancel.",
         spec: str(),
+    },
+    {
+        path: "voice.clearPhrases",
+        section: "voice",
+        label: "clearPhrases",
+        description:
+            "Phrases that run /clear. Unset: each wake phrase + clear the chat, clear chat or new chat.",
+        spec: str(),
+    },
+    {
+        path: "voice.speech",
+        section: "voice",
+        label: "speech",
+        description: "Read the reply aloud after a talk phrase; /voice-always speech installs it.",
+        spec: bool(),
+        defaultValue: false,
+    },
+    {
+        path: "voice.talkPhrases",
+        section: "voice",
+        label: "talkPhrases",
+        description:
+            "Wake phrases that also ask for a spoken reply. Unset: each wake phrase + talk to me.",
+        spec: str(),
+    },
+    {
+        path: "voice.replacements",
+        section: "voice",
+        label: "replacements",
+        description:
+            "heard=meant pairs, separated by commas, fixed in every transcript of more than one word.",
+        spec: str(),
+        defaultValue: DEFAULT_REPLACEMENTS,
     },
     {
         path: "voice.silenceSeconds",

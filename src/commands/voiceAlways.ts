@@ -1,20 +1,35 @@
 import type { ConfigEdit } from "../config/edit.ts";
-import { DEFAULT_VOICE_MODEL, modelFor } from "../voice/catalogue.ts";
+import { DEFAULT_VOICE_MODEL, SPEECH_MODEL, modelFor } from "../voice/catalogue.ts";
 import { configuredModel } from "../voice/index.ts";
+import { isSpeechEngineInstalled, isSpeechInstalled } from "../voice/install.ts";
 import {
     DEFAULT_SILENCE_SECONDS,
     DEFAULT_WAKE_PHRASES,
     cancelPhrasesOf,
+    clearPhrasesOf,
     parsePhrases,
+    talkPhrasesOf,
 } from "../voice/wake.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
 import { defaultVoiceRuntime, installIfMissing, unsupported, type VoiceRuntime } from "./voice.ts";
 
 const USAGE =
-    "/voice-always [on|off|status] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · silence <seconds> · sound on|off";
+    "/voice-always [on|off|status] · wake <phrases> · stop <phrases|none> · cancel <phrases|none|default> · clear <phrases|none|default> · talk <phrases|none|default> · speech on|off · silence <seconds> · sound on|off";
 const NONE = new Set(["none", "clear", "off", "-"]);
 
-const statusLines = (ctx: SlashCommandContext): string => {
+const speechInstalled = (rt: VoiceRuntime): boolean => {
+    const engine = rt.speechEngine();
+    return engine !== null && isSpeechInstalled(engine, rt.root);
+};
+
+const speechLine = (ctx: SlashCommandContext, rt: VoiceRuntime): string => {
+    if (ctx.config.voice?.speech !== true) return "off (/voice-always speech turns it on)";
+    return speechInstalled(rt)
+        ? `on, ${SPEECH_MODEL.label}`
+        : "on, but not installed (/voice-always speech installs it)";
+};
+
+const statusLines = (ctx: SlashCommandContext, rt: VoiceRuntime): string => {
     const voice = ctx.config.voice;
     const model = configuredModel(ctx.config);
     const on = voice?.always === true && voice.enabled === true;
@@ -23,6 +38,9 @@ const statusLines = (ctx: SlashCommandContext): string => {
         `  wake     ${voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES}`,
         `  stop     ${voice?.stopPhrases || "none"}`,
         `  cancel   ${cancelPhrasesOf(voice) || "none"}${voice?.cancelPhrases === undefined ? " (follows the wake phrases)" : ""}`,
+        `  clear    ${clearPhrasesOf(voice) || "none"}${voice?.clearPhrases === undefined ? " (follows the wake phrases)" : ""}`,
+        `  talk     ${talkPhrasesOf(voice) || "none"}${voice?.talkPhrases === undefined ? " (follows the wake phrases)" : ""}`,
+        `  speech   ${speechLine(ctx, rt)}`,
         `  silence  ${voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS}s`,
         `  sound    ${voice?.wakeSound === false ? "off" : "on"}`,
         `  model    ${model.label}${model.streams ? "" : " (cannot listen all the time; /voice-always switches to Parakeet)"}`,
@@ -40,22 +58,37 @@ const save = async (
     return { kind: "ok" };
 };
 
+type PhrasePath =
+    | "voice.wakePhrases"
+    | "voice.stopPhrases"
+    | "voice.cancelPhrases"
+    | "voice.clearPhrases"
+    | "voice.talkPhrases";
+
+// Unset, these follow the wake phrases.
+const FOLLOWS_WAKE: ReadonlySet<PhrasePath> = new Set([
+    "voice.cancelPhrases",
+    "voice.clearPhrases",
+    "voice.talkPhrases",
+]);
+
 const setPhrases = async (
     ctx: SlashCommandContext,
-    path: "voice.wakePhrases" | "voice.stopPhrases" | "voice.cancelPhrases",
+    rt: VoiceRuntime,
+    path: PhrasePath,
     what: string,
     value: string,
     canClear: boolean,
 ): Promise<SlashCommandResult> => {
     if (value.length === 0) {
-        ctx.addSystemMessage(statusLines(ctx));
+        ctx.addSystemMessage(statusLines(ctx, rt));
         return { kind: "ok" };
     }
-    if (path === "voice.cancelPhrases" && value.toLowerCase() === "default") {
+    if (FOLLOWS_WAKE.has(path) && value.toLowerCase() === "default") {
         return await save(
             ctx,
             [{ path, value: undefined }],
-            "Cancel phrases follow the wake phrases again.",
+            `${what[0]!.toUpperCase()}${what.slice(1)} phrases follow the wake phrases again.`,
         );
     }
     if (NONE.has(value.toLowerCase())) {
@@ -105,6 +138,9 @@ const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<Slash
     const voice = ctx.config.voice;
     const wake = (voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES).split(",")[0]!.trim();
     const cancel = cancelPhrasesOf(voice).split(",")[0]!.trim();
+    const clear = clearPhrasesOf(voice).split(",")[0]!.trim();
+    const talk = talkPhrasesOf(voice).split(",")[0]!.trim();
+    const speech = voice?.speech === true && speechInstalled(rt);
     const silence = voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS;
     return await save(
         ctx,
@@ -117,7 +153,66 @@ const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<Slash
             `Hands-free voice is on with ${model.label}. The microphone stays open while Ye runs.`,
             `Say "${wake}", then your message: it sends after ${silence}s of silence.`,
             ...(cancel.length > 0 ? [`Say "${cancel}" to stop a running turn, like Ctrl+C.`] : []),
+            ...(clear.length > 0 ? [`Say "${clear}" to clear the chat, like /clear.`] : []),
+            speech
+                ? talk.length > 0
+                    ? `Say "${talk}", then your message, to hear the reply read aloud.`
+                    : "Spoken replies are on, but there is no talk phrase: /voice-always talk default."
+                : "/voice-always speech adds spoken replies.",
             "/voice-always off turns it off; /voice-always status shows the phrases.",
+        ].join("\n"),
+    );
+};
+
+const speechOn = async (
+    ctx: SlashCommandContext,
+    rt: VoiceRuntime,
+): Promise<SlashCommandResult> => {
+    const engine = rt.speechEngine();
+    if (engine === null) return unsupported();
+    if (!isSpeechInstalled(engine, rt.root)) {
+        const size =
+            SPEECH_MODEL.sizeMb + (isSpeechEngineInstalled(engine, rt.root) ? 0 : engine.sizeMb);
+        const choice = await ctx.pick({
+            title: `Spoken replies need ${SPEECH_MODEL.label} and the speech engine: ${size} MB to ${rt.root}. It runs on this machine.`,
+            options: [
+                {
+                    id: "install",
+                    label: "Download and turn on",
+                    description: "31 languages, English and German among them",
+                },
+                { id: "cancel", label: "Cancel", description: "nothing is downloaded" },
+            ],
+            initialId: "install",
+        });
+        if (choice !== "install") {
+            ctx.addSystemMessage("Cancelled. Nothing was downloaded.");
+            return { kind: "ok" };
+        }
+        const sink = ctx.streamOutput();
+        let result;
+        try {
+            result = await rt.installSpeech(engine, {
+                root: rt.root,
+                onProgress: (line) => sink.write(line),
+            });
+        } finally {
+            sink.close();
+        }
+        if (!result.ok) {
+            return { kind: "error", message: `Speech install failed: ${result.error}` };
+        }
+    }
+    const talk = talkPhrasesOf(ctx.config.voice).split(",")[0]!.trim();
+    return await save(
+        ctx,
+        [{ path: "voice.speech", value: true }],
+        [
+            "Spoken replies are on.",
+            talk.length > 0
+                ? `Say "${talk}", then your message: the reply is read aloud in a sentence or three.`
+                : "There is no talk phrase yet: /voice-always talk default.",
+            "Any key, the wake phrase or the cancel phrase stops the reading.",
         ].join("\n"),
     );
 };
@@ -125,7 +220,7 @@ const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<Slash
 export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
     name: "voice-always",
     description: 'Hands-free voice: say a wake phrase ("hey clanker"), then your message.',
-    usage: "/voice-always [on|off|status|wake|stop|cancel|silence|sound]",
+    usage: "/voice-always [on|off|status|wake|stop|cancel|clear|talk|speech|silence|sound]",
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const trimmed = args.trim();
         const verb = (trimmed.split(/\s+/)[0] ?? "").toLowerCase();
@@ -142,14 +237,30 @@ export const buildVoiceAlwaysCommand = (rt: VoiceRuntime): SlashCommand => ({
                     "Hands-free voice is off. Holding Space still dictates.",
                 );
             case "status":
-                ctx.addSystemMessage(statusLines(ctx));
+                ctx.addSystemMessage(statusLines(ctx, rt));
                 return { kind: "ok" };
             case "wake":
-                return await setPhrases(ctx, "voice.wakePhrases", "wake", value, false);
+                return await setPhrases(ctx, rt, "voice.wakePhrases", "wake", value, false);
             case "stop":
-                return await setPhrases(ctx, "voice.stopPhrases", "stop", value, true);
+                return await setPhrases(ctx, rt, "voice.stopPhrases", "stop", value, true);
             case "cancel":
-                return await setPhrases(ctx, "voice.cancelPhrases", "cancel", value, true);
+                return await setPhrases(ctx, rt, "voice.cancelPhrases", "cancel", value, true);
+            case "clear":
+                return await setPhrases(ctx, rt, "voice.clearPhrases", "clear", value, true);
+            case "talk":
+                return await setPhrases(ctx, rt, "voice.talkPhrases", "talk", value, true);
+            case "speech": {
+                const on = value.toLowerCase();
+                if (on === "" || on === "on") return await speechOn(ctx, rt);
+                if (on === "off") {
+                    return await save(
+                        ctx,
+                        [{ path: "voice.speech", value: false }],
+                        "Spoken replies are off. The talk phrase now wakes like the wake phrase.",
+                    );
+                }
+                return { kind: "error", message: "Usage: /voice-always speech [on|off]" };
+            }
             case "silence": {
                 const seconds = Number(value);
                 if (

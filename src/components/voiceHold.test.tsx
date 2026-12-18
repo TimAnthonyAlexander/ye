@@ -5,6 +5,7 @@ import { render } from "ink";
 import { ChatInput } from "./input.tsx";
 import { modelFor } from "../voice/catalogue.ts";
 import type { VoiceSetup } from "../voice/index.ts";
+import { parseReplacements } from "../voice/replace.ts";
 import { closeVoice } from "../voice/session.ts";
 import { wakeSettings } from "../voice/wake.ts";
 
@@ -51,6 +52,8 @@ const voice: VoiceSetup = {
         streaming: false,
     },
     always: null,
+    speech: null,
+    replacements: [],
 };
 
 const liveVoice: VoiceSetup = {
@@ -61,6 +64,8 @@ const liveVoice: VoiceSetup = {
         streaming: true,
     },
     always: null,
+    speech: null,
+    replacements: [],
 };
 
 const handsFree = (words: string): VoiceSetup => ({
@@ -71,6 +76,8 @@ const handsFree = (words: string): VoiceSetup => ({
         streaming: true,
     },
     always: { ...wakeSettings({ silenceSeconds: 1 }), silenceMs: 300, sound: false },
+    speech: null,
+    replacements: parseReplacements(undefined),
 });
 
 const mount = (

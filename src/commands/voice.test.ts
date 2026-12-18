@@ -67,6 +67,8 @@ const setup = (opts: { voice?: { enabled?: boolean; model?: string }; pick?: str
             return { ok: true };
         },
         uninstall: (dir) => rmSync(dir, { recursive: true, force: true }),
+        speechEngine: () => null,
+        installSpeech: async () => ({ ok: true }),
     };
     return { root, ctx, rt, messages, edits, installs, titles };
 };

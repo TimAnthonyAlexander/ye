@@ -4,11 +4,13 @@ import {
     VOICE_MODELS,
     engineFor,
     modelFor,
+    speechEngineFor,
     type Engine,
     type VoiceModel,
 } from "../voice/catalogue.ts";
 import { configuredModel } from "../voice/index.ts";
 import {
+    installSpeech,
     installVoice,
     isEngineInstalled,
     isModelInstalled,
@@ -30,6 +32,8 @@ export interface VoiceRuntime {
         opts: InstallOptions,
     ) => Promise<InstallResult>;
     readonly uninstall: (root: string) => void;
+    readonly speechEngine: () => Engine | null;
+    readonly installSpeech: (engine: Engine, opts: InstallOptions) => Promise<InstallResult>;
 }
 
 export const defaultVoiceRuntime: VoiceRuntime = {
@@ -37,6 +41,8 @@ export const defaultVoiceRuntime: VoiceRuntime = {
     engine: () => engineFor(),
     install: installVoice,
     uninstall: uninstallVoice,
+    speechEngine: () => speechEngineFor(),
+    installSpeech,
 };
 
 export const unsupported = (): SlashCommandResult => ({

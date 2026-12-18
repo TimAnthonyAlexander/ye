@@ -159,6 +159,8 @@ import {
 } from "./transcriptBuilder.ts";
 import { ChatInput, type ChatInputHandle } from "./input.tsx";
 import { resolveVoice } from "../voice/index.ts";
+import { isSpeaking, speak, stopSpeaking } from "../voice/speak.ts";
+import { spokenReply } from "../voice/spokenReply.ts";
 import { runBangCommand } from "./bangCommand.ts";
 import { runEventHooks } from "../hooks/index.ts";
 import { destroyBackgroundManager, getBackgroundManager } from "../tools/bash/background.ts";
@@ -468,6 +470,13 @@ export const App = ({
     // builds and queryLoop calls see the new key without a stale closure.
     const cfgRef = useRef<Config>(initialCfg);
     const [voiceSetup, setVoiceSetup] = useState(() => resolveVoice(initialCfg));
+    const voiceRef = useRef(voiceSetup);
+    voiceRef.current = voiceSetup;
+    // A hands-free message started with a talk phrase: the reply that ends the
+    // chain is read aloud.
+    const speakReplyRef = useRef(false);
+    // Shown under the input until the reading starts.
+    const [answerAloud, setAnswerAloud] = useState(false);
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -974,6 +983,9 @@ export const App = ({
         const state = stateRef.current;
         if (!state) return;
         await stopChain();
+        stopSpeaking();
+        speakReplyRef.current = false;
+        setAnswerAloud(false);
         const oldSession = sessionRef.current;
         const newSession = await openSession(state.projectId);
         sessionRef.current = newSession;
@@ -1881,6 +1893,8 @@ export const App = ({
     };
 
     useInput((input, key) => {
+        // Any key stops a reply being read aloud, and still does what it does.
+        if (isSpeaking()) stopSpeaking();
         if (key.ctrl && input === "c") {
             // Ctrl+C: cancel reverse-search → clear input → abort stream → no-op.
             // Use /exit to quit. Search is checked first because it empties the
@@ -2189,7 +2203,42 @@ export const App = ({
 
         triggerSuggestion(failed);
 
+        const speakIt = speakReplyRef.current;
+        speakReplyRef.current = false;
+        if (speakIt && !failed) readAloud(transcript.lastReply);
+        else setAnswerAloud(false);
+
         await armBackgroundWakeup();
+    };
+
+    // Fire-and-forget: the small model shortens the reply to what is worth
+    // hearing, then it plays. Nothing here is worth an error on screen.
+    const readAloud = (reply: string): void => {
+        const speech = voiceRef.current?.speech ?? null;
+        const state = stateRef.current;
+        const provider = providerRef.current;
+        if (speech === null || !state || !provider || reply.trim().length === 0) {
+            setAnswerAloud(false);
+            return;
+        }
+        void spokenReply({
+            reply,
+            provider,
+            activeModel: state.activeModel ?? cfgRef.current.defaultModel.model,
+            sessionId: state.sessionId,
+            projectId: state.projectId,
+        })
+            .then((spoken) => {
+                // A new message since then: its reply is the one that matters.
+                if (streamingRef.current || spoken.text.length === 0) return;
+                setAnswerAloud(false);
+                return speak(speech, spoken.lang, spoken.text);
+            })
+            .catch(() => {})
+            .finally(() => {
+                // A new talk message since then keeps its own indicator.
+                if (!speakReplyRef.current) setAnswerAloud(false);
+            });
     };
 
     const cancelPendingWakeup = (): void => {
@@ -2831,6 +2880,11 @@ export const App = ({
                         onClipboardPaste={pasteClipboardImage}
                         voice={voiceSetup}
                         onVoiceCancel={stopRunning}
+                        onVoiceTalk={() => {
+                            speakReplyRef.current = true;
+                            setAnswerAloud(true);
+                        }}
+                        answerAloud={answerAloud}
                         {...(showHome
                             ? {
                                   width: heroWidth(termCols),

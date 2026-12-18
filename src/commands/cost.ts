@@ -17,6 +17,7 @@ const KIND_ORDER: readonly string[] = [
     "webSearch",
     "webFetch",
     "goal",
+    "speech",
 ];
 
 const orderKinds = (kinds: readonly string[]): readonly string[] => {

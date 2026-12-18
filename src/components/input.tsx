@@ -23,6 +23,7 @@ import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
 import { useVoiceAlways, type AlwaysStatus } from "./voiceAlways.ts";
 import { useVoiceHold, type VoiceStatus } from "./voiceHold.ts";
 import type { VoiceSetup } from "../voice/index.ts";
+import { applyReplacements } from "../voice/replace.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -182,6 +183,11 @@ interface ChatInputProps {
     readonly voice?: VoiceSetup | null;
     // A cancel phrase was heard (/voice-always): stop what is running.
     readonly onVoiceCancel?: () => void;
+    // A message started with a talk phrase is about to be sent: read the
+    // reply to it aloud.
+    readonly onVoiceTalk?: () => void;
+    // The running chain's reply will be read aloud.
+    readonly answerAloud?: boolean;
 }
 
 export interface ChatInputHandle {
@@ -251,6 +257,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         footer,
         voice,
         onVoiceCancel,
+        onVoiceTalk,
+        answerAloud,
     },
     ref,
 ) {
@@ -458,7 +466,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             while (start > 0 && c - start < count && v[start - 1] === " ") start--;
             apply(v.slice(0, start) + v.slice(c), start);
         },
-        insertText: (text) => {
+        insertText: (heard) => {
+            const text = applyReplacements(heard, voice?.replacements ?? []);
             const v = valueRef.current;
             const c = cursorRef.current;
             const joined = c > 0 && !/\s/.test(v[c - 1]!) ? ` ${text}` : text;
@@ -470,8 +479,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     const voiceAlways = useVoiceAlways({
         voice: voice ?? null,
         canSend: !disabled && submitDisabled !== true && search === null,
-        send: (text) => {
+        send: (heard, talk) => {
+            const text = applyReplacements(heard, voice?.replacements ?? []);
             const draft = valueRef.current.trimEnd();
+            if (talk) onVoiceTalk?.();
             onSubmit(
                 draft.length > 0
                     ? `${draft} ${text}`
@@ -481,12 +492,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             setHistoryIndex(null);
             setLiveBuffer("");
         },
-        insert: (text) => {
+        insert: (heard) => {
+            const text = applyReplacements(heard, voice?.replacements ?? []);
             const v = valueRef.current;
             const joined = v.length > 0 && !/\s$/.test(v) ? ` ${text}` : text;
             apply(v + joined, v.length + joined.length);
         },
         cancel: () => onVoiceCancel?.(),
+        clear: () => onSubmit("/clear"),
     });
 
     const takeSuggestion = (text: string): void => {
@@ -860,7 +873,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                       bang ? theme.warning : undefined,
                   )}
             {voiceHold.status.kind === "idle"
-                ? renderAlwaysStatus(voiceAlways.status)
+                ? renderAlwaysStatus(voiceAlways.status, answerAloud === true)
                 : renderVoiceStatus(voiceHold.status)}
             {footer !== undefined && <Box marginTop={1}>{footer}</Box>}
         </Panel>
@@ -905,23 +918,42 @@ const renderVoiceStatus = (status: VoiceStatus) => {
     }
 };
 
-const renderAlwaysStatus = (status: AlwaysStatus) => {
+const ALOUD = "◉ answers aloud";
+
+const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean) => {
     switch (status.kind) {
         case "off":
             return null;
         case "waiting":
-            return <Text dimColor wrap="truncate">{`◦ say "${status.phrase}" to talk`}</Text>;
+            return answerAloud ? (
+                <Text wrap="truncate">
+                    <Text color={theme.accent}>{ALOUD}</Text>
+                    <Text
+                        dimColor
+                    >{` when the reply is done · say "${status.phrase}" to talk`}</Text>
+                </Text>
+            ) : (
+                <Text dimColor wrap="truncate">{`◦ say "${status.phrase}" to talk`}</Text>
+            );
         case "capturing":
             return (
                 <>
                     <Text wrap="truncate">
                         <Text color={theme.danger}>● listening</Text>
-                        <Text
-                            dimColor
-                        >{` · sends after ${status.silenceSeconds}s of silence · Esc cancels`}</Text>
+                        {status.talk && <Text color={theme.accent}>{`  ${ALOUD}`}</Text>}
+                        <Text dimColor>
+                            {` · sends after ${status.silenceSeconds}s of silence · Esc cancels`}
+                        </Text>
                     </Text>
                     {status.text.length > 0 && <Text>{heardTail(status.text)}</Text>}
                 </>
+            );
+        case "speaking":
+            return (
+                <Text wrap="truncate">
+                    <Text color={theme.accent}>◉ speaking</Text>
+                    <Text dimColor> · any key or the wake phrase stops it</Text>
+                </Text>
             );
         case "failed":
             return <Text color={theme.danger}>{status.text}</Text>;

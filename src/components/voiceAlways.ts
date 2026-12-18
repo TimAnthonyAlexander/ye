@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import type { VoiceSetup } from "../voice/index.ts";
 import { listenForWake } from "../voice/session.ts";
 import { playWakeSound } from "../voice/sound.ts";
+import { isSpeaking, onSpeakingChange, stopSpeaking } from "../voice/speak.ts";
 import { WakeMachine, type WakeEvent } from "../voice/wake.ts";
 
 export type AlwaysStatus =
     | { readonly kind: "off" }
     | { readonly kind: "waiting"; readonly phrase: string }
-    | { readonly kind: "capturing"; readonly text: string; readonly silenceSeconds: number }
+    | {
+          readonly kind: "capturing";
+          readonly text: string;
+          readonly silenceSeconds: number;
+          readonly talk: boolean;
+      }
+    | { readonly kind: "speaking" }
     | { readonly kind: "failed"; readonly text: string };
 
 interface VoiceAlwaysOptions {
@@ -15,9 +22,11 @@ interface VoiceAlwaysOptions {
     // A prompt has the screen, or Enter would not send: what was said goes
     // into the draft instead.
     readonly canSend: boolean;
-    readonly send: (text: string) => void;
+    // `talk`: read the reply to it aloud.
+    readonly send: (text: string, talk: boolean) => void;
     readonly insert: (text: string) => void;
     readonly cancel: () => void;
+    readonly clear: () => void;
 }
 
 export interface VoiceAlways {
@@ -50,10 +59,11 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
             if (ticker !== null) clearInterval(ticker);
             ticker = null;
         };
-        const capturing = (text: string): AlwaysStatus => ({
+        const capturing = (text: string, talk: boolean): AlwaysStatus => ({
             kind: "capturing",
             text,
             silenceSeconds: always.silenceMs / 1000,
+            talk,
         });
 
         const handle = (events: readonly WakeEvent[]): void => {
@@ -61,19 +71,19 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
                 switch (event.kind) {
                     case "woke":
                         if (always.sound) playWakeSound();
-                        setStatus(capturing(""));
+                        setStatus(capturing("", false));
                         ticker ??= setInterval(() => {
                             if (current.capturing) handle(current.tick(performance.now()));
                             else stopTicking();
                         }, TICK_MS);
                         break;
                     case "heard":
-                        setStatus(capturing(event.text));
+                        setStatus(capturing(event.text, event.talk));
                         break;
                     case "send":
                         stopTicking();
                         setStatus(waiting);
-                        if (opts.current.canSend) opts.current.send(event.text);
+                        if (opts.current.canSend) opts.current.send(event.text, event.talk);
                         else opts.current.insert(event.text);
                         break;
                     case "empty":
@@ -82,14 +92,35 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
                         break;
                     case "cancel":
                         stopTicking();
+                        // While a reply is read aloud, the cancel phrase stops
+                        // the reading and nothing else.
+                        if (isSpeaking()) {
+                            stopSpeaking();
+                            break;
+                        }
                         setStatus(waiting);
                         opts.current.cancel();
+                        break;
+                    case "interrupt":
+                        stopSpeaking();
+                        break;
+                    case "clear":
+                        stopTicking();
+                        setStatus(waiting);
+                        if (opts.current.canSend) opts.current.clear();
                         break;
                 }
             }
         };
 
-        setStatus(waiting);
+        const speakingChanged = (): void => {
+            stopTicking();
+            current.mute(isSpeaking());
+            setStatus(isSpeaking() ? { kind: "speaking" } : waiting);
+        };
+        const unsubscribe = onSpeakingChange(speakingChanged);
+        if (isSpeaking()) speakingChanged();
+        else setStatus(waiting);
         const stop = listenForWake(voice.command, {
             frame: (frame) => handle(current.frame(frame, performance.now())),
             interrupted: (seen) => {
@@ -107,6 +138,7 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
         });
         return () => {
             stop();
+            unsubscribe();
             stopTicking();
             if (machine.current === current) machine.current = null;
         };

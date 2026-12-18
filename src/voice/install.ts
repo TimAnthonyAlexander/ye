@@ -1,15 +1,20 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
-import { cpus } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { STT_DIR } from "../storage/paths.ts";
 import {
+    SPEECH_MODEL,
     VAD_URL,
     engineDir,
     fileBinary,
     micBinary,
     modelDir,
     modelUrl,
+    speakBinary,
+    speechModelDir,
+    speechModelUrl,
     streamBinary,
+    synthBinary,
     vadModel,
     type Engine,
     type VoiceModel,
@@ -231,6 +236,92 @@ export const installVoice = async (
             return { ok: false, error: `${model.label} transcribed its sample clip as nothing` };
         }
         progress(`heard: ${text}`);
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+};
+
+export const isSpeechEngineInstalled = (engine: Engine, root: string = STT_DIR): boolean =>
+    existsSync(speakBinary(engine, root)) && existsSync(synthBinary(engine, root));
+
+export const isSpeechInstalled = (engine: Engine, root: string = STT_DIR): boolean =>
+    isSpeechEngineInstalled(engine, root) &&
+    SPEECH_MODEL.files.every((file) => existsSync(join(speechModelDir(SPEECH_MODEL, root), file)));
+
+const synthesizeCheck = async (engine: Engine, root: string): Promise<void> => {
+    const wav = join(tmpdir(), `ye-speech-check-${process.pid}.wav`);
+    try {
+        const proc = Bun.spawn({
+            cmd: [
+                synthBinary(engine, root),
+                ...SPEECH_MODEL.args(speechModelDir(SPEECH_MODEL, root)),
+                "--lang=en",
+                `--num-threads=${threadCount()}`,
+                `--output-filename=${wav}`,
+                "Ready.",
+            ],
+            env: { ...process.env, ...engineEnv(engine, root) },
+            stdout: "ignore",
+            stderr: "pipe",
+        });
+        const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+        if (code !== 0) {
+            const last = stderr.trim().split("\n").slice(-3).join("\n");
+            throw new Error(`sherpa-onnx-offline-tts exited ${code}: ${last}`);
+        }
+        // A WAV header alone is 44 bytes.
+        if (!existsSync(wav) || Bun.file(wav).size <= 44) {
+            throw new Error(`${SPEECH_MODEL.label} produced no audio`);
+        }
+    } finally {
+        rmSync(wav, { force: true });
+    }
+};
+
+// Never called without the user's yes: /voice-always speech asks first.
+export const installSpeech = async (
+    engine: Engine,
+    opts: InstallOptions = {},
+): Promise<InstallResult> => {
+    const root = opts.root ?? STT_DIR;
+    const fetchFn = opts.fetchFn ?? fetch;
+    const progress = opts.onProgress ?? (() => {});
+    try {
+        mkdirSync(root, { recursive: true });
+        if (!isSpeechEngineInstalled(engine, root)) {
+            await fetchArchive(
+                engine.url,
+                engine.archive,
+                join(root, "engine"),
+                "speech engine",
+                root,
+                fetchFn,
+                progress,
+            );
+            if (!isSpeechEngineInstalled(engine, root)) {
+                return { ok: false, error: "the engine archive has no text-to-speech program" };
+            }
+        }
+        if (!isSpeechInstalled(engine, root)) {
+            await fetchArchive(
+                speechModelUrl(SPEECH_MODEL),
+                SPEECH_MODEL.archive,
+                join(root, "speech"),
+                SPEECH_MODEL.label,
+                root,
+                fetchFn,
+                progress,
+            );
+            if (!isSpeechInstalled(engine, root)) {
+                return {
+                    ok: false,
+                    error: `${SPEECH_MODEL.label} unpacked without its model files`,
+                };
+            }
+        }
+        progress(`checking ${SPEECH_MODEL.label} on a test sentence`);
+        await synthesizeCheck(engine, root);
         return { ok: true };
     } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

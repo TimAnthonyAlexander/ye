@@ -192,6 +192,18 @@ export interface VoiceConfig {
     // Comma-separated phrases that, said on their own, stop the running turn
     // like Ctrl+C. Unset: each wake phrase followed by stop, stop please or cancel.
     readonly cancelPhrases?: string;
+    // Comma-separated phrases that, said on their own, run /clear. Unset: each
+    // wake phrase followed by clear the chat, clear chat or new chat.
+    readonly clearPhrases?: string;
+    // Read the final reply aloud after a message started with a talk phrase.
+    // Set by /voice-always speech once the speech model is installed.
+    readonly speech?: boolean;
+    // Comma-separated wake phrases that also ask for a spoken reply. Unset:
+    // each wake phrase followed by talk to me.
+    readonly talkPhrases?: string;
+    // Comma-separated `heard=meant` pairs applied to every transcript of more
+    // than one word. Unset: yay=Ye.
+    readonly replacements?: string;
     // Silence after which the message is sent. Default 2.2.
     readonly silenceSeconds?: number;
     // A sound when the wake phrase is heard. Default true.

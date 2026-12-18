@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { WakeMachine, parsePhrases, wakeSettings, type WakeEvent } from "./wake.ts";
 
-const settings = (voice: Parameters<typeof wakeSettings>[0] = {}) => ({
-    ...wakeSettings(voice),
+const settings = (voice: Parameters<typeof wakeSettings>[0] = {}, speech = false) => ({
+    ...wakeSettings(voice, speech),
     silenceMs: 3000,
 });
 
@@ -151,6 +151,133 @@ describe("WakeMachine", () => {
         const s = new Speaker(new WakeMachine(settings()));
         s.say("hey clanker stop the dev server").wait(3000);
         expect(s.sent()).toEqual(["stop the dev server"]);
+    });
+
+    test("a clear phrase on its own clears and sends nothing", () => {
+        for (const heard of [
+            "Hey Clanker, clear the chat.",
+            "hey clanker clear chat",
+            "hey clanka new chat",
+        ]) {
+            const s = new Speaker(new WakeMachine(settings()));
+            s.say(heard).wait(3000);
+            expect(s.kinds()).toEqual(["woke", "clear"]);
+        }
+    });
+
+    test("a clear phrase said after a pause still clears", () => {
+        const s = new Speaker(new WakeMachine(settings()));
+        s.say("hey clanker").wait(500).say("clear the chat");
+        expect(s.kinds()).toEqual(["woke", "clear"]);
+    });
+
+    test("words after a clear phrase make it a message", () => {
+        const s = new Speaker(new WakeMachine(settings()));
+        s.say("hey clanker clear the chat history in the database").wait(3000);
+        expect(s.sent()).toEqual(["clear the chat history in the database"]);
+    });
+
+    test("configured clear phrases replace the defaults", () => {
+        const s = new Speaker(
+            new WakeMachine(settings({ clearPhrases: "hey clanker fresh start" })),
+        );
+        s.say("hey clanker clear the chat").wait(3000);
+        s.say("hey clanker fresh start").wait(3000);
+        expect(s.kinds()).toEqual(["woke", "send", "woke", "clear"]);
+    });
+
+    test("a talk phrase asks for a spoken reply and is left out of the message", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("Hey Clanker, talk to me, what broke the build?").wait(3500);
+        expect(s.events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "what broke the build?", talk: true },
+        ]);
+    });
+
+    test("a talk phrase split by a pause after the wake phrase still counts", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("Hey Clanker.").wait(500).say("Talk to me. How ya doing?").wait(3500);
+        expect(s.events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "How ya doing?", talk: true },
+        ]);
+    });
+
+    test("a talk phrase stays heard when a later decode spells it differently", () => {
+        const machine = new WakeMachine(settings({}, true));
+        const events: WakeEvent[] = [];
+        const frame = (partial: string, now: number) =>
+            events.push(...machine.frame({ sentences: [], partial }, now));
+        frame("hey clanker talk to me", 0);
+        frame("hey clanker talk tome what broke", 300);
+        frame("hey clanker talk to me what broke", 600);
+        frame("hey clanker talk tome what broke the build", 900);
+        const closed = "hey clanker talk tome what broke the build";
+        events.push(...machine.frame({ sentences: [closed], partial: "" }, 1200));
+        events.push(...machine.tick(5000));
+        expect(events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "what broke the build", talk: true },
+        ]);
+        const heard = events.flatMap((e) => (e.kind === "heard" ? [e.text] : []));
+        expect(heard.some((t) => t.includes("talk"))).toBe(false);
+    });
+
+    test("the plain wake phrase does not ask for a spoken reply", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("hey clanker run the tests").wait(3500);
+        expect(s.events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "run the tests", talk: false },
+        ]);
+    });
+
+    test("a talk phrase missing a word is the plain wake phrase", () => {
+        const s = new Speaker(new WakeMachine(settings({}, true)));
+        s.say("hey clanker talk to the database").wait(3500);
+        expect(s.events.filter((e) => e.kind === "send")).toEqual([
+            { kind: "send", text: "talk to the database", talk: false },
+        ]);
+    });
+
+    test("with spoken replies off, the talk phrase is part of the message", () => {
+        const s = new Speaker(new WakeMachine(settings()));
+        s.say("hey clanker talk to me about it").wait(3500);
+        expect(s.sent()).toEqual(["talk to me about it"]);
+    });
+
+    test("muted, the reply being read aloud never wakes it", () => {
+        const machine = new WakeMachine(settings({}, true));
+        const s = new Speaker(machine);
+        machine.mute(true);
+        s.say("I fixed the parser and all twelve tests pass now").wait(3500);
+        machine.mute(false);
+        s.wait(3500);
+        expect(s.events).toEqual([]);
+    });
+
+    test("muted, a cancel phrase is heard inside the speech", () => {
+        const machine = new WakeMachine(settings({ cancelPhrases: "shut up" }, true));
+        const s = new Speaker(machine);
+        machine.mute(true);
+        s.say("all twelve tests pass shut up");
+        expect(s.kinds()).toEqual(["cancel"]);
+    });
+
+    test("muted, hey clanker stop interrupts at the wake phrase and then cancels", () => {
+        const machine = new WakeMachine(settings({}, true));
+        const s = new Speaker(machine);
+        machine.mute(true);
+        s.say("all twelve tests pass hey clanker stop");
+        expect(s.kinds()).toEqual(["interrupt", "woke", "cancel"]);
+    });
+
+    test("muted, the wake phrase interrupts and starts a message", () => {
+        const machine = new WakeMachine(settings({}, true));
+        const s = new Speaker(machine);
+        machine.mute(true);
+        s.say("all twelve tests hey clanker now deploy it");
+        machine.mute(false);
+        s.wait(3500);
+        expect(s.kinds()).toEqual(["interrupt", "woke", "send"]);
+        expect(s.sent()).toEqual(["now deploy it"]);
     });
 
     test("the wake phrase alone and then silence sends nothing", () => {

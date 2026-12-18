@@ -128,6 +128,83 @@ export const fileBinary = (engine: Engine, root: string = STT_DIR): string =>
 export const streamBinary = (engine: Engine, root: string = STT_DIR): string =>
     join(engineDir(engine, root), "bin", "sherpa-onnx-vad-microphone-simulated-streaming-asr");
 
+// Spoken replies need the build with text-to-speech. Dictation keeps the
+// smaller one it was installed with; on Linux arm64 they are the same archive.
+const SPEECH_ENGINE_ARCHIVES: Readonly<Record<string, readonly [string, number]>> = {
+    "darwin-arm64": ["osx-arm64-shared", 31],
+    "darwin-x64": ["osx-x64-shared", 35],
+    "linux-x64": ["linux-x64-shared", 44],
+    "linux-arm64": ["linux-aarch64-shared-cpu", 42],
+};
+
+export const speechEngineFor = (
+    platform: string = process.platform,
+    arch: string = process.arch,
+): Engine | null => {
+    const entry = SPEECH_ENGINE_ARCHIVES[`${platform}-${arch}`];
+    if (entry === undefined) return null;
+    const archive = `sherpa-onnx-v${ENGINE_VERSION}-${entry[0]}`;
+    return {
+        archive,
+        url: `${RELEASES}/v${ENGINE_VERSION}/${archive}.tar.bz2`,
+        sizeMb: entry[1],
+    };
+};
+
+export interface SpeechModel {
+    readonly label: string;
+    readonly archive: string;
+    readonly sizeMb: number;
+    readonly files: readonly string[];
+    readonly languages: ReadonlySet<string>;
+    readonly args: (dir: string) => readonly string[];
+}
+
+// Supertonic 3: one model for 31 languages, English and German among them.
+export const SPEECH_MODEL: SpeechModel = {
+    label: "Supertonic 3",
+    archive: "sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+    sizeMb: 123,
+    files: [
+        "duration_predictor.int8.onnx",
+        "text_encoder.int8.onnx",
+        "vector_estimator.int8.onnx",
+        "vocoder.int8.onnx",
+        "tts.json",
+        "unicode_indexer.bin",
+        "voice.bin",
+    ],
+    languages: new Set(
+        "ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi".split(
+            " ",
+        ),
+    ),
+    args: (dir) => [
+        `--supertonic-duration-predictor=${join(dir, "duration_predictor.int8.onnx")}`,
+        `--supertonic-text-encoder=${join(dir, "text_encoder.int8.onnx")}`,
+        `--supertonic-vector-estimator=${join(dir, "vector_estimator.int8.onnx")}`,
+        `--supertonic-vocoder=${join(dir, "vocoder.int8.onnx")}`,
+        `--supertonic-tts-json=${join(dir, "tts.json")}`,
+        `--supertonic-unicode-indexer=${join(dir, "unicode_indexer.bin")}`,
+        `--supertonic-voice-style=${join(dir, "voice.bin")}`,
+        "--sid=0",
+    ],
+};
+
+export const speechModelUrl = (model: SpeechModel = SPEECH_MODEL): string =>
+    `${RELEASES}/tts-models/${model.archive}.tar.bz2`;
+
+export const speechModelDir = (model: SpeechModel = SPEECH_MODEL, root: string = STT_DIR): string =>
+    join(root, "speech", model.archive);
+
+// Plays the audio while it is still being generated.
+export const speakBinary = (engine: Engine, root: string = STT_DIR): string =>
+    join(engineDir(engine, root), "bin", "sherpa-onnx-offline-tts-play");
+
+// Writes a file and plays nothing: what the install check runs.
+export const synthBinary = (engine: Engine, root: string = STT_DIR): string =>
+    join(engineDir(engine, root), "bin", "sherpa-onnx-offline-tts");
+
 // Silero voice activity detection: cuts the live transcription at pauses.
 export const VAD_URL = `${RELEASES}/asr-models/silero_vad.onnx`;
 
