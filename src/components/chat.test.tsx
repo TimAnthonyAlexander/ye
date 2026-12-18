@@ -176,21 +176,21 @@ describe("Chat runs", () => {
 
     test("a finished run is one line with its thinking summed", () => {
         expect(lineRows(chat(run))).toEqual([
-            " + 2 reads, 1 search · 7s thought · ctrl+o",
-            " ✗ Edit · /x/a.ts",
+            "   + 2 reads, 1 search · 7s thought · ctrl+o",
+            "   ✗ Edit · /x/a.ts",
         ]);
     });
 
     test("a failure joins the run once the model moves on", () => {
         expect(lineRows(chat([...run, tool("5", "Edit", { path: "/x/a.ts" })]))).toEqual([
-            " + 2 reads, 1 search, 2 edits · 1 failed · 7s thought · ctrl+o",
+            "   + 2 reads, 1 search, 2 edits · 1 failed · 7s thought · ctrl+o",
         ]);
     });
 
     test("Ctrl+O expands the run into its calls", () => {
         const lines = chat(run, 80, true);
-        expect(lines.some((l) => l.startsWith(" ✓ Read · /x/a.ts"))).toBe(true);
-        expect(lines.some((l) => l.startsWith(" ✓ Grep · foo"))).toBe(true);
+        expect(lines.some((l) => l.startsWith("   ✓ Read · /x/a.ts"))).toBe(true);
+        expect(lines.some((l) => l.startsWith("   ✓ Grep · foo"))).toBe(true);
         expect(lines.some((l) => l.includes("2 reads"))).toBe(false);
     });
 
@@ -216,7 +216,7 @@ describe("Chat runs", () => {
             .split("\n")
             .filter((l) => l.trim().length > 0);
         expect(lines).toHaveLength(1);
-        expect(lines[0]).toMatch(/^ . Running bun test… · 1 read, 1 command$/);
+        expect(lines[0]).toMatch(/^ {3}. Running bun test… · 1 read, 1 command$/);
     });
 
     test("a summary is cut to the width", () => {

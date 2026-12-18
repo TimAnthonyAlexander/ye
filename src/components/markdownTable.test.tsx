@@ -18,7 +18,7 @@ describe("AssistantLine with a table", () => {
             const frame = renderFrame(<AssistantLine content={MD} />, cols);
             const lines = frame.split("\n").filter((l) => l.length > 0);
             if (process.env.SHOW_FRAME) console.log(frame);
-            expect(lines[0]).toBe("  Where it stands:");
+            expect(lines[0]).toBe("Where it stands:");
             expect(lines.some((l) => /Phase {3}What/.test(l))).toBe(true);
             expect(frame.includes("|---")).toBe(false);
             expect(lines.every((l) => cellWidth(l) <= cols)).toBe(true);
@@ -27,6 +27,6 @@ describe("AssistantLine with a table", () => {
 
     test("a reply without a table renders as before", () => {
         const frame = renderFrame(<AssistantLine content="plain **bold** text" />, 80);
-        expect(frame.trimEnd()).toBe("  plain bold text");
+        expect(frame.trimEnd()).toBe("plain bold text");
     });
 });

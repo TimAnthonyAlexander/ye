@@ -36,11 +36,6 @@ export const QueuedMessage = ({ text, hint }: { text: string; hint: string }) =>
     </Panel>
 );
 
-// A reply starts, inside the edge margin, at the column the text in a message
-// panel does, so the page has one left edge. The panel marks who spoke; a reply
-// needs no marker.
-export const REPLY_INDENT = 2;
-
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.
 export const AssistantLine = ({
@@ -51,9 +46,9 @@ export const AssistantLine = ({
     footer?: string | undefined;
 }) => {
     const { stdout } = useStdout();
-    const width = lineColumns(columnsOf(stdout)) - REPLY_INDENT;
+    const width = lineColumns(columnsOf(stdout));
     return (
-        <Box marginBottom={1} paddingLeft={REPLY_INDENT}>
+        <Box marginBottom={1}>
             <Box flexDirection="column" width={width}>
                 {splitBlocks(content).map((block, i) =>
                     block.kind === "text" ? (

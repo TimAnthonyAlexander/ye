@@ -38,8 +38,12 @@ export const PANEL_CHROME_COLS = 2 * EDGE_MARGIN + 3;
 // Rows it adds around its content.
 export const PANEL_CHROME_ROWS = 2;
 
-// The width a transcript line gets inside the edge margins.
-export const lineColumns = (columns: number): number => columns - 2 * EDGE_MARGIN;
+// Columns a transcript line starts after the edge margin: the column the text
+// in a panel starts at, so the page has one left edge.
+export const LINE_INDENT = 2;
+
+// The width a transcript line gets inside the edge margins and the indent.
+export const lineColumns = (columns: number): number => columns - 2 * EDGE_MARGIN - LINE_INDENT;
 
 interface PanelProps {
     readonly bar: string | undefined;
