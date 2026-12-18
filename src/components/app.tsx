@@ -339,11 +339,13 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
 
     for (const msg of replayed.history as readonly Message[]) {
         if (msg.role === "user" && typeof msg.content === "string") {
+            const mode = replayed.userModes.get(msg);
             items.push({
                 kind: "message",
                 id: newChatItemId(),
                 role: "user",
                 content: stripDictationNote(msg.content),
+                ...(mode !== undefined ? { mode } : {}),
             });
             continue;
         }
@@ -963,12 +965,18 @@ export const App = ({
         rejectQueued: () => {},
     };
 
+    const sentMode = (): { mode?: PermissionMode } => {
+        const mode = stateRef.current?.mode;
+        return mode !== undefined ? { mode } : {};
+    };
+
     const appendUserToChat = (text: string, attachments: readonly ExpandedAttachment[]): void => {
         const userItem: ChatItem = {
             kind: "message",
             id: newChatItemId(),
             role: "user",
             content: text,
+            ...sentMode(),
         };
         const readItems: ChatItem[] = attachments.map((a) => ({
             kind: "toolCall",
@@ -1558,7 +1566,7 @@ export const App = ({
         }
         setItems((prev) => [
             ...prev,
-            { kind: "message", id: newChatItemId(), role: "user", content: text },
+            { kind: "message", id: newChatItemId(), role: "user", content: text, mode: state.mode },
         ]);
         const ctx: SlashCommandContext = {
             cwd: process.cwd(),
@@ -1779,7 +1787,13 @@ export const App = ({
         reportStatus({ state: "working", msg: toolStatusLine("Bash", { command }) });
         setItems((prev) => [
             ...prev,
-            { kind: "message", id: newChatItemId(), role: "user", content: `! ${command}` },
+            {
+                kind: "message",
+                id: newChatItemId(),
+                role: "user",
+                content: `! ${command}`,
+                mode: state.mode,
+            },
             {
                 kind: "toolCall",
                 entry: { id, name: "Bash", args: { command }, status: "running", showOutput: true },

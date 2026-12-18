@@ -1,3 +1,4 @@
+import type { PermissionMode } from "../config/index.ts";
 import type { ContextSnapshot } from "../context/snapshot.ts";
 import type { ToolCallEntry } from "./toolCall.tsx";
 
@@ -7,6 +8,8 @@ export type ChatItem =
           readonly id: string;
           readonly role: "user" | "assistant";
           readonly content: string;
+          // The mode a user message was sent in; its bar takes that mode's colour.
+          readonly mode?: PermissionMode;
           // The dim line under the reply that ended a chain: model, time, speed.
           readonly footer?: string;
       }

@@ -55,7 +55,9 @@ export const RenderItem = memo(({ item, verbose, thoughtMs }: RenderItemProps) =
         if (item.role === "assistant") {
             return <AssistantLine content={item.content} footer={item.footer} />;
         }
-        return <MessageView message={{ role: item.role, content: item.content }} />;
+        return (
+            <MessageView message={{ role: item.role, content: item.content }} mode={item.mode} />
+        );
     }
     if (item.kind === "system") {
         return (

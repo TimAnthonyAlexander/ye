@@ -118,6 +118,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
     await input.session.appendEvent({
         type: "user.message",
         content: input.userPrompt,
+        mode: input.state.mode,
         ...images,
     });
     await input.session.appendEvent({
@@ -149,6 +150,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             await input.session.appendEvent({
                 type: "user.message",
                 content: steer.text,
+                mode: input.state.mode,
                 ...steerImages,
             });
             // A rewind point of its own, like a prompt that started a chain.

@@ -1,6 +1,8 @@
 import { Box, Text, useStdout } from "ink";
 import { memo } from "react";
+import type { PermissionMode } from "../config/index.ts";
 import type { Message } from "../providers/index.ts";
+import { MODE_ROLE } from "./statusLayout.ts";
 import { InlineMarkdown, MarkdownTable } from "./markdown.tsx";
 import { splitBlocks } from "./markdownBlocks.ts";
 import { theme } from "../ui/theme.ts";
@@ -10,12 +12,13 @@ import { UltrathinkText } from "./ultrathinkText.tsx";
 
 interface MessageViewProps {
     readonly message: Message;
+    readonly mode?: PermissionMode | undefined;
 }
 
 // Drawn the way the input draws the draft, so a sent message looks like what
-// was typed.
-const UserBubble = ({ content }: { content: string }) => (
-    <Panel bar={theme.accent} marginBottom={1}>
+// was typed, its bar in the colour of the mode it was sent in.
+const UserBubble = ({ content, mode }: { content: string; mode: PermissionMode | undefined }) => (
+    <Panel bar={mode !== undefined ? theme[MODE_ROLE[mode]] : theme.accent} marginBottom={1}>
         <Text>{content.length > 0 ? <UltrathinkText text={content} /> : " "}</Text>
     </Panel>
 );
@@ -69,12 +72,12 @@ export const AssistantLine = ({
     );
 };
 
-export const MessageView = memo(({ message }: MessageViewProps) => {
+export const MessageView = memo(({ message, mode }: MessageViewProps) => {
     if (message.role === "tool" || message.role === "system") return null;
     const content = message.content ?? "";
 
     if (message.role === "user") {
-        return <UserBubble content={content} />;
+        return <UserBubble content={content} mode={mode} />;
     }
 
     return <AssistantLine content={content} />;

@@ -432,7 +432,7 @@ class BackgroundSubagentManager {
 }
 
 const userItem = (content: string) =>
-    ({ kind: "message", id: newChatItemId(), role: "user", content }) as const;
+    ({ kind: "message", id: newChatItemId(), role: "user", content, mode: "AUTO" }) as const;
 
 const endLine = (task: BackgroundSubagentTask, status: TerminalStatus): string => {
     switch (status) {

@@ -54,7 +54,11 @@ export interface ReplayedSession {
     readonly sessionRules: readonly PermissionRule[];
     // The /goal still active when the file ends, if any.
     readonly goal: string | null;
+    // The mode each user message in `history` was sent in, where it was recorded.
+    readonly userModes: ReadonlyMap<Message, PermissionMode>;
 }
+
+const MODES: readonly unknown[] = ["NORMAL", "AUTO", "PLAN"];
 
 interface RawEvent {
     readonly type?: string;
@@ -115,6 +119,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         prompted?: boolean;
     }> = [];
     const promptedIds = new Set<string>();
+    const userModes = new Map<Message, PermissionMode>();
 
     let pendingText = "";
     let pendingToolCalls: ToolCallRequest[] = [];
@@ -155,11 +160,13 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 commitAssistant();
                 if (typeof evt.content === "string") {
                     const images = Array.isArray(evt.images) ? evt.images.filter(isImageRef) : [];
-                    history.push({
+                    const msg: Message = {
                         role: "user",
                         content: evt.content,
                         ...(images.length > 0 ? { images } : {}),
-                    });
+                    };
+                    history.push(msg);
+                    if (MODES.includes(evt.mode)) userModes.set(msg, evt.mode as PermissionMode);
                 }
                 pendingText = "";
                 pendingToolCalls = [];
@@ -354,6 +361,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         title,
         sessionRules: sessionRules.map((entry) => entry.rule),
         goal,
+        userModes,
     };
 };
 

@@ -37,6 +37,16 @@ describe("replaySessionFile", () => {
         expect((await replaySessionFile(cleared)).goal).toBeNull();
     });
 
+    test("keeps the mode each user message was sent in", async () => {
+        const path = await writeJsonl([
+            { type: "user.message", content: "plan it", mode: "PLAN" },
+            { type: "user.message", content: "do it", mode: "AUTO" },
+            { type: "user.message", content: "old session" },
+        ]);
+        const out = await replaySessionFile(path);
+        expect(out.history.map((m) => out.userModes.get(m))).toEqual(["PLAN", "AUTO", undefined]);
+    });
+
     test("marks a tool call the user was asked about", async () => {
         const path = await writeJsonl([
             { type: "user.message", content: "go" },
