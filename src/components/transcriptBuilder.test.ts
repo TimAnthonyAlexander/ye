@@ -72,6 +72,18 @@ describe("TranscriptBuilder", () => {
         expect(store.get().items[1]).toMatchObject({ content: "second" });
     });
 
+    test("lastReply holds every paragraph of the final text block", () => {
+        const { builder, feed } = build();
+        feed(
+            { type: "model.text", delta: "Before the call." },
+            toolCall("t1", "Read", { path: "a.ts" }),
+            { type: "model.text", delta: "One.\n\nTwo." },
+            { type: "model.text", delta: "\n\nThree." },
+            { type: "turn.end", stopReason: "end_turn" } as Event,
+        );
+        expect(builder.lastReply).toBe("One.\n\nTwo.\n\nThree.");
+    });
+
     test("a tool call ends the text block and its result updates the same row", () => {
         const { store, feed } = build();
         feed(

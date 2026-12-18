@@ -242,7 +242,7 @@ export class TranscriptBuilder {
     // The streaming text set to `text`, and `done` (if any) appended as a reply
     // item, in one change: see TranscriptChange.
     private moveText(done: string, continues: boolean, text: string): void {
-        if (done.length > 0 && !continues) this.lastReply = done;
+        if (done.length > 0) this.lastReply = continues ? `${this.lastReply}\n\n${done}` : done;
         const item: ChatItem = {
             kind: "message",
             id: newChatItemId(),
