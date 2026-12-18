@@ -182,6 +182,20 @@ export interface VoiceConfig {
     readonly enabled?: boolean;
     // A model id from src/voice/catalogue.ts.
     readonly model?: string;
+    // /voice-always: listen all the time for a wake phrase, then send what is
+    // said after it. Needs a model that streams.
+    readonly always?: boolean;
+    // Comma-separated. Default "hey clanker".
+    readonly wakePhrases?: string;
+    // Comma-separated phrases that end a message early and send it. Unset: none.
+    readonly stopPhrases?: string;
+    // Comma-separated phrases that, said on their own, stop the running turn
+    // like Ctrl+C. Unset: each wake phrase followed by stop, stop please or cancel.
+    readonly cancelPhrases?: string;
+    // Silence after which the message is sent. Default 3.
+    readonly silenceSeconds?: number;
+    // A sound when the wake phrase is heard. Default true.
+    readonly wakeSound?: boolean;
 }
 
 export interface UiConfig {

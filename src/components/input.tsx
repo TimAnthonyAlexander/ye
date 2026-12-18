@@ -20,6 +20,7 @@ import { letterStyle, rowSegments } from "./ultrathinkText.tsx";
 import { ttyStdin } from "../ui/tty.ts";
 import { onMainScreen } from "../ui/screen.ts";
 import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
+import { useVoiceAlways, type AlwaysStatus } from "./voiceAlways.ts";
 import { useVoiceHold, type VoiceStatus } from "./voiceHold.ts";
 import type { VoiceSetup } from "../voice/index.ts";
 
@@ -179,6 +180,8 @@ interface ChatInputProps {
     readonly footer?: ReactNode;
     // Set while dictation is on and installed: holding Space records.
     readonly voice?: VoiceSetup | null;
+    // A cancel phrase was heard (/voice-always): stop what is running.
+    readonly onVoiceCancel?: () => void;
 }
 
 export interface ChatInputHandle {
@@ -247,6 +250,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         width,
         footer,
         voice,
+        onVoiceCancel,
     },
     ref,
 ) {
@@ -463,6 +467,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         },
     });
 
+    const voiceAlways = useVoiceAlways({
+        voice: voice ?? null,
+        canSend: !disabled && submitDisabled !== true && search === null,
+        send: (text) => {
+            const draft = valueRef.current.trimEnd();
+            onSubmit(
+                draft.length > 0
+                    ? `${draft} ${text}`
+                    : text.charAt(0).toUpperCase() + text.slice(1),
+            );
+            apply("", 0);
+            setHistoryIndex(null);
+            setLiveBuffer("");
+        },
+        insert: (text) => {
+            const v = valueRef.current;
+            const joined = v.length > 0 && !/\s$/.test(v) ? ` ${text}` : text;
+            apply(v + joined, v.length + joined.length);
+        },
+        cancel: () => onVoiceCancel?.(),
+    });
+
     const takeSuggestion = (text: string): void => {
         exitHistoryNav();
         apply(text, text.length);
@@ -478,6 +504,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             return;
         }
 
+        if (key.escape && voiceAlways.cancelCapture()) return;
         if (voiceHold.handleKey(input, key) === "consumed") return;
 
         // `searching`/`disabled` are already ruled out by the early returns above.
@@ -804,7 +831,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // `!<command>` runs in the shell — accent the whole input (bar and text)
     // the moment the buffer starts with "!" so command mode is obvious.
     const bang = !disabled && value.trimStart().startsWith("!");
-    const recording = voiceHold.status.kind === "listening";
+    const recording =
+        voiceHold.status.kind === "listening" || voiceAlways.status.kind === "capturing";
     const accent = recording
         ? theme.danger
         : disabled
@@ -831,7 +859,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                       inner,
                       bang ? theme.warning : undefined,
                   )}
-            {renderVoiceStatus(voiceHold.status)}
+            {voiceHold.status.kind === "idle"
+                ? renderAlwaysStatus(voiceAlways.status)
+                : renderVoiceStatus(voiceHold.status)}
             {footer !== undefined && <Box marginTop={1}>{footer}</Box>}
         </Panel>
     );
@@ -872,6 +902,29 @@ const renderVoiceStatus = (status: VoiceStatus) => {
             );
         case "notice":
             return <Text color={status.error ? theme.danger : theme.warning}>{status.text}</Text>;
+    }
+};
+
+const renderAlwaysStatus = (status: AlwaysStatus) => {
+    switch (status.kind) {
+        case "off":
+            return null;
+        case "waiting":
+            return <Text dimColor wrap="truncate">{`◦ say "${status.phrase}" to talk`}</Text>;
+        case "capturing":
+            return (
+                <>
+                    <Text wrap="truncate">
+                        <Text color={theme.danger}>● listening</Text>
+                        <Text
+                            dimColor
+                        >{` · sends after ${status.silenceSeconds}s of silence · Esc cancels`}</Text>
+                    </Text>
+                    {status.text.length > 0 && <Text>{heardTail(status.text)}</Text>}
+                </>
+            );
+        case "failed":
+            return <Text color={theme.danger}>{status.text}</Text>;
     }
 };
 

@@ -1856,6 +1856,30 @@ export const App = ({
         // initial config and would lose persisted keys.
     }, [config]);
 
+    // Ctrl+C on an empty input, and a /voice-always cancel phrase.
+    const stopRunning = (): void => {
+        if (streamingRef.current && abortRef.current) {
+            // If the user already queued a follow-up while the model was
+            // streaming, treat it as "interrupt and proceed": abort the current
+            // turn and let sendNow's finally-path drain the next queued message
+            // immediately. Otherwise, clear and post a "(stopped)" marker so
+            // the user sees the abort took effect.
+            const hasQueued = queueRef.current.length > 0;
+            abortRef.current.abort();
+            if (hasQueued) {
+                return;
+            }
+            queueRef.current = [];
+            syncQueueDisplay();
+            setItems((prev) => [
+                ...prev,
+                { kind: "system", id: newChatItemId(), content: "(stopped)" },
+            ]);
+        }
+        idleCompactRef.current?.abort();
+        cancelPendingWakeup();
+    };
+
     useInput((input, key) => {
         if (key.ctrl && input === "c") {
             // Ctrl+C: cancel reverse-search → clear input → abort stream → no-op.
@@ -1884,26 +1908,7 @@ export const App = ({
                 }
                 return;
             }
-            if (streamingRef.current && abortRef.current) {
-                // If the user already queued a follow-up while the model was
-                // streaming, treat Ctrl+C as "interrupt and proceed": abort
-                // the current turn and let sendNow's finally-path drain the
-                // next queued message immediately. Otherwise, clear and post
-                // a "(stopped)" marker so the user sees the abort took effect.
-                const hasQueued = queueRef.current.length > 0;
-                abortRef.current.abort();
-                if (hasQueued) {
-                    return;
-                }
-                queueRef.current = [];
-                syncQueueDisplay();
-                setItems((prev) => [
-                    ...prev,
-                    { kind: "system", id: newChatItemId(), content: "(stopped)" },
-                ]);
-            }
-            idleCompactRef.current?.abort();
-            cancelPendingWakeup();
+            stopRunning();
             return;
         }
         if (key.ctrl && input === "o") {
@@ -2825,6 +2830,7 @@ export const App = ({
                         onPasteText={pasteText}
                         onClipboardPaste={pasteClipboardImage}
                         voice={voiceSetup}
+                        onVoiceCancel={stopRunning}
                         {...(showHome
                             ? {
                                   width: heroWidth(termCols),

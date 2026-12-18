@@ -1,4 +1,5 @@
 import { DEFAULT_VOICE_MODEL, VOICE_MODELS } from "../voice/catalogue.ts";
+import { DEFAULT_SILENCE_SECONDS, DEFAULT_WAKE_PHRASES } from "../voice/wake.ts";
 import { getAt, segmentsOf } from "./dotted.ts";
 
 export type ConfigValue = string | number | boolean;
@@ -445,6 +446,53 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Speech model for dictation; /voice model downloads one that is missing.",
         spec: options(...VOICE_MODELS.map((model) => model.id)),
         defaultValue: DEFAULT_VOICE_MODEL,
+    },
+    {
+        path: "voice.always",
+        section: "voice",
+        label: "always",
+        description: "Listen for the wake phrase all the time, then send what follows it.",
+        spec: bool(),
+        defaultValue: false,
+    },
+    {
+        path: "voice.wakePhrases",
+        section: "voice",
+        label: "wakePhrases",
+        description: "Phrases that start hands-free dictation, separated by commas.",
+        spec: str(),
+        defaultValue: DEFAULT_WAKE_PHRASES,
+    },
+    {
+        path: "voice.stopPhrases",
+        section: "voice",
+        label: "stopPhrases",
+        description: "Phrases that end it and send at once, separated by commas.",
+        spec: str(),
+    },
+    {
+        path: "voice.cancelPhrases",
+        section: "voice",
+        label: "cancelPhrases",
+        description:
+            "Phrases that stop the running turn like Ctrl+C. Unset: each wake phrase + stop, stop please or cancel.",
+        spec: str(),
+    },
+    {
+        path: "voice.silenceSeconds",
+        section: "voice",
+        label: "silenceSeconds",
+        description: "Seconds of silence after which hands-free dictation sends.",
+        spec: { kind: "number", min: 1, max: 30, step: 0.5, integer: false },
+        defaultValue: DEFAULT_SILENCE_SECONDS,
+    },
+    {
+        path: "voice.wakeSound",
+        section: "voice",
+        label: "wakeSound",
+        description: "Play a sound when the wake phrase is heard.",
+        spec: bool(),
+        defaultValue: true,
     },
 
     {

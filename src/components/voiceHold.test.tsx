@@ -6,6 +6,7 @@ import { ChatInput } from "./input.tsx";
 import { modelFor } from "../voice/catalogue.ts";
 import type { VoiceSetup } from "../voice/index.ts";
 import { closeVoice } from "../voice/session.ts";
+import { wakeSettings } from "../voice/wake.ts";
 
 class FakeStdout extends EventEmitter {
     readonly isTTY = false;
@@ -49,6 +50,7 @@ const voice: VoiceSetup = {
         env: { FAKE_MIC_TEXT: "add a test for it" },
         streaming: false,
     },
+    always: null,
 };
 
 const liveVoice: VoiceSetup = {
@@ -58,18 +60,40 @@ const liveVoice: VoiceSetup = {
         env: { FAKE_STREAM_WORDS: "make the button blue" },
         streaming: true,
     },
+    always: null,
 };
 
-const mount = (setup: VoiceSetup = voice) => {
+const handsFree = (words: string): VoiceSetup => ({
+    model: modelFor("parakeet")!,
+    command: {
+        cmd: [process.execPath, join(import.meta.dir, "../voice/fixtures/fakeStream.ts")],
+        env: { FAKE_STREAM_WORDS: words },
+        streaming: true,
+    },
+    always: { ...wakeSettings({ silenceSeconds: 1 }), silenceMs: 300, sound: false },
+});
+
+const mount = (
+    setup: VoiceSetup = voice,
+    handlers: { onSubmit?: (text: string) => void; onVoiceCancel?: () => void } = {},
+) => {
     const stdout = new FakeStdout();
     const stdin = new KeyStdin();
-    const instance = render(<ChatInput onSubmit={() => {}} disabled={false} voice={setup} />, {
-        stdout: stdout as unknown as NodeJS.WriteStream,
-        stdin: stdin as unknown as NodeJS.ReadStream,
-        debug: true,
-        patchConsole: false,
-        exitOnCtrlC: false,
-    });
+    const instance = render(
+        <ChatInput
+            onSubmit={handlers.onSubmit ?? (() => {})}
+            disabled={false}
+            voice={setup}
+            {...(handlers.onVoiceCancel ? { onVoiceCancel: handlers.onVoiceCancel } : {})}
+        />,
+        {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            patchConsole: false,
+            exitOnCtrlC: false,
+        },
+    );
     return {
         stdout,
         stdin,
@@ -162,6 +186,54 @@ describe("hold Space to dictate", () => {
             await Bun.sleep(400);
             expect(stdout.frame).not.toContain("listening");
             expect(stdout.frame).not.toContain("add a test");
+        } finally {
+            unmount();
+        }
+    });
+});
+
+describe("hands-free voice", () => {
+    test("the wake phrase starts a message that sends itself after the silence", async () => {
+        const sent: string[] = [];
+        const { stdout, unmount } = mount(handsFree("hey clanker make the button blue"), {
+            onSubmit: (text) => sent.push(text),
+        });
+        try {
+            await waitFor(() => stdout.frame.includes('say "hey clanker" to talk'));
+            await waitFor(() => stdout.frame.includes("● listening"));
+            await waitFor(() => sent.length > 0);
+            expect(sent).toEqual(["Make the button blue"]);
+            await waitFor(() => !stdout.frame.includes("● listening"));
+        } finally {
+            unmount();
+        }
+    });
+
+    test("a draft in the input goes out with it", async () => {
+        const sent: string[] = [];
+        const { stdin, unmount } = mount(handsFree("hey clanker make the button blue"), {
+            onSubmit: (text) => sent.push(text),
+        });
+        try {
+            await type(stdin, "please");
+            await waitFor(() => sent.length > 0);
+            expect(sent).toEqual(["please make the button blue"]);
+        } finally {
+            unmount();
+        }
+    });
+
+    test("a cancel phrase stops the running turn and sends nothing", async () => {
+        const sent: string[] = [];
+        let cancels = 0;
+        const { unmount } = mount(handsFree("hey clanker stop please"), {
+            onSubmit: (text) => sent.push(text),
+            onVoiceCancel: () => cancels++,
+        });
+        try {
+            await waitFor(() => cancels > 0);
+            await Bun.sleep(400);
+            expect(sent).toEqual([]);
         } finally {
             unmount();
         }

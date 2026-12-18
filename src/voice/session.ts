@@ -9,7 +9,8 @@ import {
     type VoiceModel,
 } from "./catalogue.ts";
 import { engineEnv, threadCount } from "./install.ts";
-import { WarmStream } from "./stream.ts";
+import type { Frame } from "./frames.ts";
+import { WarmStream, type StreamListener } from "./stream.ts";
 
 // sherpa-onnx-microphone-offline loads the model, opens the microphone and
 // toggles with Enter on stdin: Enter starts a recording, Enter stops it and the
@@ -272,6 +273,93 @@ class WarmMic {
 
 let warm: WarmMic | WarmStream | null = null;
 
+export interface WakeListener {
+    frame(frame: Frame): void;
+    interrupted(seen: number): void;
+    idle(): boolean;
+    // Gave up: the program died three times without hearing anything.
+    failed(err: Error): void;
+}
+
+interface WakeArm {
+    readonly key: string;
+    readonly command: SessionCommand;
+    readonly listener: WakeListener;
+    stream: WarmStream | null;
+    attached: StreamListener | null;
+    failures: number;
+    timer: ReturnType<typeof setTimeout> | null;
+}
+
+const MAX_WAKE_FAILURES = 3;
+const WAKE_RETRY_MS = 1000;
+
+let wake: WakeArm | null = null;
+
+const attach = (arm: WakeArm): void => {
+    arm.timer = null;
+    if (wake !== arm) return;
+    if (warm !== null && warm.dead) warm = null;
+    // Another model's program has the microphone; re-arming with that model
+    // follows from the setup change that started it.
+    if (warm !== null && (warm.key !== arm.key || !(warm instanceof WarmStream))) return;
+    const stream = warm ?? new WarmStream(arm.key, arm.command);
+    warm = stream;
+    const attached: StreamListener = {
+        frame: (frame) => {
+            arm.failures = 0;
+            arm.listener.frame(frame);
+        },
+        interrupted: (seen) => arm.listener.interrupted(seen),
+        idle: () => arm.listener.idle(),
+        closed: (err) => {
+            if (warm === stream) warm = null;
+            if (wake !== arm || arm.stream !== stream) return;
+            arm.stream = null;
+            arm.attached = null;
+            if (err !== null) {
+                arm.failures += 1;
+                if (arm.failures >= MAX_WAKE_FAILURES) {
+                    wake = null;
+                    arm.listener.failed(err);
+                    return;
+                }
+            }
+            arm.timer = setTimeout(() => attach(arm), err === null ? 0 : WAKE_RETRY_MS);
+        },
+    };
+    arm.stream = stream;
+    arm.attached = attached;
+    stream.listen(attached);
+};
+
+const disarm = (arm: WakeArm): void => {
+    if (arm.timer !== null) clearTimeout(arm.timer);
+    arm.timer = null;
+    if (arm.stream !== null && arm.attached !== null) arm.stream.unlisten(arm.attached);
+    arm.stream = null;
+    arm.attached = null;
+    if (wake === arm) wake = null;
+};
+
+// Hears everything said while no Space hold records, on the streaming program
+// a hold uses, kept up across restarts. Returns the way to stop listening.
+export const listenForWake = (command: SessionCommand, listener: WakeListener): (() => void) => {
+    if (wake !== null) disarm(wake);
+    const arm: WakeArm = {
+        key: JSON.stringify(command),
+        command,
+        listener,
+        stream: null,
+        attached: null,
+        failures: 0,
+        timer: null,
+    };
+    wake = arm;
+    attach(arm);
+    return () => disarm(arm);
+};
+
 // Records through the session's microphone program, starting it on first use
 // and again whenever the command changes (another model) or it died. `onText`
 // gets the words heard so far, on a streaming model only.
@@ -290,6 +378,7 @@ export const recordVoice = (
 
 // Lets go of the microphone: dictation was switched off.
 export const closeVoice = (): void => {
+    if (wake !== null) disarm(wake);
     warm?.close();
     warm = null;
 };

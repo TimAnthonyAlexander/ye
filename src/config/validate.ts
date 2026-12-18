@@ -759,12 +759,39 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
     if (!isObject(value)) {
         throw new ConfigValidationError("voice must be an object");
     }
-    const out: { enabled?: boolean; model?: string } = {};
+    const out: {
+        enabled?: boolean;
+        model?: string;
+        always?: boolean;
+        wakePhrases?: string;
+        stopPhrases?: string;
+        cancelPhrases?: string;
+        silenceSeconds?: number;
+        wakeSound?: boolean;
+    } = {};
     if (value.enabled !== undefined) {
         out.enabled = validateBoolean("voice.enabled", value.enabled);
     }
     if (value.model !== undefined) {
         out.model = validateString("voice.model", value.model);
+    }
+    if (value.always !== undefined) {
+        out.always = validateBoolean("voice.always", value.always);
+    }
+    if (value.wakePhrases !== undefined) {
+        out.wakePhrases = validateString("voice.wakePhrases", value.wakePhrases);
+    }
+    if (value.stopPhrases !== undefined) {
+        out.stopPhrases = validateString("voice.stopPhrases", value.stopPhrases);
+    }
+    if (value.cancelPhrases !== undefined) {
+        out.cancelPhrases = validateString("voice.cancelPhrases", value.cancelPhrases);
+    }
+    if (value.silenceSeconds !== undefined) {
+        out.silenceSeconds = validatePositiveNumber("voice.silenceSeconds", value.silenceSeconds);
+    }
+    if (value.wakeSound !== undefined) {
+        out.wakeSound = validateBoolean("voice.wakeSound", value.wakeSound);
     }
     return out;
 };

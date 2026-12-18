@@ -32,8 +32,9 @@ describe("isOlderThan", () => {
     test("compares numerically, not lexically", () => {
         expect(isOlderThan("6.12.3", MIN_DARIO_VERSION)).toBe(true);
         expect(isOlderThan("6.9.99", "6.10.0")).toBe(true);
-        expect(isOlderThan("6.23.5", MIN_DARIO_VERSION)).toBe(false);
+        expect(isOlderThan("6.23.5", MIN_DARIO_VERSION)).toBe(true);
         expect(isOlderThan("6.30.5", MIN_DARIO_VERSION)).toBe(false);
+        expect(isOlderThan("6.32.2", MIN_DARIO_VERSION)).toBe(false);
         expect(isOlderThan("7.0.0", MIN_DARIO_VERSION)).toBe(false);
     });
 

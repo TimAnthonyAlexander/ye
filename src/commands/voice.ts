@@ -39,7 +39,7 @@ export const defaultVoiceRuntime: VoiceRuntime = {
     uninstall: uninstallVoice,
 };
 
-const unsupported = (): SlashCommandResult => ({
+export const unsupported = (): SlashCommandResult => ({
     kind: "error",
     message: `Voice dictation runs on macOS and Linux (x64 or arm64). This is ${process.platform}-${process.arch}, and sherpa-onnx's Windows build has no microphone program.`,
 });
@@ -80,27 +80,35 @@ const pickModel = async (
     return picked === null ? null : (modelFor(picked) ?? null);
 };
 
+// The error to report, or null once the engine and the model are on disk.
+export const installIfMissing = async (
+    ctx: SlashCommandContext,
+    engine: Engine,
+    model: VoiceModel,
+    rt: VoiceRuntime,
+): Promise<string | null> => {
+    if (isEngineInstalled(engine, rt.root) && isModelInstalled(model, rt.root)) return null;
+    const sink = ctx.streamOutput();
+    let result: InstallResult;
+    try {
+        result = await rt.install(engine, model, {
+            root: rt.root,
+            onProgress: (line) => sink.write(line),
+        });
+    } finally {
+        sink.close();
+    }
+    return result.ok ? null : `Voice install failed: ${result.error}`;
+};
+
 const enable = async (
     ctx: SlashCommandContext,
     engine: Engine,
     model: VoiceModel,
     rt: VoiceRuntime,
 ): Promise<SlashCommandResult> => {
-    if (!isEngineInstalled(engine, rt.root) || !isModelInstalled(model, rt.root)) {
-        const sink = ctx.streamOutput();
-        let result: InstallResult;
-        try {
-            result = await rt.install(engine, model, {
-                root: rt.root,
-                onProgress: (line) => sink.write(line),
-            });
-        } finally {
-            sink.close();
-        }
-        if (!result.ok) {
-            return { kind: "error", message: `Voice install failed: ${result.error}` };
-        }
-    }
+    const failed = await installIfMissing(ctx, engine, model, rt);
+    if (failed !== null) return { kind: "error", message: failed };
     await ctx.saveConfigEdits([
         { path: "voice.enabled", value: true },
         { path: "voice.model", value: model.id },

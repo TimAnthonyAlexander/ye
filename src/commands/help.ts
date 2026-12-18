@@ -19,6 +19,7 @@ const KEYS: readonly (readonly [string, string])[] = [
     ["Ctrl+W", "delete the word before the cursor"],
     ["Ctrl+V", "paste the clipboard image as [Image #N] (Cmd+V works where the terminal allows)"],
     ["hold Space", "dictate into the input (set up with /voice)"],
+    ['"hey clanker"', "hands-free: say the wake phrase, then your message (/voice-always)"],
     ["!cmd", "run one shell command"],
     ["@", "open the file-mention picker"],
     ["/", "open the command picker"],

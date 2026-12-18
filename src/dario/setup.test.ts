@@ -192,7 +192,7 @@ describe("ensureDarioReady", () => {
 describe("dario version", () => {
     test("a current dario is not asked about", async () => {
         const { surface, titles } = surfaceOf([]);
-        const { rt, log } = runtimeOf({ version: "6.23.5" });
+        const { rt, log } = runtimeOf({ version: "6.30.5" });
         await ensureDarioReady(surface, rt, BASE);
         expect(titles).toHaveLength(0);
         expect(log).not.toContain("upgrade");
@@ -204,7 +204,7 @@ describe("dario version", () => {
         const result = await ensureDarioReady(surface, rt, BASE);
         expect(titles[0]).toContain("Upgrade dario 6.12.3");
         expect(messages.join("\n")).toContain("dario upgrade");
-        expect(messages.join("\n")).toContain("6.23.5");
+        expect(messages.join("\n")).toContain("6.30.5");
         expect(log).toEqual(["upgrade", "probe"]);
         expect(result).toEqual({ ok: true, note: "dario proxy reachable." });
     });

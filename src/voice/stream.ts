@@ -53,6 +53,18 @@ interface StreamRec {
     readonly result: Promise<string>;
 }
 
+// Hears everything while no recording is open: /voice-always's wake phrase
+// listener. While one is attached the program is never paused.
+export interface StreamListener {
+    frame(frame: Frame): void;
+    // A recording had the microphone; the first `seen` segments were its.
+    interrupted(seen: number): void;
+    // Not in the middle of a message, so the program may be started over.
+    idle(): boolean;
+    // The program ended: an error when it died, null when it was closed.
+    closed(err: Error | null): void;
+}
+
 export class WarmStream {
     private readonly proc: Bun.Subprocess;
     private readonly parser = new FrameParser();
@@ -71,6 +83,7 @@ export class WarmStream {
     // The phrase in progress when the last recording ended, and what of it that
     // recording already returned, so the next one does not repeat it.
     private carry: { readonly index: number; readonly text: string } | null = null;
+    private listener: StreamListener | null = null;
     private readonly onExit = (): void => this.close();
     dead = false;
 
@@ -129,6 +142,7 @@ export class WarmStream {
             result,
         };
         this.active = rec;
+        this.listener?.interrupted(this.seen());
         this.resume();
         this.ready.then(
             () => rec.resolveListening(),
@@ -141,9 +155,32 @@ export class WarmStream {
         };
     }
 
+    listen(listener: StreamListener): void {
+        this.listener = listener;
+        this.clearSettle();
+        listener.interrupted(this.seen());
+        this.resume();
+    }
+
+    unlisten(listener: StreamListener): void {
+        if (this.listener !== listener) return;
+        this.listener = null;
+        this.pauseIfIdle();
+    }
+
     close(): void {
+        this.shut(null);
+    }
+
+    private seen(): number {
+        return this.phrases.length + (this.partial === "" ? 0 : 1);
+    }
+
+    private shut(err: Error | null): void {
         if (this.dead) return;
         this.dead = true;
+        const listener = this.listener;
+        this.listener = null;
         this.clearSettle();
         if (this.frameTimer !== null) clearTimeout(this.frameTimer);
         process.removeListener("exit", this.onExit);
@@ -156,6 +193,7 @@ export class WarmStream {
         }
         killGroup(this.proc, "SIGKILL");
         this.proc.terminal?.close();
+        listener?.closed(err);
     }
 
     private stop(rec: StreamRec): Promise<string> {
@@ -175,10 +213,11 @@ export class WarmStream {
         if (this.active === rec) this.active = null;
         if (this.partial !== "") this.carry = { index: this.phrases.length, text: this.partial };
         rec.resolveResult(text);
+        this.listener?.interrupted(this.seen());
         this.pauseIfIdle();
         // A phrase that never closes (noise the detector takes for speech)
         // would run on into the next hold: start over instead.
-        if (!this.paused) {
+        if (!this.paused && this.listener === null) {
             this.settleTimer = setTimeout(() => {
                 if (this.active === null && !this.paused) this.close();
             }, RELEASE_MAX_MS);
@@ -205,6 +244,19 @@ export class WarmStream {
         this.phrases = frame.sentences;
         this.partial = frame.partial;
         const rec = this.active;
+        const listener = this.listener;
+        if (rec === null && listener !== null) {
+            listener.frame(frame);
+            if (
+                this.listener === listener &&
+                this.partial === "" &&
+                this.phrases.length >= RECYCLE_PHRASES &&
+                listener.idle()
+            ) {
+                this.close();
+            }
+            return;
+        }
         if (rec === null) {
             this.pauseIfIdle();
             return;
@@ -238,6 +290,7 @@ export class WarmStream {
 
     private pauseIfIdle(): void {
         if (this.dead || this.paused || this.active !== null || this.child === null) return;
+        if (this.listener !== null) return;
         if (this.partial !== "") return;
         this.clearSettle();
         if (this.phrases.length >= RECYCLE_PHRASES) {
@@ -298,7 +351,7 @@ export class WarmStream {
         const err = new Error(
             `the microphone program exited${code === null ? "" : ` ${code}`}${tail ? `: ${tail}` : ""}`,
         );
-        this.close();
+        this.shut(err);
         this.rejectReady(err);
         const rec = this.active;
         this.active = null;

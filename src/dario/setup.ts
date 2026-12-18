@@ -254,9 +254,8 @@ const offerUpgrade = async (
     const command = renderUpgradeCommand(plan);
     surface.addSystemMessage(
         [
-            `dario ${current} is older than ${MIN_DARIO_VERSION}, the first release whose Claude Code`,
-            "template and model catalogue know Fable 5.2, Sonnet 5.5 and Haiku 5.5, and whose",
-            "ChatGPT model list includes the newest GPT models. On an older dario those models",
+            `dario ${current} is older than ${MIN_DARIO_VERSION}, the oldest release Ye is tested`,
+            "against. An older dario may not know the newest Claude and GPT models, which then",
             "answer 400 or are missing; the models it already knew keep working.",
             `  command  ${command}`,
             `  scope    ${plan.kind === "brew" ? "the Homebrew formula dario came from" : `the global ${plan.kind} prefix dario came from`}`,

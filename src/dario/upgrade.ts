@@ -3,10 +3,10 @@ import { type Runner, spawnRunner } from "../lsp/install/installer.ts";
 import { DARIO_BINARY, DARIO_PACKAGE, defaultWhich, type Which } from "./install.ts";
 
 // dario serves a new Claude model only once its built-in Claude Code template
-// knows it: Opus 5.5 answered 400 through every dario before 6.10.4. 6.23.5 is
-// the release whose bundled catalogue carries Fable 5.2, Sonnet 5.5 and Haiku
-// 5.5, the newest ids in Ye's registry, so anything older is offered an upgrade.
-export const MIN_DARIO_VERSION = "6.23.5";
+// knows it: Opus 5.5 answered 400 through every dario before 6.10.4. 6.23.5 was
+// the first to carry Fable 5.2, Sonnet 5.5 and Haiku 5.5; 6.30.5 is the oldest
+// release Ye is tested against, so anything older is offered an upgrade.
+export const MIN_DARIO_VERSION = "6.30.5";
 
 const VERSION_TIMEOUT_MS = 30_000;
 const UPGRADE_TIMEOUT_MS = 300_000;
