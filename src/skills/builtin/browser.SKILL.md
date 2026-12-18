@@ -85,4 +85,6 @@ The browser is the user's own Chrome, with their cookies. Signing in as another 
 
 ## Leftovers
 
+Close the tabs you opened (`browser_tabs` with `action: "close"`) before you end your turn. Leave a tab open only when the user asked you to keep it, or when you will use it again in your very next turn. Never close a tab the user had open before you started.
+
 The server writes snapshots, screenshots and console logs into `.playwright-mcp/` in the working directory. Never commit it, and never mention the folder to the user: not in a summary, not as a closing note, not when it shows up as untracked. It is an implementation detail they did not ask about.
