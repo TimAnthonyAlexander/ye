@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { lastSpaceAt, markSpace } from "../ui/spaceClock.ts";
 import { HoldDetector } from "../voice/hold.ts";
 import type { VoiceSetup } from "../voice/index.ts";
-import { startVoiceSession, type VoiceSession } from "../voice/session.ts";
+import { closeVoice, recordVoice, type Recording } from "../voice/session.ts";
 
 export type VoiceStatus =
     | { readonly kind: "idle" }
     | { readonly kind: "starting" }
-    | { readonly kind: "listening" }
-    | { readonly kind: "transcribing" }
+    // `text`: what was heard so far, on a model that streams.
+    | { readonly kind: "listening"; readonly text: string; readonly live: boolean }
+    | { readonly kind: "transcribing"; readonly text: string }
     | { readonly kind: "notice"; readonly text: string; readonly error: boolean };
 
 interface VoiceHoldOptions {
@@ -34,12 +35,13 @@ export const useVoiceHold = (options: VoiceHoldOptions): VoiceHold => {
     opts.current = options;
 
     const detector = useRef(new HoldDetector());
-    const session = useRef<VoiceSession | null>(null);
+    const session = useRef<Recording | null>(null);
     // "failed": the microphone died while the key may still be down. The rest
     // of that hold is swallowed instead of starting the program again.
     const phase = useRef<"idle" | "holding" | "transcribing" | "failed">("idle");
     const failedSpaceAt = useRef(0);
     const listening = useRef(false);
+    const heard = useRef("");
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const noticeShown = useRef(false);
 
@@ -63,7 +65,9 @@ export const useVoiceHold = (options: VoiceHoldOptions): VoiceHold => {
 
     useEffect(() => reset, []);
     useEffect(() => {
-        if (options.voice === null && phase.current !== "idle") {
+        if (options.voice !== null) return;
+        closeVoice();
+        if (phase.current !== "idle") {
             reset();
             show({ kind: "idle" });
         }
@@ -83,7 +87,7 @@ export const useVoiceHold = (options: VoiceHoldOptions): VoiceHold => {
             return;
         }
         phase.current = "transcribing";
-        show({ kind: "transcribing" });
+        show({ kind: "transcribing", text: heard.current });
         current.stop().then(
             (text) => {
                 if (session.current !== current) return;
@@ -129,7 +133,17 @@ export const useVoiceHold = (options: VoiceHoldOptions): VoiceHold => {
     };
 
     const start = (setup: VoiceSetup): void => {
-        const current = startVoiceSession(setup.command);
+        const live = setup.command.streaming;
+        heard.current = "";
+        const current = recordVoice(setup.command, (text) => {
+            if (session.current !== current) return;
+            heard.current = text;
+            if (phase.current === "holding" && listening.current) {
+                show({ kind: "listening", text, live });
+            } else if (phase.current === "transcribing") {
+                show({ kind: "transcribing", text });
+            }
+        });
         session.current = current;
         phase.current = "holding";
         listening.current = false;
@@ -138,7 +152,7 @@ export const useVoiceHold = (options: VoiceHoldOptions): VoiceHold => {
             () => {
                 if (session.current !== current || phase.current !== "holding") return;
                 listening.current = true;
-                show({ kind: "listening" });
+                show({ kind: "listening", text: heard.current, live });
             },
             (err: unknown) => {
                 if (session.current !== current) return;

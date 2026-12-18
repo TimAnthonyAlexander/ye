@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { cpus } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { STT_DIR } from "../storage/paths.ts";
 import {
+    VAD_URL,
     engineDir,
     fileBinary,
     micBinary,
     modelDir,
     modelUrl,
+    streamBinary,
+    vadModel,
     type Engine,
     type VoiceModel,
 } from "./catalogue.ts";
@@ -25,7 +28,10 @@ export const engineEnv = (engine: Engine, root: string = STT_DIR): Record<string
 };
 
 export const isEngineInstalled = (engine: Engine, root: string = STT_DIR): boolean =>
-    existsSync(micBinary(engine, root)) && existsSync(fileBinary(engine, root));
+    existsSync(micBinary(engine, root)) &&
+    existsSync(fileBinary(engine, root)) &&
+    existsSync(streamBinary(engine, root)) &&
+    existsSync(vadModel(root));
 
 export const isModelInstalled = (model: VoiceModel, root: string = STT_DIR): boolean =>
     model.files.every((file) => existsSync(join(modelDir(model, root), file)));
@@ -63,10 +69,10 @@ const download = async (
             writer.write(value);
             received += value.byteLength;
             if (total > 0) {
-                const tenth = Math.floor((received / total) * 10);
-                if (tenth > reported) {
-                    reported = tenth;
-                    progress(`${label}: ${tenth * 10}% of ${mb(total)}`);
+                const quarter = Math.floor((received / total) * 4);
+                if (quarter > reported) {
+                    reported = quarter;
+                    progress(`${label}: ${quarter * 25}% of ${mb(total)}`);
                 }
             }
         }
@@ -179,7 +185,14 @@ export const installVoice = async (
     const progress = opts.onProgress ?? (() => {});
     try {
         mkdirSync(root, { recursive: true });
-        if (!isEngineInstalled(engine, root)) {
+        if (!existsSync(vadModel(root))) {
+            const target = vadModel(root);
+            mkdirSync(dirname(target), { recursive: true });
+            const partial = `${target}.${process.pid}.part`;
+            await download(VAD_URL, partial, "voice detector", fetchFn, progress);
+            renameSync(partial, target);
+        }
+        if (!existsSync(streamBinary(engine, root)) || !existsSync(micBinary(engine, root))) {
             await fetchArchive(
                 engine.url,
                 engine.archive,
@@ -222,10 +235,6 @@ export const installVoice = async (
     } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-};
-
-export const removeVoiceModel = (model: VoiceModel, root: string = STT_DIR): void => {
-    rmSync(modelDir(model, root), { recursive: true, force: true });
 };
 
 export const uninstallVoice = (root: string = STT_DIR): void => {

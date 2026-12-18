@@ -1,22 +1,36 @@
 import { STT_DIR } from "../storage/paths.ts";
-import { micBinary, modelDir, type Engine, type VoiceModel } from "./catalogue.ts";
+import { killGroup } from "../tools/bash/kill.ts";
+import {
+    micBinary,
+    modelDir,
+    streamBinary,
+    vadModel,
+    type Engine,
+    type VoiceModel,
+} from "./catalogue.ts";
 import { engineEnv, threadCount } from "./install.ts";
+import { WarmStream } from "./stream.ts";
 
-// sherpa-onnx-microphone-offline keeps the model loaded and the microphone
-// open, and toggles with Enter on stdin: Enter starts a recording, Enter stops
-// it and the transcript is logged to stderr. One process lives for one hold:
-// kept warm, it would hold the microphone open (and the OS's recording
-// indicator on) between dictations.
+// sherpa-onnx-microphone-offline loads the model, opens the microphone and
+// toggles with Enter on stdin: Enter starts a recording, Enter stops it and the
+// transcript is logged to stderr, then it waits for the next Enter. Started by
+// the first hold, it stays up for the rest of the session, so every hold after
+// that records at once.
 const READY = "Press Enter to start";
 const STARTED = "Start recording";
 const RESULT = "Decoding Done! Result is:";
+
+// While idle it keeps appending microphone samples (64 KB a second) to the
+// buffer the next recording clears. An empty recording now and then clears it,
+// so an idle day cannot grow it to gigabytes.
+const FLUSH_MS = 5 * 60_000;
 
 // Its log lines carry the source location: `…/file.cc:main:188 text`.
 const LOG_PREFIX = /^.*?\.cc:[A-Za-z_]\w*:\d+ ?/;
 
 export const logText = (line: string): string => line.replace(LOG_PREFIX, "").trim();
 
-export interface VoiceSession {
+export interface Recording {
     // Resolves once the microphone is recording; rejects when the program dies
     // before that.
     readonly listening: Promise<void>;
@@ -28,6 +42,9 @@ export interface VoiceSession {
 export interface SessionCommand {
     readonly cmd: readonly string[];
     readonly env: Readonly<Record<string, string>>;
+    // Shows the words while they are spoken (src/voice/stream.ts) rather than
+    // only once the recording stops.
+    readonly streaming: boolean;
 }
 
 export const sessionCommand = (
@@ -36,12 +53,25 @@ export const sessionCommand = (
     root: string = STT_DIR,
 ): SessionCommand => ({
     cmd: [
-        micBinary(engine, root),
+        model.streams ? streamBinary(engine, root) : micBinary(engine, root),
+        ...(model.streams ? [`--silero-vad-model=${vadModel(root)}`] : []),
         ...model.args(modelDir(model, root)),
         `--num-threads=${threadCount()}`,
     ],
     env: engineEnv(engine, root),
+    streaming: model.streams,
 });
+
+// The program reads Enter with getchar and does not stop at end of input: if Ye
+// died without killing it, it would spin a core and keep the microphone open
+// for good. This shell watches Ye's pid and kills it when Ye is gone.
+const watchdog = (cmd: readonly string[]): readonly string[] => [
+    "sh",
+    "-c",
+    `exec 3<&0; "$@" <&3 & c=$!; while kill -0 ${process.pid} 2>/dev/null && kill -0 $c 2>/dev/null; do sleep 1; done; kill -9 $c 2>/dev/null; wait $c`,
+    "sh",
+    ...cmd,
+];
 
 const failureOf = (lines: readonly string[], code: number | null): Error => {
     const tail = lines
@@ -54,74 +84,166 @@ const failureOf = (lines: readonly string[], code: number | null): Error => {
     );
 };
 
-export const startVoiceSession = (command: SessionCommand): VoiceSession => {
-    const proc = Bun.spawn({
-        cmd: [...command.cmd],
-        env: { ...process.env, ...command.env },
-        stdin: "pipe",
-        stdout: "ignore",
-        stderr: "pipe",
-    });
+interface Pending {
+    // Not the user's: an empty recording that only clears the sample buffer.
+    readonly flush: boolean;
+    started: boolean;
+    stopSent: boolean;
+    cancelled: boolean;
+    readonly resolveListening: () => void;
+    readonly rejectListening: (err: Error) => void;
+    readonly resolveResult: (text: string) => void;
+    readonly rejectResult: (err: Error) => void;
+    readonly result: Promise<string>;
+}
 
-    const lines: string[] = [];
-    let readySeen = false;
-    let started = false;
-    let stopping = false;
-    let awaitingResult = false;
-    let finished = false;
+type Phase = "loading" | "idle" | "startSent" | "recording" | "stopSent";
 
-    let resolveListening!: () => void;
-    let rejectListening!: (err: Error) => void;
-    const listening = new Promise<void>((resolve, reject) => {
-        resolveListening = resolve;
-        rejectListening = reject;
-    });
-    // A caller that cancels before listening never awaits it.
-    listening.catch(() => {});
+class WarmMic {
+    private readonly proc: Bun.Subprocess<"pipe", "ignore", "pipe">;
+    private readonly lines: string[] = [];
+    private phase: Phase = "loading";
+    private waiting: Pending | null = null;
+    private active: Pending | null = null;
+    private awaitingResult = false;
+    private readonly flushTimer: ReturnType<typeof setInterval>;
+    private readonly onExit = (): void => this.close();
+    dead = false;
 
-    let resolveResult!: (text: string) => void;
-    let rejectResult!: (err: Error) => void;
-    const result = new Promise<string>((resolve, reject) => {
-        resolveResult = resolve;
-        rejectResult = reject;
-    });
-    result.catch(() => {});
+    constructor(
+        readonly key: string,
+        command: SessionCommand,
+    ) {
+        this.proc = Bun.spawn({
+            cmd: [...watchdog(command.cmd)],
+            env: { ...process.env, ...command.env },
+            stdin: "pipe",
+            stdout: "ignore",
+            stderr: "pipe",
+            detached: true,
+        });
+        process.once("exit", this.onExit);
+        this.flushTimer = setInterval(() => this.flush(), FLUSH_MS);
+        this.flushTimer.unref?.();
+        void this.read();
+    }
 
-    const finish = (): void => {
-        if (finished) return;
-        finished = true;
-        proc.kill(9);
-    };
+    record(_onText?: (text: string) => void): Recording {
+        return this.start(false);
+    }
 
-    const send = (): void => {
-        proc.stdin.write("\n");
-        void proc.stdin.flush();
-    };
+    private start(flush: boolean): Recording {
+        let resolveListening!: () => void;
+        let rejectListening!: (err: Error) => void;
+        const listening = new Promise<void>((resolve, reject) => {
+            resolveListening = resolve;
+            rejectListening = reject;
+        });
+        // A caller that cancels before listening never awaits it.
+        listening.catch(() => {});
+        let resolveResult!: (text: string) => void;
+        let rejectResult!: (err: Error) => void;
+        const result = new Promise<string>((resolve, reject) => {
+            resolveResult = resolve;
+            rejectResult = reject;
+        });
+        result.catch(() => {});
 
-    const onLine = (line: string): void => {
-        lines.push(line);
-        if (lines.length > 50) lines.shift();
-        if (awaitingResult) {
-            awaitingResult = false;
-            resolveResult(logText(line));
-            finish();
+        const rec: Pending = {
+            flush,
+            started: false,
+            stopSent: false,
+            cancelled: false,
+            resolveListening,
+            rejectListening,
+            resolveResult,
+            rejectResult,
+            result,
+        };
+        if (this.waiting !== null) this.waiting.cancelled = true;
+        this.waiting = rec;
+        this.pump();
+
+        return {
+            listening,
+            stop: () => {
+                if (rec.cancelled) return Promise.resolve("");
+                if (!rec.started) {
+                    rec.cancelled = true;
+                    return Promise.resolve("");
+                }
+                this.sendStop(rec);
+                return rec.result;
+            },
+            cancel: () => {
+                rec.cancelled = true;
+                if (rec.started) this.sendStop(rec);
+            },
+        };
+    }
+
+    close(): void {
+        if (this.dead) return;
+        this.dead = true;
+        clearInterval(this.flushTimer);
+        process.removeListener("exit", this.onExit);
+        killGroup(this.proc, "SIGKILL");
+    }
+
+    private flush(): void {
+        if (this.phase !== "idle" || this.waiting !== null || this.active !== null) return;
+        this.start(true);
+    }
+
+    private send(): void {
+        this.proc.stdin.write("\n");
+        void this.proc.stdin.flush();
+    }
+
+    private sendStop(rec: Pending): void {
+        if (rec.stopSent) return;
+        rec.stopSent = true;
+        this.phase = "stopSent";
+        this.send();
+    }
+
+    private pump(): void {
+        const next = this.waiting;
+        if (this.phase !== "idle" || next === null) return;
+        this.waiting = null;
+        if (next.cancelled) return;
+        this.active = next;
+        this.phase = "startSent";
+        this.send();
+    }
+
+    private onLine(line: string): void {
+        this.lines.push(line);
+        if (this.lines.length > 50) this.lines.shift();
+        const rec = this.active;
+        if (this.awaitingResult) {
+            this.awaitingResult = false;
+            this.active = null;
+            if (rec !== null && !rec.cancelled && !rec.flush) rec.resolveResult(logText(line));
             return;
         }
-        if (!readySeen && line.includes(READY)) {
-            readySeen = true;
-            send();
+        if (line.includes(READY)) {
+            this.phase = "idle";
+            this.pump();
             return;
         }
-        if (!started && line.includes(STARTED)) {
-            started = true;
-            resolveListening();
+        if (line.includes(STARTED) && rec !== null) {
+            this.phase = "recording";
+            rec.started = true;
+            if (rec.cancelled || rec.flush) this.sendStop(rec);
+            else rec.resolveListening();
             return;
         }
-        if (line.includes(RESULT)) awaitingResult = true;
-    };
+        if (line.includes(RESULT)) this.awaitingResult = true;
+    }
 
-    void (async () => {
-        const reader = proc.stderr.getReader();
+    private async read(): Promise<void> {
+        const reader = this.proc.stderr.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
         for (;;) {
@@ -130,31 +252,44 @@ export const startVoiceSession = (command: SessionCommand): VoiceSession => {
             buffer += decoder.decode(value, { stream: true });
             let index = buffer.indexOf("\n");
             while (index !== -1) {
-                onLine(buffer.slice(0, index));
+                this.onLine(buffer.slice(0, index));
                 buffer = buffer.slice(index + 1);
                 index = buffer.indexOf("\n");
             }
         }
-        const code = await proc.exited;
-        finished = true;
-        const err = failureOf(lines, code);
-        if (!started) rejectListening(err);
-        if (stopping) rejectResult(err);
-    })();
+        const code = await this.proc.exited;
+        const err = failureOf(this.lines, code);
+        this.close();
+        for (const rec of [this.active, this.waiting]) {
+            if (rec === null) continue;
+            rec.rejectListening(err);
+            rec.rejectResult(err);
+        }
+        this.active = null;
+        this.waiting = null;
+    }
+}
 
-    return {
-        listening,
-        stop: () => {
-            if (finished || !started) {
-                finish();
-                return Promise.resolve("");
-            }
-            if (!stopping) {
-                stopping = true;
-                send();
-            }
-            return result;
-        },
-        cancel: finish,
-    };
+let warm: WarmMic | WarmStream | null = null;
+
+// Records through the session's microphone program, starting it on first use
+// and again whenever the command changes (another model) or it died. `onText`
+// gets the words heard so far, on a streaming model only.
+export const recordVoice = (
+    command: SessionCommand,
+    onText?: (text: string) => void,
+): Recording => {
+    const key = JSON.stringify(command);
+    if (warm !== null && (warm.dead || warm.key !== key)) {
+        warm.close();
+        warm = null;
+    }
+    warm ??= command.streaming ? new WarmStream(key, command) : new WarmMic(key, command);
+    return warm.record(onText);
+};
+
+// Lets go of the microphone: dictation was switched off.
+export const closeVoice = (): void => {
+    warm?.close();
+    warm = null;
 };

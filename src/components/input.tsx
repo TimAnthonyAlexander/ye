@@ -837,6 +837,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     );
 });
 
+// A long dictation shows its last few lines; it all lands in the draft.
+const HEARD_TAIL_CHARS = 400;
+
+const heardTail = (text: string): string =>
+    text.length <= HEARD_TAIL_CHARS ? text : `…${text.slice(-HEARD_TAIL_CHARS)}`;
+
 const renderVoiceStatus = (status: VoiceStatus) => {
     switch (status.kind) {
         case "idle":
@@ -845,13 +851,25 @@ const renderVoiceStatus = (status: VoiceStatus) => {
             return <Text dimColor>◌ starting the microphone · keep holding Space</Text>;
         case "listening":
             return (
-                <Text wrap="truncate">
-                    <Text color={theme.danger}>● listening</Text>
-                    <Text dimColor> · let go of Space to stop · Esc cancels</Text>
-                </Text>
+                <>
+                    <Text wrap="truncate">
+                        <Text color={theme.danger}>● listening</Text>
+                        <Text dimColor>
+                            {status.live && status.text.length === 0
+                                ? " · your words appear here · let go of Space to stop · Esc cancels"
+                                : " · let go of Space to stop · Esc cancels"}
+                        </Text>
+                    </Text>
+                    {status.text.length > 0 && <Text>{heardTail(status.text)}</Text>}
+                </>
             );
         case "transcribing":
-            return <Text dimColor>◌ transcribing · Esc cancels</Text>;
+            return (
+                <>
+                    <Text dimColor>◌ transcribing · Esc cancels</Text>
+                    {status.text.length > 0 && <Text dimColor>{heardTail(status.text)}</Text>}
+                </>
+            );
         case "notice":
             return <Text color={status.error ? theme.danger : theme.warning}>{status.text}</Text>;
     }

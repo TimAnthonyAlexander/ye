@@ -9,6 +9,8 @@ import {
     micBinary,
     modelDir,
     modelFor,
+    streamBinary,
+    vadModel,
     type Engine,
     type VoiceModel,
 } from "../voice/catalogue.ts";
@@ -31,6 +33,9 @@ const placeEngine = (root: string): void => {
     mkdirSync(join(micBinary(engine, root), ".."), { recursive: true });
     writeFileSync(micBinary(engine, root), "");
     writeFileSync(fileBinary(engine, root), "");
+    writeFileSync(streamBinary(engine, root), "");
+    mkdirSync(join(vadModel(root), ".."), { recursive: true });
+    writeFileSync(vadModel(root), "");
 };
 
 const setup = (opts: { voice?: { enabled?: boolean; model?: string }; pick?: string | null }) => {

@@ -45,6 +45,9 @@ export interface VoiceModel {
     readonly files: readonly string[];
     // A clip shipped with the model, transcribed once to verify the install.
     readonly testWav: string;
+    // Fast enough to re-decode the speech so far every 0.2s, which is what
+    // shows the words while Space is held. Whisper turbo is not.
+    readonly streams: boolean;
     readonly args: (dir: string) => readonly string[];
 }
 
@@ -57,6 +60,7 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
         sizeMb: 488,
         files: ["tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"],
         testWav: "test_wavs/en.wav",
+        streams: true,
         args: (dir) => [
             `--tokens=${join(dir, "tokens.txt")}`,
             `--encoder=${join(dir, "encoder.int8.onnx")}`,
@@ -68,11 +72,12 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
     {
         id: "whisper-turbo",
         label: "Whisper large-v3-turbo",
-        description: "99 languages, slower: about half a second per second of speech",
+        description: "99 languages, slower, text appears only when you let go",
         archive: "sherpa-onnx-whisper-turbo",
         sizeMb: 564,
         files: ["turbo-tokens.txt", "turbo-encoder.int8.onnx", "turbo-decoder.int8.onnx"],
         testWav: "test_wavs/0.wav",
+        streams: false,
         args: (dir) => [
             `--tokens=${join(dir, "turbo-tokens.txt")}`,
             `--whisper-encoder=${join(dir, "turbo-encoder.int8.onnx")}`,
@@ -87,6 +92,7 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
         sizeMb: 111,
         files: ["tokens.txt", "encoder_model.ort", "decoder_model_merged.ort"],
         testWav: "test_wavs/0.wav",
+        streams: true,
         args: (dir) => [
             `--tokens=${join(dir, "tokens.txt")}`,
             `--moonshine-encoder=${join(dir, "encoder_model.ort")}`,
@@ -114,3 +120,11 @@ export const micBinary = (engine: Engine, root: string = STT_DIR): string =>
 
 export const fileBinary = (engine: Engine, root: string = STT_DIR): string =>
     join(engineDir(engine, root), "bin", "sherpa-onnx-offline");
+
+export const streamBinary = (engine: Engine, root: string = STT_DIR): string =>
+    join(engineDir(engine, root), "bin", "sherpa-onnx-vad-microphone-simulated-streaming-asr");
+
+// Silero voice activity detection: cuts the live transcription at pauses.
+export const VAD_URL = `${RELEASES}/asr-models/silero_vad.onnx`;
+
+export const vadModel = (root: string = STT_DIR): string => join(root, "vad", "silero_vad.onnx");

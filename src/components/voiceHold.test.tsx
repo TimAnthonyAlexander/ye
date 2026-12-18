@@ -1,10 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { render } from "ink";
 import { ChatInput } from "./input.tsx";
 import { modelFor } from "../voice/catalogue.ts";
 import type { VoiceSetup } from "../voice/index.ts";
+import { closeVoice } from "../voice/session.ts";
 
 class FakeStdout extends EventEmitter {
     readonly isTTY = false;
@@ -46,13 +47,23 @@ const voice: VoiceSetup = {
     command: {
         cmd: [process.execPath, join(import.meta.dir, "../voice/fixtures/fakeMic.ts")],
         env: { FAKE_MIC_TEXT: "add a test for it" },
+        streaming: false,
     },
 };
 
-const mount = () => {
+const liveVoice: VoiceSetup = {
+    model: modelFor("parakeet")!,
+    command: {
+        cmd: [process.execPath, join(import.meta.dir, "../voice/fixtures/fakeStream.ts")],
+        env: { FAKE_STREAM_WORDS: "make the button blue" },
+        streaming: true,
+    },
+};
+
+const mount = (setup: VoiceSetup = voice) => {
     const stdout = new FakeStdout();
     const stdin = new KeyStdin();
-    const instance = render(<ChatInput onSubmit={() => {}} disabled={false} voice={voice} />, {
+    const instance = render(<ChatInput onSubmit={() => {}} disabled={false} voice={setup} />, {
         stdout: stdout as unknown as NodeJS.WriteStream,
         stdin: stdin as unknown as NodeJS.ReadStream,
         debug: true,
@@ -96,6 +107,8 @@ const waitFor = async (check: () => boolean, ms = 3000): Promise<void> => {
     }
 };
 
+afterEach(() => closeVoice());
+
 describe("hold Space to dictate", () => {
     test("a held Space records and puts the transcript at the cursor", async () => {
         const { stdout, stdin, unmount } = mount();
@@ -103,9 +116,25 @@ describe("hold Space to dictate", () => {
             await type(stdin, "please");
             await holdSpace(stdin, 400);
             expect(stdout.frame).toContain("listening");
-            await waitFor(() => stdout.frame.includes("please add a test for it"));
+            await waitFor(() => stdout.frame.includes("please add a test for it #"));
             expect(stdout.frame).not.toContain("listening");
             expect(stdout.frame).not.toContain("please  ");
+        } finally {
+            unmount();
+        }
+    });
+
+    test("a streaming model shows the words while Space is held", async () => {
+        const { stdout, stdin, unmount } = mount(liveVoice);
+        try {
+            const holding = holdSpace(stdin, 1200);
+            await waitFor(() => stdout.frame.includes("make the button"));
+            expect(stdout.frame).toContain("● listening");
+            await holding;
+            await waitFor(
+                () => !stdout.frame.includes("listening") && !stdout.frame.includes("transcribing"),
+            );
+            expect(stdout.frame).toContain("make the button blue");
         } finally {
             unmount();
         }
