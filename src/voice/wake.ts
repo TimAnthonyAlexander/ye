@@ -2,7 +2,7 @@ import type { VoiceConfig } from "../config/types.ts";
 import type { Frame } from "./frames.ts";
 
 export const DEFAULT_WAKE_PHRASES = "hey clanker";
-export const DEFAULT_SILENCE_SECONDS = 3;
+export const DEFAULT_SILENCE_SECONDS = 2.2;
 const CANCEL_WORDS = ["stop", "stop please", "cancel"];
 
 // Unset cancel phrases follow the wake phrases: each one followed by stop,

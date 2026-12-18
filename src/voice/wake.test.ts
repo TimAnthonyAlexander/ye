@@ -51,6 +51,10 @@ class Speaker {
     }
 }
 
+test("unset silence is 2.2 seconds", () => {
+    expect(wakeSettings({}).silenceMs).toBe(2200);
+});
+
 describe("parsePhrases", () => {
     test("splits on commas and drops punctuation and case", () => {
         expect(parsePhrases("Hey Clanker, hello, ye!")).toEqual([

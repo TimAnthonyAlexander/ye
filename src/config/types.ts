@@ -192,7 +192,7 @@ export interface VoiceConfig {
     // Comma-separated phrases that, said on their own, stop the running turn
     // like Ctrl+C. Unset: each wake phrase followed by stop, stop please or cancel.
     readonly cancelPhrases?: string;
-    // Silence after which the message is sent. Default 3.
+    // Silence after which the message is sent. Default 2.2.
     readonly silenceSeconds?: number;
     // A sound when the wake phrase is heard. Default true.
     readonly wakeSound?: boolean;
