@@ -21,6 +21,12 @@ You drive the user's real Chrome through the Playwright MCP extension. Every cal
 2. `browser_navigate` to the URL.
 3. Wait for the page to be ready. A single-page app reports its URL before it has drawn anything: the title can still be generic ("Tola") and only become the real one ("Board · YBT · Tola") once the content is there. Use `browser_wait_for` with a text only the finished page shows (`text: "To Do"`, `time: 10`).
 
+## When the extension loses its connection
+
+Sometimes the extension drops its client, or the user resets its token: browser calls fail or time out, and the extension's page says "No clients are connected". Retrying does not fix it, so do not open more tabs or navigate again and again. After one failed retry, stop and tell the user to click the Playwright extension icon, remove the connection, and paste you the new `PLAYWRIGHT_MCP_EXTENSION_TOKEN`. Save it the way the browser setup in the system prompt says (with `claude`: `claude mcp remove playwright -s user`, then `claude mcp add` with the new token), then tell the user to restart Ye. The running server keeps the old token until then. After the restart, make one browser call (`browser_tabs` with `action: "list"`): the extension lists a client only once a tool call has run.
+
+This is different from `Current tab was closed` (see Starting), where the server is still connected and navigating again is enough.
+
 ## Reading a page
 
 - `browser_snapshot` without arguments returns the whole accessibility tree. A marketing page is several hundred elements, which costs a lot of context. Narrow it:
@@ -74,6 +80,8 @@ When the user asks what a page shows, or to prove you saw it, quote its visible 
 ## Accounts and data you create
 
 When the user asks you to sign up or create test data, use clearly fake names ("Ye Agent", "Ye Browser Test") and list everything you created in your answer (account, project, task keys) so the user can find and delete it. Read the form's terms text before you submit for the user. Passwords, 2FA codes and payment details follow the rules in the system prompt.
+
+The browser is the user's own Chrome, with their cookies. Signing in as another account (a test user, a second role) or clearing storage there signs the user out of their real session. The extension cannot open an isolated context (`browser_tabs` with `isolatedContext` does not work in extension mode). When you need a second account or a clean session, run a separate headless browser instead: a throwaway Playwright script under `/tmp`, run with Bash. Tell the user you did.
 
 ## Leftovers
 
