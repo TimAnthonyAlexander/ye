@@ -294,15 +294,15 @@ export const composerParts = (
     }
     if (s.contextPct !== null) {
         const role = usageRole(s.contextPct);
-        const pct = formatPct(s.contextPct);
+        const pctSeg =
+            role === "caution" || role === "danger"
+                ? { text: formatPct(s.contextPct), role }
+                : { text: formatPct(s.contextPct), dim: true };
         right.push({
             id: "context",
             priority: 80,
-            full: [
-                { text: "ctx ", dim: true },
-                { text: pct, role },
-            ],
-            short: [{ text: pct, role }],
+            full: [{ text: "ctx ", dim: true }, pctSeg],
+            short: [pctSeg],
         });
     }
     return { left, right };
