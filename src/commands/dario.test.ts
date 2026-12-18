@@ -29,6 +29,7 @@ const setup = (
         signIn?: boolean;
         version?: string;
         installedVersion?: string;
+        onDisk?: string[];
     } = {},
 ) => {
     const messages: string[] = [];
@@ -48,7 +49,10 @@ const setup = (
         installedVersion: async () => opts.installedVersion ?? "6.30.5",
         claudeAccounts: async () => (opts.claude === undefined ? [account("work")] : opts.claude),
         chatgptAccounts: async () => (opts.chatgpt === undefined ? [] : opts.chatgpt),
-        local: () => ({ claude: ["work"], chatgpt: [] }),
+        local: () => ({
+            claude: opts.onDisk ?? (opts.claude ?? [account("work")]).map((a) => a.alias),
+            chatgpt: [],
+        }),
         test: async () => ({ ok: true, ms: 800 }),
         interactive: (args) => {
             interactive.push([...args]);
@@ -208,6 +212,32 @@ describe("/dario", () => {
         await s.run("restart");
         expect(s.restarts).toEqual(["http://localhost:3456"]);
         expect(s.messages).toEqual(["dario restarted (`dario proxy`)."]);
+    });
+});
+
+describe("an account removed from disk but still served", () => {
+    // lairner: login.json was gone, the proxy started the day before still had it.
+    const ghost = () =>
+        setup({ claude: [account("ee"), account("login"), account("taa")], onDisk: ["ee", "taa"] });
+
+    test("is shown as removed, with the restart that finishes it", async () => {
+        const s = ghost();
+        await s.run("");
+        expect(s.messages.at(-1)).toContain(
+            "removed, still used until dario restarts · /dario restart",
+        );
+    });
+
+    test("remove skips dario's remove and restarts", async () => {
+        const s = ghost();
+        const result = await s.run("remove login");
+        expect(result).toEqual({ kind: "ok" });
+        expect(s.quiet).toEqual([]);
+        expect(s.titles).toEqual([]);
+        expect(s.restarts).toHaveLength(1);
+        expect(s.messages).toContain(
+            '"login" is already removed; dario keeps using it until it restarts.',
+        );
     });
 });
 

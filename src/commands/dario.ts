@@ -95,11 +95,18 @@ const claudeProblem = (a: ClaudeAccount): string | null => {
     return null;
 };
 
-export const claudeLines = (accounts: readonly ClaudeAccount[]): string[] => {
+// `onDisk`: the accounts dario has files for. The running proxy keeps serving
+// one whose file is gone until it restarts, since it reads them only at start.
+export const claudeLines = (
+    accounts: readonly ClaudeAccount[],
+    onDisk: readonly string[],
+): string[] => {
     const width = Math.max(...accounts.map((a) => a.alias.length));
     const emailWidth = Math.max(...accounts.map((a) => (a.email ?? "").length));
     return accounts.map((a) => {
-        const problem = claudeProblem(a);
+        const problem = onDisk.includes(a.alias)
+            ? claudeProblem(a)
+            : "removed, still used until dario restarts · /dario restart";
         const parts = [
             `5h ${pct(a.used5h)}`,
             `7d ${pct(a.used7d)}`,
@@ -190,7 +197,10 @@ const showStatus = async (
         lines.push("Claude accounts: none · /dario add claude");
     } else {
         const test = await deps.test(baseUrl, apiKey);
-        lines.push(`Claude accounts · ${describeTest(test)}`, ...claudeLines(claude));
+        lines.push(
+            `Claude accounts · ${describeTest(test)}`,
+            ...claudeLines(claude, deps.local().claude),
+        );
     }
 
     if (chatgpt === null) {
@@ -378,6 +388,13 @@ const remove = async (
     const found = await findAccount(ctx, deps, name, "remove");
     if (found === null) return { kind: "ok" };
     if ("kind" in found) return found;
+    // Already gone from disk, still held by the running proxy: only a restart is left.
+    if (found.plan === "claude" && !deps.local().claude.includes(found.alias)) {
+        ctx.addSystemMessage(
+            `"${found.alias}" is already removed; dario keeps using it until it restarts.`,
+        );
+        return await afterChange(ctx, deps, "claude");
+    }
     const choice = await ctx.pick({
         title: `Remove ${PLAN_LABEL[found.plan]} account "${found.alias}"? Its sign-in is deleted; adding it back means signing in again.`,
         options: [
