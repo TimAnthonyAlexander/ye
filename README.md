@@ -83,6 +83,10 @@ Slash commands include `/help`, `/mode`, `/model`, `/provider`, `/config` (edit 
 
 ### In action
 
+The first launch asks where your model runs, then walks you through the sign-in or key:
+
+![Welcome](img/YE_Welcome.png)
+
 `@`-mention files from the project index:
 
 ![Mention picker](img/YE_Mention.png)
@@ -111,11 +115,11 @@ End-to-end: ask Ye to build a site, get a finished result:
 
 ![Result website hero](img/YE_Result_Website_Hero.png)
 
-**Modes** — cycle with `Shift+Tab`:
+**Modes** — `Shift+Tab` switches between AUTO and PLAN:
 
-- **NORMAL** — default. State-modifying tools prompt (y/n); read-only auto-allow.
-- **AUTO** — tools auto-allow without a prompt, except Bash commands the risk heuristic flags (turn off with `permissions.heuristicGating: false`). For trusted projects and long sessions. Bash has no sandbox yet.
-- **PLAN** — read-only plus `ExitPlanMode`. Model proposes a plan, you accept it, mode flips back to NORMAL. Plans persist under `~/.ye/projects/<hash>/plans/`.
+- **AUTO** — default. Tools auto-allow without a prompt, except Bash commands the risk heuristic flags (turn off with `permissions.heuristicGating: false`). Bash has no sandbox yet.
+- **PLAN** — read-only plus `ExitPlanMode`. Model proposes a plan, you accept it, mode flips back to AUTO. Plans persist under `~/.ye/projects/<hash>/plans/`.
+- **NORMAL** — opt-in. State-modifying tools prompt (y/n); read-only auto-allow. Set `permissions.defaultMode: "NORMAL"` to start in it and put it back in the `Shift+Tab` cycle, or use `/mode normal` for one session.
 
 Per-session override: `ye --mode AUTO` (or `NORMAL` / `PLAN`).
 

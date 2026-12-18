@@ -2,7 +2,7 @@ const INIT_TIP = "Run /init to scaffold a YE.md so Ye learns your project conven
 
 const TIPS: readonly string[] = [
     "Press @ to mention a file from the project tree.",
-    "Shift+Tab cycles permission mode (NORMAL → AUTO → PLAN).",
+    "Shift+Tab switches between AUTO and PLAN mode.",
     "/resume reopens any prior session by title or preview.",
     "/rewind drops the conversation back to a chosen prompt.",
     "Ctrl+O toggles verbose output — expanded tool groups and full results.",

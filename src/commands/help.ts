@@ -11,7 +11,7 @@ const KEYS: readonly (readonly [string, string])[] = [
     ],
     ["PgUp / PgDn", "scroll the transcript (the mouse wheel too)"],
     ["drag", "select text and copy it (double-click a word, triple-click a line)"],
-    ["Shift+Tab", "cycle permission mode (NORMAL → AUTO → PLAN)"],
+    ["Shift+Tab", "switch between AUTO and PLAN (and NORMAL, when it is your default mode)"],
     ["Ctrl+C", "copy a selection, else cancel search, clear input, abort the reply — never exits"],
     ["Ctrl+O", "verbose output: expanded tool groups, full tool results"],
     ["Ctrl+R", "search prompt history across sessions"],
