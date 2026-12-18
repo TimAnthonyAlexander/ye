@@ -65,7 +65,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
               ]
             : []),
         "END YOUR TURN now. You will be woken with the reason in a <system-reminder>. " +
-            "If the user sends a message first, the wakeup is cancelled.",
+            "A message from the user does not cancel it; only stop: true, Ctrl+C or /clear do.",
     ];
     return { ok: true, value: lines.join("\n") };
 };
@@ -77,7 +77,7 @@ export const ScheduleWakeupTool: Tool = {
         `Give delaySeconds (${MIN_WAKEUP_DELAY_SEC}-${MAX_WAKEUP_DELAY_SEC}) and a short reason; ` +
         "optionally a prompt saying what to do when you wake. Then end your turn — you are woken " +
         "with the reason in a <system-reminder>. Only one wakeup is pending at a time: a new call " +
-        "replaces it, and stop: true cancels it. A message from the user cancels it too. Use it " +
+        "replaces it, and stop: true cancels it. A message from the user does not cancel it. Use it " +
         "for work that needs checking again later (a deploy, a CI run, a long job); for a shell " +
         "condition you can poll, Monitor is cheaper.",
     annotations: { readOnlyHint: true },

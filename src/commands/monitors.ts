@@ -155,7 +155,7 @@ export const MonitorsCommand: SlashCommand = {
                     ? []
                     : [
                           `Scheduled wakeup  ${wakeup}`,
-                          "  Ctrl+C or any prompt you send cancels it.",
+                          "  Ctrl+C on an empty input or /clear cancels it.",
                       ]),
             ];
             ctx.addSystemMessage(lines.join("\n"));

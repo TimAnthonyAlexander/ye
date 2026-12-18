@@ -70,7 +70,7 @@ type ToolResult<T = unknown> =
 | ForgetMemory | no | Delete a memory: its file and its `MEMORY.md` entry together. Takes the saved title or the filename from the index. |
 | EnterPlanMode | no | Model-initiated request to flip *into* PLAN mode. Triggers a permission prompt. |
 | SendMessage | no | Message a background subagent by id (or unique kind). Running: queued in its mailbox. Completed: resumed from its sidechain under the same id, turn budget spanning runs. Failed/killed: refused. Main chain only. |
-| ScheduleWakeup | yes | `{delaySeconds 60–3600, reason, prompt?, stop?}`. One pending wakeup per session, raced as a fourth background kind; a user prompt, Ctrl+C or `/clear` cancels it. 300s cap headless. Main chain only. |
+| ScheduleWakeup | yes | `{delaySeconds 60–3600, reason, prompt?, stop?}`. One pending wakeup per session, raced as a fourth background kind; Ctrl+C or `/clear` cancels it; a user prompt does not. 300s cap headless. Main chain only. |
 | ExitPlanMode | no | Writes the proposed plan to `getProjectPlansDir(projectId)/<word>-<word>.md`, then fires a permission prompt to flip out of PLAN mode. The **only state-modifying tool allowed in PLAN mode** (alongside Skill, which is read-only). |
 
 ### Notable design calls

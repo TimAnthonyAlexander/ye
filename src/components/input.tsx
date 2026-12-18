@@ -109,7 +109,8 @@ export const killToLineStart = (value: string, cursor: number): LineKill => {
 };
 
 interface ChatInputProps {
-    readonly onSubmit: (text: string) => void;
+    // `dictated` when voice put any of the text there.
+    readonly onSubmit: (text: string, dictated?: boolean) => void;
     readonly disabled: boolean;
     readonly onValueChange?: (value: string, cursor: number) => void;
     readonly getCompletion?: (value: string) => string | null;
@@ -281,7 +282,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // for the onValueChange effect.
     const valueRef = useRef("");
     const cursorRef = useRef(0);
+    // Voice put text in the draft; cleared whenever the draft is emptied.
+    const dictatedRef = useRef(false);
     const apply = (next: string, nextCursor: number): void => {
+        if (next.length === 0) dictatedRef.current = false;
         valueRef.current = next;
         cursorRef.current = nextCursor;
         setValue(next);
@@ -336,6 +340,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
     const recallEntry = (index: number): void => {
         const entry = history?.[index] ?? "";
+        dictatedRef.current = false;
         apply(entry, entry.length);
         setHistoryIndex(index);
     };
@@ -477,6 +482,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             const joined = c > 0 && !/\s/.test(v[c - 1]!) ? ` ${text}` : text;
             exitHistoryNav();
             apply(v.slice(0, c) + joined + v.slice(c), c + joined.length);
+            dictatedRef.current = true;
         },
     });
 
@@ -491,6 +497,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 draft.length > 0
                     ? `${draft} ${text}`
                     : text.charAt(0).toUpperCase() + text.slice(1),
+                true,
             );
             apply("", 0);
             setHistoryIndex(null);
@@ -501,6 +508,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             const v = valueRef.current;
             const joined = v.length > 0 && !/\s$/.test(v) ? ` ${text}` : text;
             apply(v + joined, v.length + joined.length);
+            dictatedRef.current = true;
         },
         cancel: () => onVoiceCancel?.(),
         clear: () => onSubmit("/clear"),
@@ -590,7 +598,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             const picked = slashOpen ? slashCompletion() : null;
             const v = picked !== null ? picked.trimEnd() : valueRef.current;
             if (v.trim().length === 0) return;
-            onSubmit(v);
+            onSubmit(v, picked === null && dictatedRef.current);
             apply("", 0);
             setHistoryIndex(null);
             setLiveBuffer("");

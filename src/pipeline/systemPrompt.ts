@@ -595,7 +595,7 @@ Schema:
 
 Notes:
 - One wakeup is pending at a time: a new call replaces it. To keep looping, call it again at the end of each iteration; to stop, don't (or pass \`stop: true\`).
-- A message from the user, Ctrl+C, or \`/clear\` cancels it.
+- Ctrl+C (on an empty input) or \`/clear\` cancels it. A message from the user does not: the wakeup still fires on time.
 - After scheduling, END YOUR TURN.
 - Read-only (it schedules a nudge and nothing else): auto-allowed in NORMAL, blocked in PLAN. Main conversation only.
 
@@ -988,7 +988,7 @@ Stops a running background subagent. No effect on already-completed tasks. Promp
 Follow-up to a background subagent by id. A running one reads it next turn; a COMPLETED one is resumed from its own conversation under the same id and its new result wakes you like the first. Failed or stopped ones cannot be resumed. End your turn after sending. Prompted in NORMAL.
 
 ## ScheduleWakeup { delaySeconds, reason, prompt?, stop? }
-Resume this conversation after 60-3600s with \`reason\` in a \`<system-reminder>\`, for work you will check again later. One pending at a time (a new call replaces it; \`stop: true\` cancels); a user message cancels it. End your turn after scheduling. Read-only.
+Resume this conversation after 60-3600s with \`reason\` in a \`<system-reminder>\`, for work you will check again later. One pending at a time (a new call replaces it; \`stop: true\` cancels); a user message does not cancel it. End your turn after scheduling. Read-only.
 
 ## Monitor { reason, condition?, capture?, at?, intervalSec?, giveUpAfterSec? }
 Waits on state you do NOT own — a job on a remote host, a CI run, a file appearing, a clock time — which nothing else will ever wake you for. \`condition\` is shell, polled every \`intervalSec\` (default 30, floor 5): exit 0 = met, 1 = not yet, anything else = broken. \`at\` is an ISO 8601 timestamp or \`"HH:MM"\`; \`at\` and \`condition\` combine as OR. \`capture\` runs once when met and its stdout comes back to you, so keep \`condition\` quiet (\`grep -q\`) and put the payload there. Returns an id immediately and wakes you with a \`<system-reminder>\` — start it and END YOUR TURN. **This is what you use instead of an \`echo\`/\`sleep\` loop.** The condition runs unattended, possibly hundreds of times, so it must be cheap and side-effect-free — approving the monitor approves every future poll. Outcomes: \`condition_met\`, \`time_reached\`, \`gave_up\` (default after 86400s — means the condition was never seen true, NOT that the thing failed), \`broken\`, \`killed\`. Monitors die with the session. \`KillMonitor { monitor_id }\` stops one. Prompted in NORMAL.

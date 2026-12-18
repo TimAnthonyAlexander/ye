@@ -160,6 +160,7 @@ import {
 import { ChatInput, type ChatInputHandle } from "./input.tsx";
 import { resolveVoice } from "../voice/index.ts";
 import { isSpeaking, speak, stopSpeaking } from "../voice/speak.ts";
+import { stripDictationNote, withDictationNote } from "../voice/dictationNote.ts";
 import { spokenReply } from "../voice/spokenReply.ts";
 import {
     isSpokenModeOn,
@@ -327,7 +328,7 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
                 kind: "message",
                 id: newChatItemId(),
                 role: "user",
-                content: msg.content,
+                content: stripDictationNote(msg.content),
             });
             continue;
         }
@@ -2303,7 +2304,7 @@ export const App = ({
         }
     };
 
-    const send = async (text: string): Promise<void> => {
+    const send = async (text: string, dictated = false): Promise<void> => {
         if (!stateRef.current || !sessionRef.current || !providerRef.current) {
             setError("session not ready");
             return;
@@ -2328,15 +2329,11 @@ export const App = ({
                 return;
             }
             await runSlash(text);
-            // The abort above disarmed the waiter; a slash command must not end
-            // a pending ScheduleWakeup or strand a running subagent's auto-wake.
+            // The abort above disarmed the waiter; a slash command must not strand
+            // a pending ScheduleWakeup or a running subagent's auto-wake.
             void armBackgroundWakeup();
             return;
         }
-
-        // A prompt from the user ends a self-paced loop; a slash command does
-        // not, so /status and /monitors can still show the pending wakeup.
-        cancelPendingWakeup();
 
         if (text.trimStart().startsWith("!")) {
             // Mid-turn it waits for the turn: running now would take over the
@@ -2380,11 +2377,13 @@ export const App = ({
         );
         if (promptHook.blocked) {
             setError(promptHook.reason ?? "UserPromptSubmit hook blocked");
+            void armBackgroundWakeup();
             return;
         }
         if (promptHook.context && promptHook.context.length > 0) {
             expanded = `${promptHook.context}\n\n${expanded}`;
         }
+        if (dictated) expanded = withDictationNote(expanded);
 
         if (streamingRef.current) {
             // Hold the message out of `items` until it's actually drained —
@@ -2418,7 +2417,7 @@ export const App = ({
     // next step, or resumes it when it has finished. Slash and `!` commands are
     // the app's, so they switch back to the main chat first: their output lands
     // there, and /resume or /rewind replace what it shows.
-    const submit = (text: string): void => {
+    const submit = (text: string, dictated = false): void => {
         jumpToBottom();
         if (viewed && (parseSlash(text) || text.trimStart().startsWith("!"))) openAgent("main");
         else if (viewed) {
@@ -2427,7 +2426,7 @@ export const App = ({
             setError(error.length > 0 ? error : null);
             return;
         }
-        void send(text);
+        void send(text, dictated);
     };
 
     const sendHiddenPrompt = (prompt: string): void => {
