@@ -47,6 +47,8 @@ export interface ChatGptSeat {
     readonly alias: string;
     readonly status?: string;
     readonly models: readonly string[];
+    // Why the last token refresh failed; set while the sign-in is broken.
+    readonly lastRefreshError?: string;
 }
 
 // GET /codex reads only what dario holds on disk and in memory: no upstream
@@ -68,11 +70,19 @@ export const fetchChatGptSeats = async (
         const seats: ChatGptSeat[] = [];
         for (const raw of body.accounts as unknown[]) {
             if (typeof raw !== "object" || raw === null) continue;
-            const a = raw as { alias?: unknown; status?: unknown; models?: unknown };
+            const a = raw as {
+                alias?: unknown;
+                status?: unknown;
+                models?: unknown;
+                lastRefreshError?: unknown;
+            };
             if (typeof a.alias !== "string") continue;
             seats.push({
                 alias: a.alias,
                 ...(typeof a.status === "string" ? { status: a.status } : {}),
+                ...(typeof a.lastRefreshError === "string" && a.lastRefreshError.length > 0
+                    ? { lastRefreshError: a.lastRefreshError }
+                    : {}),
                 models: Array.isArray(a.models)
                     ? a.models.filter((m): m is string => typeof m === "string")
                     : [],

@@ -1639,6 +1639,7 @@ export const App = ({
             saveConfigEdits,
             askSecret,
             askText,
+            suspendTty,
             reloadProvider,
             setGoal: (condition) => {
                 const s = stateRef.current;

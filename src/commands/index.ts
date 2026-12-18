@@ -18,6 +18,7 @@ import { LspCommand } from "./lsp.ts";
 import { McpCommand } from "./mcp.ts";
 import { MemoryCommand } from "./memory.ts";
 import { ModeCommand } from "./mode.ts";
+import { DarioCommand } from "./dario.ts";
 import { ModelCommand } from "./model.ts";
 import { MonitorsCommand } from "./monitors.ts";
 import { OutputStyleCommand } from "./outputStyle.ts";
@@ -100,6 +101,7 @@ const buildBuiltins = (): readonly SlashCommand[] => {
         ModeCommand,
         ProviderCommand,
         ModelCommand,
+        DarioCommand,
         EffortCommand,
         OutputStyleCommand,
         VoiceCommand,

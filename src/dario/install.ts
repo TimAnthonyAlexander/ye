@@ -236,10 +236,10 @@ export interface ForegroundOptions {
     readonly foreground?: ForegroundRunner;
 }
 
-const runForeground = (
+export const runForeground = (
     args: readonly string[],
     label: string,
-    opts: ForegroundOptions,
+    opts: ForegroundOptions = {},
 ): { ok: boolean; error?: string } => {
     const which = opts.which ?? defaultWhich;
     const path = which(DARIO_BINARY);

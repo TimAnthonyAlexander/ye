@@ -80,6 +80,9 @@ export interface SlashCommandContext {
     // Masked single-line input, for a secret that must not reach prompt
     // history. Null when the user pressed Esc.
     askSecret(title: string, description: string): Promise<string | null>;
+    // Hands the terminal to a program that prints and reads on it (a sign-in),
+    // the way Ctrl+G hands it to $EDITOR.
+    suspendTty<T>(fn: () => T): T;
     // One line of plain text, starting from `initial`. Null when the user pressed Esc.
     askText(title: string, description: string, initial?: string): Promise<string | null>;
     // Rebuild the active provider from the current config, after its URL or
