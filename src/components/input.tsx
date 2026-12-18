@@ -872,18 +872,24 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         searching: false,
         disabled,
     });
+    const voicePlaceholder =
+        voiceAlways.status.kind === "waiting"
+            ? `say "${voiceAlways.status.phrase}" to talk`
+            : undefined;
 
     return (
         <Panel bar={accent} marginBottom={1}>
             {ghostText !== null
                 ? renderGhost(ghostText)
-                : renderWithCursor(
-                      value,
-                      cursor,
-                      disabled,
-                      inner,
-                      bang ? theme.warning : undefined,
-                  )}
+                : value === "" && voicePlaceholder !== undefined
+                  ? renderPlaceholder(voicePlaceholder)
+                  : renderWithCursor(
+                        value,
+                        cursor,
+                        disabled,
+                        inner,
+                        bang ? theme.warning : undefined,
+                    )}
             {voiceHold.status.kind === "idle"
                 ? renderAlwaysStatus(voiceAlways.status, answerAloud === true, alwaysAloud === true)
                 : renderVoiceStatus(voiceHold.status)}
@@ -940,16 +946,13 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAl
             return answerAloud ? (
                 <Text wrap="truncate">
                     <Text color={theme.accent}>{ALOUD}</Text>
-                    <Text
-                        dimColor
-                    >{` when the reply is done · say "${status.phrase}" to talk`}</Text>
+                    <Text dimColor> when the reply is done</Text>
                 </Text>
-            ) : (
+            ) : alwaysAloud ? (
                 <Text wrap="truncate">
-                    <Text dimColor>{`◦ say "${status.phrase}" to talk`}</Text>
-                    {alwaysAloud && <Text color={theme.accent}> · replies read aloud</Text>}
+                    <Text color={theme.accent}> · replies read aloud</Text>
                 </Text>
-            );
+            ) : null;
         case "capturing":
             return (
                 <>
@@ -1006,6 +1009,13 @@ const renderGhost = (text: string) => (
     <Text wrap="truncate">
         <Text inverse> </Text>
         <Text dimColor>{`${text}  ·  tab`}</Text>
+    </Text>
+);
+
+const renderPlaceholder = (text: string) => (
+    <Text wrap="truncate">
+        <Text inverse> </Text>
+        <Text dimColor>{text}</Text>
     </Text>
 );
 
