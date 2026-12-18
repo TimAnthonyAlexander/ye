@@ -862,18 +862,17 @@ export const App = ({
         );
     };
 
-    // ↑ on an empty input pulls every queued message back out for editing, one
-    // per line, so they go out again as one message — the queue sends as one
-    // prompt anyway. Only the raw typed text is restored: mentions are
+    // ↑ on an empty input pulls everything typed into the queue back out for
+    // editing, messages and commands alike, one per line in queue order, as
+    // Claude Code does. Only the raw typed text is restored: mentions are
     // re-expanded (and their attachments rebuilt) when it's submitted again.
-    // Hidden prompts stay queued; they were never typed. So do `!` and slash
-    // commands: joined with other lines, they would swallow those lines.
+    // Hidden prompts stay queued; they were never typed.
     const popQueuedForEdit = (): string | null => {
         const typed = queueRef.current.filter(
-            (q): q is Extract<QueuedSend, { kind: "user" }> => q.kind === "user",
+            (q): q is Exclude<QueuedSend, { kind: "hidden" }> => q.kind !== "hidden",
         );
         if (typed.length === 0) return null;
-        queueRef.current = queueRef.current.filter((q) => q.kind !== "user");
+        queueRef.current = queueRef.current.filter((q) => q.kind === "hidden");
         syncQueueDisplay();
         return typed.map((q) => q.text).join("\n");
     };
