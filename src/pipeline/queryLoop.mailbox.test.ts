@@ -104,6 +104,7 @@ const run = async (
     mailbox: SubagentMailbox,
     maxTurns: number,
     onEvent?: (evt: Event) => void,
+    controller = new AbortController(),
 ): Promise<RunResult> => {
     const state = makeState(projectRoot);
     const events: Event[] = [];
@@ -113,7 +114,7 @@ const run = async (
         state,
         session: makeSession(),
         userPrompt: "start working",
-        signal: new AbortController().signal,
+        signal: controller.signal,
         maxTurnsOverride: maxTurns,
         mailbox,
     })) {
@@ -245,6 +246,30 @@ describe("queryLoop steering mailbox", () => {
         expect(texts.slice(0, 2)).toEqual(["start working", "just in time"]);
         expect(texts[2]).toContain("This is your last turn");
         expect(mailbox.rejected()).toHaveLength(0);
+    });
+
+    test("a message queued before an abort mid-tool stays queued", async () => {
+        const mailbox = new SubagentMailbox();
+        const controller = new AbortController();
+        const provider = new ScriptedProvider([globTurn("tc-1"), TEXT_TURN]);
+
+        const { state, events } = await run(
+            workDir,
+            provider,
+            mailbox,
+            5,
+            (evt) => {
+                if (evt.type === "tool.start") {
+                    mailbox.enqueue("thanks that worked");
+                    controller.abort();
+                }
+            },
+            controller,
+        );
+
+        expect(events.filter((e) => e.type === "turn.start")).toHaveLength(1);
+        expect(userTexts(state)).toEqual(["start working"]);
+        expect(mailbox.queued().map((m) => m.text)).toEqual(["thanks that worked"]);
     });
 
     test("an untouched mailbox leaves the loop exactly as it was", async () => {

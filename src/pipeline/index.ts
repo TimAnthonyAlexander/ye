@@ -230,6 +230,10 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             }
         }
 
+        // A turn aborted mid-tool still ends "continue". Going round would drain
+        // the mailbox into a chain that is already cancelled, swallowing the
+        // message the user queued before pressing Ctrl+C.
+        if (signal.aborted) break;
         if (stopReason !== "continue") {
             // A steer that landed while the chain was ending revives it, but the
             // turn ceiling still wins — it is the one budget nothing may raise.
@@ -242,7 +246,9 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         turnIndex += 1;
     }
 
-    input.mailbox?.rejectQueued(
-        `not delivered — the subagent stopped at its ceiling of ${maxTurns} turns`,
-    );
+    if (!signal.aborted) {
+        input.mailbox?.rejectQueued(
+            `not delivered — the subagent stopped at its ceiling of ${maxTurns} turns`,
+        );
+    }
 }
