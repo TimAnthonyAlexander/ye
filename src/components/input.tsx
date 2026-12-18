@@ -182,6 +182,9 @@ interface ChatInputProps {
     // Drawn inside the panel above the draft (the slash picker) and under it.
     readonly header?: ReactNode;
     readonly footer?: ReactNode;
+    // The bar's colour at rest (the permission mode's); recording, `!` and a
+    // disabled input still draw their own.
+    readonly barColor?: string | undefined;
     // Set while dictation is on and installed: holding Space records.
     readonly voice?: VoiceSetup | null;
     // A cancel phrase was heard (/voice-always): stop what is running.
@@ -261,6 +264,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         width,
         header,
         footer,
+        barColor = theme.accent,
         voice,
         onVoiceCancel,
         onVoiceMessage,
@@ -866,7 +870,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
           ? theme.muted
           : bang
             ? theme.warning
-            : theme.accent;
+            : barColor;
     const ghostText = visibleSuggestion({
         suggestion: suggestion ?? null,
         buffer: value,

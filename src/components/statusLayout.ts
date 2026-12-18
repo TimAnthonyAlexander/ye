@@ -1,9 +1,12 @@
 import type { PermissionMode } from "../config/index.ts";
-import type { Role } from "../ui/theme.ts";
+import { colorDepth, type Role, theme } from "../ui/theme.ts";
+import { SCANNER_CELLS, scannerLine } from "./scanner.ts";
 
 export interface Segment {
     readonly text: string;
     readonly role?: Role;
+    // A computed colour, for gradients no role names; wins over `role`.
+    readonly color?: string;
     readonly dim?: boolean;
     readonly bold?: boolean;
 }
@@ -205,6 +208,8 @@ export interface ComposerInput {
     // the context window is known.
     readonly contextPct: number | null;
     readonly streaming: boolean;
+    // Clock time for the working scanner; only read while streaming.
+    readonly animationMs?: number;
     readonly queuedCount: number;
     readonly bgTaskCount: number;
     readonly monitorCount: number;
@@ -240,11 +245,19 @@ export const composerParts = (
     ];
     const right: StatusPart[] = [];
     if (s.streaming) {
+        const scanner = (cells: number): Line =>
+            scannerLine(
+                s.animationMs ?? 0,
+                cells,
+                colorDepth,
+                theme[MODE_ROLE[s.mode]],
+                theme.surface,
+            );
         right.push({
             id: "working",
             priority: 20,
-            full: [{ text: "✢ working", role: "thinking" }],
-            short: [{ text: "✢", role: "thinking" }],
+            full: scanner(SCANNER_CELLS),
+            short: scanner(SCANNER_CELLS / 2),
         });
     }
     if (s.goalAge !== null) {

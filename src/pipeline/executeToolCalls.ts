@@ -7,6 +7,7 @@ import {
     USER_DENIED,
     type PromptUnavailableReason,
 } from "../permissions/index.ts";
+import { planExitMode } from "../permissions/modes.ts";
 import type {
     PermissionPromptPayload,
     PromptReason,
@@ -567,18 +568,21 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
 
         // ExitPlanMode / EnterPlanMode special-case: result shape signals a mode-flip prompt.
         if (result.ok && isRequestModeFlip(result.value)) {
+            const target =
+                result.value.target === "PLAN"
+                    ? "PLAN"
+                    : planExitMode(config.permissions?.defaultMode);
             // No-op when already in the target mode: skip the prompt entirely.
-            if (state.mode === result.value.target) {
+            if (state.mode === target) {
                 if (state.mode === "PLAN") resetDenialTrail(state);
                 continue;
             }
             const d = deferred<PromptResponse>();
-            const reason: PromptReason =
-                result.value.target === "PLAN" ? "enter_plan_mode" : "exit_plan_mode";
+            const reason: PromptReason = target === "PLAN" ? "enter_plan_mode" : "exit_plan_mode";
             const flipPayload: PermissionPromptPayload = {
                 reason,
                 toolCall,
-                target: result.value.target,
+                target,
                 ...(result.value.planPath ? { planPath: result.value.planPath } : {}),
             };
             const flipEvent: Event = {
@@ -590,7 +594,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
             await session.appendEvent(transcriptable(flipEvent));
             const response = await d.promise;
             if (response === "allow_once" || response === "allow_session") {
-                state.mode = result.value.target;
+                state.mode = target;
                 resetDenialTrail(state);
                 // The tool result the model reads back is the bare
                 // `{"kind":"request_mode_flip",...}` payload — it says a prompt
@@ -598,7 +602,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 // this flag the model's next turn has no way to know the plan
                 // was approved, and it asks "shall I start?". turn.ts turns the
                 // flag into an explicit go-ahead before the next model call.
-                if (result.value.target === "NORMAL") state.planJustAccepted = true;
+                if (target !== "PLAN") state.planJustAccepted = true;
                 const modeEvent: Event = { type: "mode.changed", mode: state.mode };
                 yield modeEvent;
                 await session.appendEvent(transcriptable(modeEvent));

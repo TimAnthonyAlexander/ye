@@ -65,7 +65,7 @@ export const DEFAULT_CONFIG: Config = {
         subagent: 100,
     },
     permissions: {
-        defaultMode: "NORMAL",
+        defaultMode: "AUTO",
         rules: [],
         heuristicGating: true,
     },

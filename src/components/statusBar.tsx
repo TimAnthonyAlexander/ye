@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { PermissionMode } from "../config/index.ts";
 import type { UpdateStatus } from "../update/check.ts";
 import { formatGoalAge } from "../pipeline/goal.ts";
+import { useAnimationTime } from "../ui/clock.ts";
 import { onCopy } from "../ui/screen.ts";
 import { theme } from "../ui/theme.ts";
 import { footerRows, type PlanReading } from "./footerLayout.ts";
@@ -44,7 +45,11 @@ const LineView = ({ line }: { readonly line: Line }) => (
         {line.map((s, i) => (
             <Text
                 key={i}
-                {...(s.role !== undefined ? { color: theme[s.role] } : {})}
+                {...(s.color !== undefined
+                    ? { color: s.color }
+                    : s.role !== undefined
+                      ? { color: theme[s.role] }
+                      : {})}
                 dimColor={s.dim === true}
                 bold={s.bold === true}
             >
@@ -83,20 +88,29 @@ interface ComposerStatusProps {
 }
 
 // The composer's last row: mode, model and provider on the left; what is going
-// on in the conversation on the right.
-export const ComposerStatus = ({
+// on in the conversation on the right. The clock runs only while streaming, so
+// an idle prompt costs no wakeups.
+export const ComposerStatus = (props: ComposerStatusProps) =>
+    props.streaming ? <AnimatedComposerStatus {...props} /> : <ComposerStatusRow {...props} />;
+
+const AnimatedComposerStatus = (props: ComposerStatusProps) => (
+    <ComposerStatusRow {...props} animationMs={useAnimationTime()} />
+);
+
+const ComposerStatusRow = ({
     width,
     mode,
     providerId,
     modelLabel,
     contextPct,
     streaming,
+    animationMs = 0,
     queuedCount = 0,
     bgTaskCount = 0,
     monitorCount = 0,
     goalSince = null,
     now = Date.now(),
-}: ComposerStatusProps) => {
+}: ComposerStatusProps & { readonly animationMs?: number }) => {
     const { left, right } = composerLine(
         {
             mode,
@@ -104,6 +118,7 @@ export const ComposerStatus = ({
             modelLabel,
             contextPct,
             streaming,
+            animationMs,
             queuedCount,
             bgTaskCount,
             monitorCount,

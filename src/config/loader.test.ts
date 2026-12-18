@@ -59,7 +59,7 @@ describe("persistPermissionRule", () => {
         await seed({ defaultProvider: "openrouter" });
         await persistPermissionRule(RULE, configPath);
         const permissions = (await readJson())["permissions"] as Record<string, unknown>;
-        expect(permissions["defaultMode"]).toBe("NORMAL");
+        expect(permissions["defaultMode"]).toBe("AUTO");
         expect(permissions["rules"]).toEqual([RULE]);
     });
 

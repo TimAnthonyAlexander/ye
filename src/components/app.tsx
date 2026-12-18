@@ -142,7 +142,7 @@ import {
     type SuggestionEvent,
     type SuggestionState,
 } from "../suggest/index.ts";
-import { cycleMode } from "../ui/keybinds.ts";
+import { nextMode } from "../permissions/modes.ts";
 import { reportStatus } from "../ui/programStatus.ts";
 import { formatClock } from "../ui/relativeTime.ts";
 import { toolStatusLine } from "./runSummary.ts";
@@ -204,7 +204,14 @@ import { onMainScreen, redrawScreen } from "../ui/screen.ts";
 import { SlashPicker } from "./slashPicker.tsx";
 import { EmojiPicker } from "./emojiPicker.tsx";
 import { ComposerStatus, type PlanReading, StatusBar } from "./statusBar.tsx";
-import { contextPct, displayModel, NO_COST, type SessionCost, statusCost } from "./statusLayout.ts";
+import {
+    contextPct,
+    displayModel,
+    MODE_ROLE,
+    NO_COST,
+    type SessionCost,
+    statusCost,
+} from "./statusLayout.ts";
 import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
 import { theme } from "../ui/theme.ts";
@@ -399,7 +406,7 @@ export const App = ({
     const [mode, setMode] = useState<PermissionMode>(
         (modeOnStart as PermissionMode | undefined) ??
             initialCfg.permissions?.defaultMode ??
-            "NORMAL",
+            "AUTO",
     );
     const [providerId, setProviderId] = useState<string>(initialCfg.defaultProvider);
     const [model, setModelState] = useState<string>(initialCfg.defaultModel.model);
@@ -2041,7 +2048,10 @@ export const App = ({
             !pendingUserQuestion &&
             !pendingKeyPrompt
         ) {
-            const next = cycleMode(stateRef.current.mode);
+            const next = nextMode(
+                stateRef.current.mode,
+                cfgRef.current.permissions?.defaultMode ?? "AUTO",
+            );
             stateRef.current.mode = next;
             stateRef.current.denialTrail = null;
             setMode(next);
@@ -2982,6 +2992,7 @@ export const App = ({
                         }}
                         answerAloud={answerAloud}
                         alwaysAloud={spokenMode}
+                        barColor={theme[MODE_ROLE[mode]]}
                         {...(showHome ? { width: heroWidth(termCols) } : {})}
                         {...(slashOpen && !promptOpen
                             ? {

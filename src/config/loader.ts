@@ -39,7 +39,7 @@ const sameRule = (a: unknown, b: PermissionRule): boolean =>
     isRecord(a) && a["effect"] === b.effect && a["tool"] === b.tool && a["pattern"] === b.pattern;
 
 export const withPermissionRule = (config: Config, rule: PermissionRule): Config => {
-    const permissions = config.permissions ?? { defaultMode: "NORMAL" as const, rules: [] };
+    const permissions = config.permissions ?? { defaultMode: "AUTO" as const, rules: [] };
     if (permissions.rules.some((r) => sameRule(r, rule))) return config;
     return { ...config, permissions: { ...permissions, rules: [...permissions.rules, rule] } };
 };
@@ -60,7 +60,7 @@ export const persistPermissionRule = async (
     const defaultMode =
         typeof permissions["defaultMode"] === "string"
             ? permissions["defaultMode"]
-            : (DEFAULT_CONFIG.permissions?.defaultMode ?? "NORMAL");
+            : (DEFAULT_CONFIG.permissions?.defaultMode ?? "AUTO");
     const next = {
         ...root,
         permissions: { ...permissions, defaultMode, rules: [...rules, rule] },

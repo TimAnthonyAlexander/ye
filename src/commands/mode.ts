@@ -1,5 +1,4 @@
 import type { PermissionMode } from "../config/index.ts";
-import { MODE_CYCLE } from "../ui/keybinds.ts";
 import type {
     PickerOption,
     SlashCommand,
@@ -7,17 +6,19 @@ import type {
     SlashCommandResult,
 } from "./types.ts";
 
+const MODES: readonly PermissionMode[] = ["AUTO", "PLAN", "NORMAL"];
+
 const isPermissionMode = (value: string): value is PermissionMode =>
-    (MODE_CYCLE as readonly string[]).includes(value);
+    (MODES as readonly string[]).includes(value);
 
 const MODE_DESCRIPTIONS: Readonly<Record<PermissionMode, string>> = {
-    NORMAL: "Default. Prompts on state-modifying tools.",
-    AUTO: "Auto-allow every tool. Bash has no sandbox in v1.",
-    PLAN: "Read-only. Read/Glob/Grep + ExitPlanMode only.",
+    AUTO: "Default. Runs tools without asking, except risky shell commands.",
+    PLAN: "Read-only. Explores and proposes a plan before changing anything.",
+    NORMAL: "Asks before every edit and command.",
 };
 
 const buildOptions = (): readonly PickerOption[] =>
-    MODE_CYCLE.map((m) => ({ id: m, label: m, description: MODE_DESCRIPTIONS[m] }));
+    MODES.map((m) => ({ id: m, label: m, description: MODE_DESCRIPTIONS[m] }));
 
 const applyChoice = (next: PermissionMode, ctx: SlashCommandContext): SlashCommandResult => {
     if (next === ctx.mode) {
@@ -32,7 +33,7 @@ const applyChoice = (next: PermissionMode, ctx: SlashCommandContext): SlashComma
 export const ModeCommand: SlashCommand = {
     name: "mode",
     description: "Switch permission mode. Same as Shift+Tab.",
-    usage: "/mode [<AUTO|NORMAL|PLAN>]",
+    usage: "/mode [<AUTO|PLAN|NORMAL>]",
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const arg = args.trim().toUpperCase();
         if (arg.length === 0) {
@@ -50,7 +51,7 @@ export const ModeCommand: SlashCommand = {
         if (!isPermissionMode(arg)) {
             return {
                 kind: "error",
-                message: `Unknown mode "${arg}". Valid: ${MODE_CYCLE.join(", ")}.`,
+                message: `Unknown mode "${arg}". Valid: ${MODES.join(", ")}.`,
             };
         }
         return applyChoice(arg, ctx);

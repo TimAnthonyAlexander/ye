@@ -25,7 +25,11 @@ mock.module("../tools/index.ts", () => ({
     unknownToolError: (name: string) => `unknown tool: ${name}. Available tools: Read, Bash.`,
     isRequestModeFlip: (
         value: unknown,
-    ): value is { kind: "request_mode_flip"; target: "NORMAL" | "PLAN"; planPath?: string } =>
+    ): value is {
+        kind: "request_mode_flip";
+        target: "AUTO" | "NORMAL" | "PLAN";
+        planPath?: string;
+    } =>
         typeof value === "object" &&
         value !== null &&
         (value as { kind?: unknown }).kind === "request_mode_flip",
@@ -926,7 +930,7 @@ describe("mode flip — ExitPlanMode / EnterPlanMode", () => {
                     ok: true,
                     value: {
                         kind: "request_mode_flip",
-                        target: "NORMAL" as const,
+                        target: "AUTO" as const,
                         planPath: "/tmp/plan.md",
                     },
                 }) as ToolResult,
@@ -961,12 +965,41 @@ describe("mode flip — ExitPlanMode / EnterPlanMode", () => {
 
         const modeChanges = allEvents.filter((e) => e.type === "mode.changed");
         expect(modeChanges.length).toBe(1);
-        expect(modeChanges[0]).toMatchObject({ mode: "NORMAL" });
+        expect(modeChanges[0]).toMatchObject({ mode: "AUTO" });
 
-        expect(state.mode).toBe("NORMAL");
+        expect(state.mode).toBe("AUTO");
         // The next turn needs this to tell the model the plan was accepted;
         // the tool result alone only says a prompt was requested.
         expect(state.planJustAccepted).toBe(true);
+    });
+
+    test("exit plan mode returns to NORMAL when the config starts sessions in it", async () => {
+        const state = mkState({ mode: "PLAN" });
+        toolMap.set(
+            "ExitPlanMode",
+            mkTool({
+                name: "ExitPlanMode",
+                execute: async () =>
+                    ({
+                        ok: true,
+                        value: { kind: "request_mode_flip", target: "AUTO" as const },
+                    }) as ToolResult,
+            }),
+        );
+        const base = baseDeps({ toolCalls: [mkCall("ep3", "ExitPlanMode")], state });
+        const deps = {
+            ...base,
+            config: { ...base.config, permissions: { defaultMode: "NORMAL" as const, rules: [] } },
+        };
+        const prompts: string[] = [];
+        for await (const ev of executeToolCalls(deps)) {
+            if (ev.type === "permission.prompt") {
+                prompts.push(String((ev as { payload: { target?: string } }).payload.target));
+                (ev as Event & { respond: (r: PromptResponse) => void }).respond("allow_once");
+            }
+        }
+        expect(prompts).toEqual(["NORMAL"]);
+        expect(state.mode).toBe("NORMAL");
     });
 
     test("exit plan mode denied: mode stays PLAN and no acceptance is recorded", async () => {
@@ -1047,14 +1080,14 @@ describe("mode flip — ExitPlanMode / EnterPlanMode", () => {
         expect(state.planJustAccepted).toBeUndefined();
     });
 
-    test("no-op when already in target mode (already NORMAL, ExitPlanMode target NORMAL)", async () => {
-        const state = mkState({ mode: "NORMAL" });
+    test("no-op when already in target mode (already AUTO, ExitPlanMode target AUTO)", async () => {
+        const state = mkState({ mode: "AUTO" });
         const t = mkTool({
             name: "ExitPlanMode",
             execute: async () =>
                 ({
                     ok: true,
-                    value: { kind: "request_mode_flip", target: "NORMAL" as const },
+                    value: { kind: "request_mode_flip", target: "AUTO" as const },
                 }) as ToolResult,
         });
         toolMap.set("ExitPlanMode", t);

@@ -44,7 +44,7 @@ export const createSessionState = async (
         mode:
             (input.modeOverride as SessionState["mode"]) ??
             input.config.permissions?.defaultMode ??
-            "NORMAL",
+            "AUTO",
         contextWindow,
         history: [],
         sessionRules: [],

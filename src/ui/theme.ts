@@ -60,9 +60,10 @@ const TRUECOLOR: Palette = {
     diffDelBg: "#3a1f22",
     diffAddWord: "#2f6a3f",
     diffDelWord: "#7a2f36",
-    modeNormal: "cyan",
-    modeAuto: "yellow",
-    modePlan: "magenta",
+    // Hex, not names: the working scanner fades each from the composer's fill.
+    modeNormal: "#4fc3d4",
+    modeAuto: "#7f9cf5",
+    modePlan: "#e6c15a",
     shimmerBase: "#8a5a96",
     shimmerPeak: "#ffa8ff",
 };
@@ -91,8 +92,8 @@ const ANSI16: Palette = {
     diffAddWord: undefined,
     diffDelWord: undefined,
     modeNormal: "cyan",
-    modeAuto: "yellow",
-    modePlan: "magenta",
+    modeAuto: "blueBright",
+    modePlan: "yellow",
     shimmerBase: "magenta",
     shimmerPeak: "magentaBright",
 };

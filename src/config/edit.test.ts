@@ -108,7 +108,7 @@ describe("ensureInvariants", () => {
         const out = ensureInvariants({ permissions: { heuristicGating: false } });
         expect(out["permissions"]).toEqual({
             heuristicGating: false,
-            defaultMode: "NORMAL",
+            defaultMode: "AUTO",
             rules: [],
         });
     });

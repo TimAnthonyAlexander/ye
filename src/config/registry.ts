@@ -104,9 +104,10 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         path: "permissions.defaultMode",
         section: "permissions",
         label: "defaultMode",
-        description: "Permission mode a new session starts in.",
+        description:
+            "Permission mode a new session starts in. NORMAL also adds it to the Shift+Tab cycle.",
         spec: options("AUTO", "NORMAL", "PLAN"),
-        defaultValue: "NORMAL",
+        defaultValue: "AUTO",
     },
     {
         path: "permissions.heuristicGating",

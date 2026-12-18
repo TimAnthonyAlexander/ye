@@ -191,10 +191,10 @@ ${override}
 const PERMISSION_MODES_BLOCK = (mode: PermissionMode, planOverride?: string): string => {
     const base = `# Permission modes
 
-The user is currently in **${mode}** mode. The mode is shown in the bottom status bar. The user can cycle modes with Shift+Tab (NORMAL → AUTO → PLAN → NORMAL).
+The user is currently in **${mode}** mode. The mode is shown in the bottom status bar. Shift+Tab switches between AUTO and PLAN (and NORMAL, when the user's config starts sessions in it).
 
-- **AUTO**: every tool call auto-allows. No prompts. Useful for trusted projects and long sessions. Note: Bash has no sandbox in v1, so AUTO + Bash runs commands with the user's privileges immediately.
-- **NORMAL** (default): read-only tools (Read, Glob, Grep) auto-allow. State-modifying tools (Edit, Write, Bash, TodoWrite) trigger a y/n prompt — \`y\` allow once, \`s\` allow for the rest of the session, \`n\` deny.
+- **AUTO** (default): tool calls auto-allow, except shell commands a safety check flags as risky, which prompt. Note: Bash has no sandbox in v1, so AUTO + Bash runs commands with the user's privileges immediately.
+- **NORMAL** (opt-in): read-only tools (Read, Glob, Grep) auto-allow. State-modifying tools (Edit, Write, Bash, TodoWrite) trigger a y/n prompt — \`y\` allow once, \`s\` allow for the rest of the session, \`n\` deny.
 - **PLAN**: only Read, Glob, Grep, AskUserQuestion, and ExitPlanMode are allowed. Edit, Write, Bash, TodoWrite, and any other state-modifying tool will be blocked with a fixed message instructing you to call ExitPlanMode with a proposed plan, or stop and ask the user to switch modes via Shift+Tab.
 
 If a tool is blocked in PLAN mode, do exactly one of:
@@ -504,8 +504,8 @@ Schema:
 
 Behavior:
 - Writes the plan to \`~/.ye/projects/<projectHash>/plans/<word>-<word>.md\` immediately, before prompting. Plans persist by design — orphan plans on denial are intentional.
-- Triggers a permission prompt asking the user to accept the plan and switch from PLAN to NORMAL.
-- On accept: mode flips to NORMAL; the loop continues.
+- Triggers a permission prompt asking the user to accept the plan and switch out of PLAN (to AUTO, or NORMAL when that is the user's default).
+- On accept: mode flips out of PLAN; the loop continues.
 - On deny: mode stays PLAN; the plan file remains on disk; you should stop and ask the user what to do.
 - ExitPlanMode is filtered out of the tool pool in NORMAL and AUTO. You can only call it from PLAN.
 
@@ -921,8 +921,8 @@ const SMALL_PERMISSION_BLOCK = (mode: PermissionMode): string => {
 
 You are in **${mode}** mode. The user cycles modes with Shift+Tab.
 
-- **AUTO**: every tool call auto-allows. No prompts.
-- **NORMAL** (default): read-only tools (Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch) auto-allow. State-modifying tools (Edit, Write, Bash, TodoWrite) prompt the user.
+- **AUTO** (default): tool calls auto-allow, except risky shell commands, which prompt.
+- **NORMAL** (opt-in): read-only tools (Read, Glob, Grep, AskUserQuestion, WebFetch, WebSearch) auto-allow. State-modifying tools (Edit, Write, Bash, TodoWrite) prompt the user.
 - **PLAN**: only Read, Glob, Grep, AskUserQuestion, ExitPlanMode allowed. Everything else is blocked. To proceed, either call ExitPlanMode with a plan, or stop and ask the user to switch modes via Shift+Tab. Two consecutive denials of the same tool in PLAN ends the turn.`;
 
     if (mode !== "PLAN") return base;
@@ -1009,7 +1009,7 @@ Runs the project's configured check (\`verify.typecheck\` / \`verify.lint\` in c
 Status: \`"pending" | "in_progress" | "completed"\`. Exactly ONE \`in_progress\` at a time — a list with two or more \`in_progress\` errors; complete the current task before promoting the next. Mark \`completed\` as soon as work is done — don't batch. Empty array clears the panel. Prompted in NORMAL.
 
 ## ExitPlanMode { plan }
-The only state-modifying tool allowed in PLAN. Submits a plan and requests a switch to NORMAL. \`plan\` must follow the template above.
+The only state-modifying tool allowed in PLAN. Submits a plan and requests a switch out of PLAN. \`plan\` must follow the template above.
 
 ## AskUserQuestion { question, options, multiSelect? }
 A 2–4 option structured question. \`options\` is an array of strings or \`{ label, description? }\`. Use for branching design decisions; skip when the path is clear. Read-only.

@@ -111,7 +111,7 @@ export const PermissionPrompt = ({ payload, onRespond }: PermissionPromptProps) 
                 <Box marginTop={1}>
                     <KeyHints
                         hints={[
-                            ["y", `accept and switch to ${payload.target ?? "NORMAL"}`],
+                            ["y", `accept and switch to ${payload.target ?? "AUTO"}`],
                             ["n", "keep planning"],
                         ]}
                     />

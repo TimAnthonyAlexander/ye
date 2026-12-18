@@ -44,9 +44,9 @@ const row = (width: number, over: Partial<ComposerInput> = {}): readonly [string
 
 describe("composerLine", () => {
     test.each<[number, string, string]>([
-        [100, "AUTO · Opus 5.5 · dario", "✢ working · ◎ goal 4m · +2 queued · 1 bg · ctx 12%"],
-        [60, "AUTO · Opus 5.5 · dario", "✢ · ◎ goal 4m · +2 queued · ctx 12%"],
-        [45, "AUTO · Opus 5.5 · dario", "✢ · ◎ · +2 · ctx 12%"],
+        [100, "AUTO · Opus 5.5 · dario", "▮⬝⬝⬝⬝⬝⬝⬝ · ◎ goal 4m · +2 queued · 1 bg · ctx 12%"],
+        [60, "AUTO · Opus 5.5 · dario", "▮⬝⬝⬝ · ◎ goal 4m · +2 · ctx 12%"],
+        [45, "AUTO · Opus 5.5 · dario", "▮⬝⬝⬝ · ◎ · +2 · 12%"],
         [35, "AUTO · Opus 5.5 · dario", "◎ · 12%"],
         [25, "AUTO · Opus 5.5 · dario", ""],
         [15, "AUTO · O5.5", ""],

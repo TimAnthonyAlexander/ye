@@ -29,6 +29,20 @@ export const PLAN_ALLOWED: readonly string[] = [
 export const planAllows = (name: string, isReadOnly: boolean): boolean =>
     PLAN_ALLOWED.includes(name) || (isReadOnly && name.startsWith("mcp__"));
 
+// NORMAL is opt-in: Shift+Tab reaches it only when the config starts sessions
+// in it. AUTO still asks before risky shell commands (heuristics.ts).
+export const modeCycle = (defaultMode: PermissionMode): readonly PermissionMode[] =>
+    defaultMode === "NORMAL" ? ["NORMAL", "AUTO", "PLAN"] : ["AUTO", "PLAN"];
+
+export const nextMode = (current: PermissionMode, defaultMode: PermissionMode): PermissionMode => {
+    const cycle = modeCycle(defaultMode);
+    return cycle[(cycle.indexOf(current) + 1) % cycle.length] ?? "AUTO";
+};
+
+// The mode an accepted plan switches into.
+export const planExitMode = (defaultMode: PermissionMode | undefined): PermissionMode =>
+    defaultMode === "NORMAL" ? "NORMAL" : "AUTO";
+
 interface ModeContext {
     readonly mode: PermissionMode;
     readonly toolCall: ToolCall;
