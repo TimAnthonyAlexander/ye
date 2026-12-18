@@ -202,6 +202,9 @@ export interface VoiceConfig {
     // Read the final reply aloud after a message started with a talk phrase.
     // Set by /voice-always speech once the speech model is installed.
     readonly speech?: boolean;
+    // Read the reply to every hands-free message aloud, not only after a talk
+    // phrase. Set by the SpokenRepliesAlways tool. Default false.
+    readonly speakReplies?: boolean;
     // Comma-separated wake phrases that also ask for a spoken reply. Unset:
     // each wake phrase followed by talk to me.
     readonly talkPhrases?: string;

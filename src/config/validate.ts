@@ -769,6 +769,7 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
         cancelPhrases?: string;
         clearPhrases?: string;
         speech?: boolean;
+        speakReplies?: boolean;
         talkPhrases?: string;
         replacements?: string;
         silenceSeconds?: number;
@@ -800,6 +801,9 @@ const validateVoiceConfig = (value: unknown): VoiceConfig => {
     }
     if (value.speech !== undefined) {
         out.speech = validateBoolean("voice.speech", value.speech);
+    }
+    if (value.speakReplies !== undefined) {
+        out.speakReplies = validateBoolean("voice.speakReplies", value.speakReplies);
     }
     if (value.talkPhrases !== undefined) {
         out.talkPhrases = validateString("voice.talkPhrases", value.talkPhrases);

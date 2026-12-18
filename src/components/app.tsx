@@ -171,6 +171,8 @@ import {
     onSpokenModeChange,
     setSpokenMode,
     setSpokenModeAvailable,
+    setSpokenModeSaved,
+    setSpokenModeSaver,
 } from "../voice/spokenMode.ts";
 import { runBangCommand } from "./bangCommand.ts";
 import { runEventHooks } from "../hooks/index.ts";
@@ -500,11 +502,19 @@ export const App = ({
     const handsFreeChainRef = useRef(false);
     // Shown under the input until the reading starts.
     const [answerAloud, setAnswerAloud] = useState(false);
-    // The SpokenReplies tool turned spoken replies on for this conversation.
+    // SpokenReplies turned spoken replies on for this conversation, or
+    // SpokenRepliesAlways saved them as on.
     const spokenMode = useSyncExternalStore(onSpokenModeChange, isSpokenModeOn);
     useEffect(() => {
         setSpokenModeAvailable(voiceSetup?.always != null && voiceSetup.speech !== null);
     }, [voiceSetup]);
+    useEffect(() => {
+        setSpokenModeSaved(initialCfg.voice?.speakReplies === true);
+        setSpokenModeSaver((on) =>
+            saveConfigEdits([{ path: "voice.speakReplies", value: on ? true : undefined }]),
+        );
+        return () => setSpokenModeSaver(null);
+    }, []);
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -1433,6 +1443,7 @@ export const App = ({
         const { config: fresh } = await loadConfig();
         cfgRef.current = fresh;
         setVoiceSetup(resolveVoice(fresh));
+        setSpokenModeSaved(fresh.voice?.speakReplies === true);
     };
 
     const askSecret = (title: string, description: string): Promise<string | null> =>

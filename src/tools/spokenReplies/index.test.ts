@@ -14,6 +14,7 @@ const subagent = {} as unknown as ToolContext;
 
 describe("SpokenReplies", () => {
     test("turns the mode on and off", async () => {
+        setSpokenModeAvailable(true);
         expect(isSpokenModeOn()).toBe(false);
         expect((await SpokenRepliesTool.execute({ on: true }, mainChat)).ok).toBe(true);
         expect(isSpokenModeOn()).toBe(true);
@@ -22,6 +23,7 @@ describe("SpokenReplies", () => {
     });
 
     test("a subagent cannot turn it on", async () => {
+        setSpokenModeAvailable(true);
         const result = await SpokenRepliesTool.execute({ on: true }, subagent);
         expect(result.ok).toBe(false);
         expect(isSpokenModeOn()).toBe(false);

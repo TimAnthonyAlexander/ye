@@ -504,6 +504,15 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         defaultValue: false,
     },
     {
+        path: "voice.speakReplies",
+        section: "voice",
+        label: "speakReplies",
+        description:
+            "Read the reply to every hands-free message aloud, not only after a talk phrase.",
+        spec: bool(),
+        defaultValue: false,
+    },
+    {
         path: "voice.talkPhrases",
         section: "voice",
         label: "talkPhrases",
