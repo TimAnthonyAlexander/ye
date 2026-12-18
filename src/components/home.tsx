@@ -20,10 +20,13 @@ export const HOME_MIN_ROWS = 24;
 
 export const heroWidth = (columns: number): number => Math.min(HERO_MAX_WIDTH, columns - 4);
 
-// Above the input: the mark.
+// Above the input: the mark and its credit.
 export const HomeHero = memo(() => (
     <Box flexDirection="column" alignItems="center" marginBottom={1}>
         <Wordmark />
+        <Box marginTop={1}>
+            <Text dimColor>by Tim Anthony Alexander</Text>
+        </Box>
     </Box>
 ));
 HomeHero.displayName = "HomeHero";
