@@ -24,6 +24,7 @@ import { destroyBackgroundSubagentManager } from "../subagents/background.ts";
 import { destroyMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
+import { holdAwake, stopKeepAwake } from "../ui/keepAwake.ts";
 import {
     anyBackgroundRunning,
     waitForAnyBackgroundCompletion,
@@ -244,6 +245,7 @@ export const runHeadless = async (
         }
     };
 
+    holdAwake();
     try {
         await drain(expanded, hasUltrathink(prompt));
 
@@ -279,6 +281,7 @@ export const runHeadless = async (
         shutdownBrowser();
         await shutdownMcp();
         cancelScheduledWakeup(state.sessionId);
+        stopKeepAwake();
         await session.close();
     }
 

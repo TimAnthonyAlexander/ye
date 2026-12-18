@@ -15,6 +15,7 @@ import { getProjectId } from "./storage/index.ts";
 import { resolveProjectRoot } from "./storage/project.ts";
 import { startMcp } from "./mcp/index.ts";
 import { AnimationClockProvider } from "./ui/clock.ts";
+import { setKeepAwakeEnabled } from "./ui/keepAwake.ts";
 import {
     enterFullscreen,
     inkStdout,
@@ -106,6 +107,7 @@ const main = async (): Promise<void> => {
                 : { ...loaded, config: { ...loaded.config, budget: { maxUsd: budgetCap } } };
         const config = applyModelOverrides(budgeted, flags.provider, flags.model);
         const wantsResume = flags.resume || flags.continueSession;
+        setKeepAwakeEnabled(config.config.ui?.keepAwake !== false);
         startMcp(resolveProjectRoot());
         if (headlessPrompt !== null) {
             let resume: ResumeTarget | null = null;

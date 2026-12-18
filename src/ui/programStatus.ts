@@ -1,3 +1,4 @@
+import { holdAwake, releaseAwake } from "./keepAwake.ts";
 import { cutEnd } from "./textWidth.ts";
 
 // OSC 7501, the Program Status Protocol: tells the terminal whether ye is
@@ -36,6 +37,8 @@ export const formatStatus = (status: ProgramStatus): string => {
 let last: string | null = null;
 
 export const reportStatus = (status: ProgramStatus): void => {
+    if (status.state === "working") holdAwake();
+    else releaseAwake();
     if (!process.stdout.isTTY) return;
     const seq = formatStatus(status);
     if (seq === last) return;

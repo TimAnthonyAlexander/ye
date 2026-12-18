@@ -315,6 +315,7 @@ All optional unless noted. Validated in `src/config/validate.ts`; unknown top-le
 - `gitStatus.{enabled?, maxLines?}` — default on, 30 lines. Off also freezes the status bar's branch at its startup read.
 - `ui.showApiEquivalentCost` — default true. On `dario` / `dario-openai`, label the session cost `≈$… API`; false hides it. Metered providers always show plain `$…`.
 - `ui.blackBackground` — default true. Paints the UI black with gray panels on truecolor terminals; elsewhere, or when false, Ye draws on the terminal's own background. Read at startup.
+- `ui.keepAwake` — default true. Holds a sleep inhibitor while the program status is `working` (a chain, a `!` command, background work), released 60s after it stops, and for a whole `-p` run (`src/ui/keepAwake.ts`, driven from `reportStatus`). macOS `caffeinate -i -w <pid>`, Linux `systemd-inhibit` when installed, Windows PowerShell `SetThreadExecutionState`; each watches Ye's pid, so a SIGKILL leaves nothing behind. Read at startup.
 - `webTools.{cacheTtlMs?, maxFetchBytes?, maxContentChars?, allowedDomains?, blockedDomains?, summarizeModel?, searchFallback?, browser?, browserPath?}` — `searchFallback: "off"` removes the scrapers (and WebSearch on providers without server-side search); `browser` is `auto` (default) or `off`, the latter restoring the fetch-only chain; `browserPath` forces the browser binary. `maxFetchBytes` caps both fetched and browser-rendered search pages.
 - `recovery`, `hooks` — as before.
 - `mcpServers` — kept as-is by `validate.ts`; see MCP below.

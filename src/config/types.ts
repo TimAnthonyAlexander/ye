@@ -184,6 +184,8 @@ export interface UiConfig {
     // Paint the whole UI black with gray panels (true, the default). Truecolor
     // terminals only; elsewhere Ye draws on the terminal's own background.
     readonly blackBackground?: boolean;
+    // Keep the computer from sleeping while Ye works (true, the default).
+    readonly keepAwake?: boolean;
 }
 
 export interface LspServerConfig {

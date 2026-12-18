@@ -448,6 +448,15 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
     },
 
     {
+        path: "ui.keepAwake",
+        section: "ui",
+        label: "keepAwake",
+        description: "Keep the computer from sleeping while Ye works. Takes effect on restart.",
+        spec: bool(),
+        defaultValue: true,
+    },
+
+    {
         path: "maxTurns.master",
         section: "maxTurns",
         label: "master",

@@ -737,7 +737,8 @@ const validateUiConfig = (value: unknown): UiConfig => {
     if (!isObject(value)) {
         throw new ConfigValidationError("ui must be an object");
     }
-    const out: { showApiEquivalentCost?: boolean; blackBackground?: boolean } = {};
+    const out: { showApiEquivalentCost?: boolean; blackBackground?: boolean; keepAwake?: boolean } =
+        {};
     if (value.showApiEquivalentCost !== undefined) {
         out.showApiEquivalentCost = validateBoolean(
             "ui.showApiEquivalentCost",
@@ -746,6 +747,9 @@ const validateUiConfig = (value: unknown): UiConfig => {
     }
     if (value.blackBackground !== undefined) {
         out.blackBackground = validateBoolean("ui.blackBackground", value.blackBackground);
+    }
+    if (value.keepAwake !== undefined) {
+        out.keepAwake = validateBoolean("ui.keepAwake", value.keepAwake);
     }
     return out;
 };
