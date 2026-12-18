@@ -1,3 +1,4 @@
+import { DEFAULT_VOICE_MODEL, VOICE_MODELS } from "../voice/catalogue.ts";
 import { getAt, segmentsOf } from "./dotted.ts";
 
 export type ConfigValue = string | number | boolean;
@@ -36,6 +37,7 @@ export const SECTION_ORDER: readonly string[] = [
     "webTools",
     "budget",
     "suggestions",
+    "voice",
     "ui",
     "maxTurns",
     "gitStatus",
@@ -426,6 +428,23 @@ export const CONFIG_FIELDS: readonly ConfigField[] = [
         description: "Predict the next prompt as ghost text in an empty input.",
         spec: bool(),
         defaultValue: true,
+    },
+
+    {
+        path: "voice.enabled",
+        section: "voice",
+        label: "enabled",
+        description: "Hold Space to dictate. /voice installs a speech model first.",
+        spec: bool(),
+        defaultValue: false,
+    },
+    {
+        path: "voice.model",
+        section: "voice",
+        label: "model",
+        description: "Speech model for dictation; /voice model downloads one that is missing.",
+        spec: options(...VOICE_MODELS.map((model) => model.id)),
+        defaultValue: DEFAULT_VOICE_MODEL,
     },
 
     {

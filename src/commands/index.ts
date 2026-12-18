@@ -29,6 +29,7 @@ import { RoutingCommand } from "./routing.ts";
 import { StatusCommand } from "./status.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
 import { UsageCommand } from "./usage.ts";
+import { VoiceCommand } from "./voice.ts";
 
 export type {
     OutputSink,
@@ -100,6 +101,7 @@ const buildBuiltins = (): readonly SlashCommand[] => {
         ModelCommand,
         EffortCommand,
         OutputStyleCommand,
+        VoiceCommand,
         RoutingCommand,
         ResumeCommand,
         RewindCommand,

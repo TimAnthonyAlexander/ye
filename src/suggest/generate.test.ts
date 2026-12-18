@@ -45,8 +45,10 @@ const run = (provider: Provider) =>
     generateSuggestion({
         activeProvider: provider,
         activeModel: "expensive/model",
-        lastUserPrompt: "fix the login bug",
-        lastAssistantText: "Fixed it in auth.ts.",
+        history: [
+            { role: "user", content: "fix the login bug" },
+            { role: "assistant", content: "Fixed it in auth.ts. Run the tests?" },
+        ],
         sessionId: "s",
         projectId: "p",
     });
@@ -68,7 +70,7 @@ afterEach(() => {
 
 describe("generateSuggestion routing", () => {
     test("uses the provider's fixed cheap model with reasoning off and records the call kind", async () => {
-        const provider = makeProvider(textEvents("run the tests"));
+        const provider = makeProvider(textEvents("<next>run the tests</next>"));
         const out = await run(provider);
         expect(out).toBe("run the tests");
         expect(provider.calls[0]?.model).toBe("deepseek/deepseek-v4-flash");
@@ -83,21 +85,31 @@ describe("generateSuggestion routing", () => {
         expect(provider.calls).toHaveLength(0);
     });
 
-    test("caps output tokens and sends only two messages", async () => {
-        const provider = makeProvider(textEvents("run the tests"));
+    test("caps output tokens and sends the conversation as one framed message", async () => {
+        const provider = makeProvider(textEvents("<next>run the tests</next>"));
         await run(provider);
         const call = provider.calls[0];
         expect(call?.maxTokens).toBe(MAX_SUGGESTION_TOKENS);
         expect(call?.messages).toHaveLength(2);
+        expect(call?.messages[1]?.content).toContain(
+            "USER: fix the login bug\n\nASSISTANT: Fixed it in auth.ts. Run the tests?",
+        );
         expect(call?.stream).toBe(false);
         expect(call?.tools).toBeUndefined();
     });
 
-    test("normalises a chatty multi-line answer down to one line", async () => {
+    test("keeps only the tagged suggestion from a chatty answer", async () => {
         const provider = makeProvider(
-            textEvents('Sure! Here you go:\n"run the tests"\nOr commit instead.'),
+            textEvents('Sure! Here you go:\n<next>"run the tests"</next>\nOr commit instead.'),
         );
-        expect(await run(provider)).toBe("Sure! Here you go:");
+        expect(await run(provider)).toBe("run the tests");
+    });
+
+    test("returns null for commentary without a suggestion", async () => {
+        const provider = makeProvider(
+            textEvents("Nothing to predict here; the session is idle with a clean tree, so no"),
+        );
+        expect(await run(provider)).toBeNull();
     });
 });
 
@@ -109,7 +121,7 @@ describe("generateSuggestion silent failure", () => {
 
     test("returns null when the stream stops with an error", async () => {
         const provider = makeProvider([
-            { type: "text.delta", text: "run the tests" },
+            { type: "text.delta", text: "<next>run the tests</next>" },
             {
                 type: "stop",
                 reason: "error",
@@ -130,7 +142,7 @@ describe("generateSuggestion silent failure", () => {
             throw new Error("disk full");
         });
         restoreUsage = () => spy.mockRestore();
-        const provider = makeProvider(textEvents("run the tests"));
+        const provider = makeProvider(textEvents("<next>run the tests</next>"));
         expect(await run(provider)).toBe("run the tests");
     });
 });

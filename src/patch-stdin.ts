@@ -23,6 +23,7 @@ import {
     restoreOnSignals,
     restoreTerminal,
 } from "./ui/screen.ts";
+import { markSpace } from "./ui/spaceClock.ts";
 import { awaitingReply, deliverReply, scanReplies } from "./ui/terminalBackground.ts";
 
 // Intercept process.stdin.read() to split chunks into single keys and rewrite
@@ -82,6 +83,7 @@ process.stdin.read = function (size?: number) {
         const rewritten = transform(key) ?? key;
         if (consumeSelectionKey(key, rewritten)) continue;
         if (rewritten === "") continue;
+        if (/^ +$/.test(rewritten)) markSpace();
         ready.push(rewritten);
     }
     buf = rest;

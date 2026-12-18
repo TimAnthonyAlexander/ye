@@ -1,5 +1,5 @@
 import { smallModelFor } from "../providers/smallModel.ts";
-import type { Provider } from "../providers/types.ts";
+import type { Message, Provider } from "../providers/types.ts";
 import { appendUsageRecord } from "../storage/usage.ts";
 import {
     MAX_SUGGESTION_TOKENS,
@@ -10,8 +10,7 @@ import {
 export interface GenerateSuggestionInput {
     readonly activeProvider: Provider;
     readonly activeModel: string;
-    readonly lastUserPrompt: string;
-    readonly lastAssistantText: string;
+    readonly history: readonly Message[];
     readonly sessionId: string;
     readonly projectId: string;
     readonly signal?: AbortSignal;
@@ -30,7 +29,7 @@ export const generateSuggestion = async (
     try {
         const stream = provider.stream({
             model,
-            messages: buildSuggestionMessages(input.lastUserPrompt, input.lastAssistantText),
+            messages: buildSuggestionMessages(input.history),
             temperature: 0,
             maxTokens: MAX_SUGGESTION_TOKENS,
             signal: input.signal,

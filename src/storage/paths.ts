@@ -29,6 +29,10 @@ export const LSP_STATE_FILE = join(LSP_DIR, "state.json");
 export const BROWSER_DIR = join(YE_DIR, "browser");
 export const BROWSER_PROFILES_DIR = join(BROWSER_DIR, "profiles");
 
+// Voice dictation: the sherpa-onnx engine and speech models. `rm -rf ~/.ye/stt`
+// is a complete uninstall.
+export const STT_DIR = join(YE_DIR, "stt");
+
 // Directories to probe before $PATH when resolving a server binary, so a
 // Ye-installed server wins over a stale system one.
 export const lspSearchDirs = (): readonly string[] => [LSP_BIN_DIR, LSP_NODE_BIN_DIR];

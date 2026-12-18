@@ -1,6 +1,6 @@
 export { generateSuggestion, type GenerateSuggestionInput } from "./generate.ts";
 export {
-    lastRoleText,
+    countAssistantReplies,
     NO_SUGGESTION,
     reduceSuggestion,
     sanitizeSuggestion,

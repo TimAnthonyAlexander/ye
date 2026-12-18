@@ -20,6 +20,8 @@ import { letterStyle, rowSegments } from "./ultrathinkText.tsx";
 import { ttyStdin } from "../ui/tty.ts";
 import { onMainScreen } from "../ui/screen.ts";
 import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
+import { useVoiceHold, type VoiceStatus } from "./voiceHold.ts";
+import type { VoiceSetup } from "../voice/index.ts";
 
 // Convert any line-ending shape to \n. Bracketed-paste content from terminals
 // can carry \r\n (CRLF) or lone \r (legacy Mac, some clipboards) — both must
@@ -175,6 +177,8 @@ interface ChatInputProps {
     readonly width?: number;
     // Drawn inside the panel under the draft.
     readonly footer?: ReactNode;
+    // Set while dictation is on and installed: holding Space records.
+    readonly voice?: VoiceSetup | null;
 }
 
 export interface ChatInputHandle {
@@ -242,6 +246,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         onClipboardPaste,
         width,
         footer,
+        voice,
     },
     ref,
 ) {
@@ -440,6 +445,24 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         applySearch({ ...active, query: active.query + toQueryText(input), index: 0 });
     };
 
+    const voiceHold = useVoiceHold({
+        voice: voice ?? null,
+        removeSpaces: (count) => {
+            const v = valueRef.current;
+            const c = cursorRef.current;
+            let start = c;
+            while (start > 0 && c - start < count && v[start - 1] === " ") start--;
+            apply(v.slice(0, start) + v.slice(c), start);
+        },
+        insertText: (text) => {
+            const v = valueRef.current;
+            const c = cursorRef.current;
+            const joined = c > 0 && !/\s/.test(v[c - 1]!) ? ` ${text}` : text;
+            exitHistoryNav();
+            apply(v.slice(0, c) + joined + v.slice(c), c + joined.length);
+        },
+    });
+
     const takeSuggestion = (text: string): void => {
         exitHistoryNav();
         apply(text, text.length);
@@ -454,6 +477,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             handleSearchKey(input, key, searching);
             return;
         }
+
+        if (voiceHold.handleKey(input, key) === "consumed") return;
 
         // `searching`/`disabled` are already ruled out by the early returns above.
         const ghost = visibleSuggestion({
@@ -779,7 +804,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // `!<command>` runs in the shell — accent the whole input (bar and text)
     // the moment the buffer starts with "!" so command mode is obvious.
     const bang = !disabled && value.trimStart().startsWith("!");
-    const accent = disabled ? theme.muted : bang ? theme.warning : theme.accent;
+    const recording = voiceHold.status.kind === "listening";
+    const accent = recording
+        ? theme.danger
+        : disabled
+          ? theme.muted
+          : bang
+            ? theme.warning
+            : theme.accent;
     const ghostText = visibleSuggestion({
         suggestion: suggestion ?? null,
         buffer: value,
@@ -799,10 +831,31 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                       inner,
                       bang ? theme.warning : undefined,
                   )}
+            {renderVoiceStatus(voiceHold.status)}
             {footer !== undefined && <Box marginTop={1}>{footer}</Box>}
         </Panel>
     );
 });
+
+const renderVoiceStatus = (status: VoiceStatus) => {
+    switch (status.kind) {
+        case "idle":
+            return null;
+        case "starting":
+            return <Text dimColor>◌ starting the microphone · keep holding Space</Text>;
+        case "listening":
+            return (
+                <Text wrap="truncate">
+                    <Text color={theme.danger}>● listening</Text>
+                    <Text dimColor> · let go of Space to stop · Esc cancels</Text>
+                </Text>
+            );
+        case "transcribing":
+            return <Text dimColor>◌ transcribing · Esc cancels</Text>;
+        case "notice":
+            return <Text color={status.error ? theme.danger : theme.warning}>{status.text}</Text>;
+    }
+};
 
 // Cursor block first, ghost text dimmed after it: the buffer really is empty,
 // and dim-after-cursor is what separates a prediction from typed input.

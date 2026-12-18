@@ -130,8 +130,8 @@ import {
     writeTerminalTitle,
 } from "../storage/index.ts";
 import {
+    countAssistantReplies,
     generateSuggestion,
-    lastRoleText,
     NO_SUGGESTION,
     reduceSuggestion,
     shouldGenerateSuggestion,
@@ -158,6 +158,7 @@ import {
     type TranscriptStore,
 } from "./transcriptBuilder.ts";
 import { ChatInput, type ChatInputHandle } from "./input.tsx";
+import { resolveVoice } from "../voice/index.ts";
 import { runBangCommand } from "./bangCommand.ts";
 import { runEventHooks } from "../hooks/index.ts";
 import { destroyBackgroundManager, getBackgroundManager } from "../tools/bash/background.ts";
@@ -466,6 +467,7 @@ export const App = ({
     // an updated cfg when a key is persisted; we write it here so subsequent
     // builds and queryLoop calls see the new key without a stale closure.
     const cfgRef = useRef<Config>(initialCfg);
+    const [voiceSetup, setVoiceSetup] = useState(() => resolveVoice(initialCfg));
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
@@ -1051,20 +1053,19 @@ export const App = ({
         const state = stateRef.current;
         const provider = providerRef.current;
         if (!state || !provider) return;
-        const lastUserPrompt = lastRoleText(state.history, "user");
         const gate = shouldGenerateSuggestion({
             enabled: cfgRef.current.suggestions?.enabled !== false,
             chainFailed,
             streaming: streamingRef.current,
             showing: suggestionRef.current.text !== null,
-            lastUserPrompt,
+            planMode: state.mode === "PLAN",
+            assistantReplies: countAssistantReplies(state.history),
         });
         if (!gate) return;
         void generateSuggestion({
             activeProvider: provider,
             activeModel: state.activeModel ?? cfgRef.current.defaultModel.model,
-            lastUserPrompt,
-            lastAssistantText: lastRoleText(state.history, "assistant"),
+            history: state.history,
             sessionId: state.sessionId,
             projectId: state.projectId,
         })
@@ -1367,6 +1368,7 @@ export const App = ({
         await applyConfigEdits(edits);
         const { config: fresh } = await loadConfig();
         cfgRef.current = fresh;
+        setVoiceSetup(resolveVoice(fresh));
     };
 
     const askSecret = (title: string, description: string): Promise<string | null> =>
@@ -2822,6 +2824,7 @@ export const App = ({
                         onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}
                         onPasteText={pasteText}
                         onClipboardPaste={pasteClipboardImage}
+                        voice={voiceSetup}
                         {...(showHome
                             ? {
                                   width: heroWidth(termCols),

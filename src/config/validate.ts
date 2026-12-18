@@ -23,6 +23,7 @@ import type {
     SuggestionsConfig,
     UiConfig,
     VerifyConfig,
+    VoiceConfig,
     WebSearchBrowser,
     WebSearchFallback,
     WebToolsConfig,
@@ -754,6 +755,20 @@ const validateUiConfig = (value: unknown): UiConfig => {
     return out;
 };
 
+const validateVoiceConfig = (value: unknown): VoiceConfig => {
+    if (!isObject(value)) {
+        throw new ConfigValidationError("voice must be an object");
+    }
+    const out: { enabled?: boolean; model?: string } = {};
+    if (value.enabled !== undefined) {
+        out.enabled = validateBoolean("voice.enabled", value.enabled);
+    }
+    if (value.model !== undefined) {
+        out.model = validateString("voice.model", value.model);
+    }
+    return out;
+};
+
 const validateLspServerConfig = (path: string, value: unknown): LspServerConfig => {
     if (!isObject(value)) {
         throw new ConfigValidationError(`${path} must be an object`);
@@ -825,6 +840,7 @@ export const validateConfig = (raw: unknown): Config => {
             ? { suggestions: validateSuggestionsConfig(raw.suggestions) }
             : {}),
         ...(raw.ui !== undefined ? { ui: validateUiConfig(raw.ui) } : {}),
+        ...(raw.voice !== undefined ? { voice: validateVoiceConfig(raw.voice) } : {}),
         ...(raw.lsp !== undefined ? { lsp: validateLspConfig(raw.lsp) } : {}),
         ...(raw.autoDetect !== undefined
             ? { autoDetect: validateBoolean("autoDetect", raw.autoDetect) }

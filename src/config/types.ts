@@ -177,6 +177,13 @@ export interface SuggestionsConfig {
     readonly enabled?: boolean;
 }
 
+export interface VoiceConfig {
+    // Hold Space to dictate. Set by /voice once a model is installed.
+    readonly enabled?: boolean;
+    // A model id from src/voice/catalogue.ts.
+    readonly model?: string;
+}
+
 export interface UiConfig {
     // On dario / dario-openai, label the session cost `≈$… API` (true, the
     // default) or hide it (false). Metered providers always show plain `$…`.
@@ -240,6 +247,7 @@ export interface Config {
     readonly budget?: BudgetConfig;
     readonly suggestions?: SuggestionsConfig;
     readonly ui?: UiConfig;
+    readonly voice?: VoiceConfig;
     readonly lsp?: LspConfig;
     // Kill switch for runtime detection of verify / format / lsp settings
     // (src/config/detect.ts). Default true. Nothing detected is ever persisted.
