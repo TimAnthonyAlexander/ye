@@ -849,10 +849,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
     const { columns: terminalColumns } = useWindowSize();
     const columns = width ?? terminalColumns;
+    // Only the hero (which sets a width) keeps a row between the input and what
+    // follows; in the chat the status bar sits right under the panel's half row.
+    const gapBelow = width !== undefined ? 1 : 0;
     if (search) {
         const matches = searchHistory(history ?? [], search.query);
         return (
-            <Panel bar={theme.highlight} marginBottom={1}>
+            <Panel bar={theme.highlight} marginBottom={gapBelow}>
                 {renderSearch(search.query, matches[search.index], search.index, matches.length)}
             </Panel>
         );
@@ -884,7 +887,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             : undefined;
 
     return (
-        <Panel bar={accent} marginBottom={1}>
+        <Panel bar={accent} marginBottom={gapBelow}>
             {header !== undefined && (
                 <Box flexDirection="column" marginBottom={1}>
                     {header}

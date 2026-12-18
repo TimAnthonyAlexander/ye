@@ -259,9 +259,11 @@ describe("the hero", () => {
         expect(Math.abs(markLeft - (left + (width - WORDMARK_WIDTH) / 2))).toBeLessThanOrEqual(1);
 
         const hints = lines.find((l) => l.includes("~/ye · main"))!;
-        expect(hints.indexOf("~/ye")).toBe(left);
+        const barCol = lines[draft]!.indexOf("┃");
+        expect(barCol).toBe(left + 1);
+        expect(hints.indexOf("~/ye")).toBe(barCol);
         expect(hints.trimEnd().endsWith("/ commands")).toBe(true);
-        expect(hints.trimEnd().length).toBe(left + width);
+        expect(hints.trimEnd().length).toBe(left + width - 1);
     });
 
     test("a short screen keeps the input and the mark and clips the recents", () => {

@@ -4,6 +4,7 @@ import { resolveTitle, type SessionSummary } from "../storage/index.ts";
 import { formatRelativeTime, RELATIVE_TIME_WIDTH } from "../ui/relativeTime.ts";
 import { theme } from "../ui/theme.ts";
 import { Wordmark } from "./homeBanner.tsx";
+import { EDGE_MARGIN } from "./panel.tsx";
 
 const VISIBLE_INITIAL = 5;
 const VISIBLE_EXPANDED = 20;
@@ -117,7 +118,7 @@ export const HomeBelow = memo(
         );
 
         return (
-            <Box flexDirection="column" width="100%">
+            <Box flexDirection="column" width="100%" paddingX={EDGE_MARGIN}>
                 <Box justifyContent="space-between">
                     <Box flexShrink={1} minWidth={0}>
                         <Text dimColor wrap="truncate-end">
