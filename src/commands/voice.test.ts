@@ -38,7 +38,11 @@ const placeEngine = (root: string): void => {
     writeFileSync(vadModel(root), "");
 };
 
-const setup = (opts: { voice?: { enabled?: boolean; model?: string }; pick?: string | null }) => {
+const setup = (opts: {
+    voice?: { enabled?: boolean; model?: string };
+    pick?: string | null | readonly (string | null)[];
+}) => {
+    const answers = Array.isArray(opts.pick) ? [...opts.pick] : null;
     const root = mkdtempSync(join(tmpdir(), "ye-voice-"));
     roots.push(root);
     const messages: string[] = [];
@@ -51,7 +55,8 @@ const setup = (opts: { voice?: { enabled?: boolean; model?: string }; pick?: str
         streamOutput: () => ({ write: () => {}, close: () => {} }),
         pick: async (payload: { title: string }) => {
             titles.push(payload.title);
-            return opts.pick ?? null;
+            if (answers !== null) return answers.shift() ?? null;
+            return (opts.pick as string | null | undefined) ?? null;
         },
         saveConfigEdits: async (next: readonly ConfigEdit[]) => {
             edits.push(...next);
@@ -75,16 +80,24 @@ const setup = (opts: { voice?: { enabled?: boolean; model?: string }; pick?: str
 
 describe("/voice", () => {
     test("first use picks a model, installs it and turns dictation on", async () => {
-        const s = setup({ pick: "parakeet" });
+        const s = setup({ pick: ["parakeet", "no"] });
         const result = await buildVoiceCommand(s.rt).execute("", s.ctx);
         expect(result).toEqual({ kind: "ok" });
         expect(s.titles[0]).toContain("runs on this machine");
+        expect(s.titles[1]).toContain("hands-free");
         expect(s.installs).toEqual(["parakeet"]);
         expect(s.edits).toEqual([
             { path: "voice.enabled", value: true },
             { path: "voice.model", value: "parakeet" },
         ]);
-        expect(s.messages.at(-1)).toContain("Hold Space");
+        expect(s.messages).toContainEqual(expect.stringContaining("Hold Space"));
+    });
+
+    test("once on, /voice shows the status and how to run the setup again", async () => {
+        const s = setup({ voice: { enabled: true, model: "parakeet" } });
+        await buildVoiceCommand(s.rt).execute("", s.ctx);
+        expect(s.titles).toEqual([]);
+        expect(s.messages.at(-1)).toContain("/voice setup");
     });
 
     test("cancelling the picker downloads nothing", async () => {

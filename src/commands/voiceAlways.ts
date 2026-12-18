@@ -2,7 +2,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ConfigEdit } from "../config/edit.ts";
 import type { VoiceConfig } from "../config/types.ts";
-import { DEFAULT_VOICE_MODEL, SPEECH_MODEL, modelFor } from "../voice/catalogue.ts";
+import {
+    DEFAULT_VOICE_MODEL,
+    SPEECH_MODEL,
+    modelFor,
+    type Engine,
+    type VoiceModel,
+} from "../voice/catalogue.ts";
 import { configuredModel } from "../voice/index.ts";
 import { isSpeechEngineInstalled, isSpeechInstalled } from "../voice/install.ts";
 import {
@@ -127,40 +133,63 @@ const setPhrases = async (
     );
 };
 
+// Only a streaming model can listen all the time: the model to listen with,
+// or null when the user keeps the one that cannot.
+export const streamingModel = async (
+    ctx: SlashCommandContext,
+    model: VoiceModel,
+): Promise<VoiceModel | null> => {
+    if (model.streams) return model;
+    const parakeet = modelFor(DEFAULT_VOICE_MODEL)!;
+    const choice = await ctx.pick({
+        title: `${model.label} decodes too slowly to listen all the time. Switch to ${parakeet.label}?`,
+        options: [
+            {
+                id: "switch",
+                label: `Switch to ${parakeet.label}`,
+                description: `live transcription, ${parakeet.cons.join(", ")}`,
+            },
+            { id: "cancel", label: "Cancel", description: "nothing changes" },
+        ],
+        initialId: "switch",
+    });
+    return choice === "switch" ? parakeet : null;
+};
+
+const first = (phrases: string): string => phrases.split(",")[0]!.trim();
+
+// What to say, for the message that turns hands-free on.
+export const phraseLines = (voice: VoiceConfig | undefined, speech: boolean): string[] => {
+    const wake = first(voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES);
+    const cancel = first(cancelPhrasesOf(voice));
+    const clear = first(clearPhrasesOf(voice));
+    const talk = first(talkPhrasesOf(voice));
+    const silence = voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS;
+    return [
+        `Say "${wake}", then your message: it sends after ${silence}s of silence.`,
+        ...(cancel.length > 0 ? [`Say "${cancel}" to stop a running turn, like Ctrl+C.`] : []),
+        ...(clear.length > 0 ? [`Say "${clear}" to clear the chat, like /clear.`] : []),
+        speech
+            ? talk.length > 0
+                ? `Say "${talk}", then your message, to hear the reply read aloud.`
+                : "Text-to-speech is on, but there is no talk phrase: /voice-always talk default."
+            : "/voice-always speech adds text-to-speech for replies.",
+    ];
+};
+
 const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<SlashCommandResult> => {
     const engine = rt.engine();
     if (engine === null) return unsupported();
-    let model = configuredModel(ctx.config);
-    if (!model.streams) {
-        const parakeet = modelFor(DEFAULT_VOICE_MODEL)!;
-        const choice = await ctx.pick({
-            title: `${model.label} decodes too slowly to listen all the time. Switch to ${parakeet.label}?`,
-            options: [
-                {
-                    id: "switch",
-                    label: `Switch to ${parakeet.label}`,
-                    description: `live transcription, ${parakeet.cons.join(", ")}`,
-                },
-                { id: "cancel", label: "Cancel", description: "nothing changes" },
-            ],
-            initialId: "switch",
-        });
-        if (choice !== "switch") {
-            ctx.addSystemMessage("Cancelled. Hands-free voice stays off.");
-            return { kind: "ok" };
-        }
-        model = parakeet;
+    const model = await streamingModel(ctx, configuredModel(ctx.config));
+    if (model === null) {
+        ctx.addSystemMessage("Cancelled. Hands-free voice stays off.");
+        return { kind: "ok" };
     }
     const failed = await installIfMissing(ctx, engine, model, rt);
     if (failed !== null) return { kind: "error", message: failed };
 
     const voice = ctx.config.voice;
-    const wake = (voice?.wakePhrases ?? DEFAULT_WAKE_PHRASES).split(",")[0]!.trim();
-    const cancel = cancelPhrasesOf(voice).split(",")[0]!.trim();
-    const clear = clearPhrasesOf(voice).split(",")[0]!.trim();
-    const talk = talkPhrasesOf(voice).split(",")[0]!.trim();
     const speech = voice?.speech === true && speechInstalled(rt);
-    const silence = voice?.silenceSeconds ?? DEFAULT_SILENCE_SECONDS;
     return await save(
         ctx,
         [
@@ -170,14 +199,7 @@ const turnOn = async (ctx: SlashCommandContext, rt: VoiceRuntime): Promise<Slash
         ],
         [
             `Hands-free voice is on with ${model.label}. The microphone stays open while Ye runs.`,
-            `Say "${wake}", then your message: it sends after ${silence}s of silence.`,
-            ...(cancel.length > 0 ? [`Say "${cancel}" to stop a running turn, like Ctrl+C.`] : []),
-            ...(clear.length > 0 ? [`Say "${clear}" to clear the chat, like /clear.`] : []),
-            speech
-                ? talk.length > 0
-                    ? `Say "${talk}", then your message, to hear the reply read aloud.`
-                    : "Spoken replies are on, but there is no talk phrase: /voice-always talk default."
-                : "/voice-always speech adds spoken replies.",
+            ...phraseLines(voice, speech),
             "/voice-always off turns it off; /voice-always status shows the phrases.",
         ].join("\n"),
     );
@@ -230,7 +252,7 @@ const listOf = (texts: readonly string[]): string => texts.map((text) => `"${tex
 // Listens for TRAIN_TRIES tries at the wake phrase, then has the session's model
 // pick which misses to keep as aliases. `voice` is the config to train for,
 // which may not be saved yet when a new wake phrase starts it.
-const train = async (
+export const train = async (
     ctx: SlashCommandContext,
     rt: VoiceRuntime,
     voice: VoiceConfig | undefined,
@@ -332,6 +354,28 @@ const setWake = async (
     return await train(ctx, rt, voice);
 };
 
+export const speechDownloadMb = (engine: Engine, rt: VoiceRuntime): number =>
+    SPEECH_MODEL.sizeMb + (isSpeechEngineInstalled(engine, rt.root) ? 0 : engine.sizeMb);
+
+// Downloads text-to-speech, which the caller asked about. The error, or null.
+export const installSpeech = async (
+    ctx: SlashCommandContext,
+    rt: VoiceRuntime,
+    engine: Engine,
+): Promise<string | null> => {
+    if (isSpeechInstalled(engine, rt.root)) return null;
+    const sink = ctx.streamOutput();
+    try {
+        const result = await rt.installSpeech(engine, {
+            root: rt.root,
+            onProgress: (line) => sink.write(line),
+        });
+        return result.ok ? null : `Text-to-speech install failed: ${result.error}`;
+    } finally {
+        sink.close();
+    }
+};
+
 const speechOn = async (
     ctx: SlashCommandContext,
     rt: VoiceRuntime,
@@ -339,10 +383,8 @@ const speechOn = async (
     const engine = rt.speechEngine();
     if (engine === null) return unsupported();
     if (!isSpeechInstalled(engine, rt.root)) {
-        const size =
-            SPEECH_MODEL.sizeMb + (isSpeechEngineInstalled(engine, rt.root) ? 0 : engine.sizeMb);
         const choice = await ctx.pick({
-            title: `Spoken replies need ${SPEECH_MODEL.label} and the speech engine: ${size} MB to ${rt.root}. It runs on this machine.`,
+            title: `Text-to-speech needs ${SPEECH_MODEL.label} and its engine: ${speechDownloadMb(engine, rt)} MB to ${rt.root}. It runs on this machine.`,
             options: [
                 {
                     id: "install",
@@ -357,26 +399,15 @@ const speechOn = async (
             ctx.addSystemMessage("Cancelled. Nothing was downloaded.");
             return { kind: "ok" };
         }
-        const sink = ctx.streamOutput();
-        let result;
-        try {
-            result = await rt.installSpeech(engine, {
-                root: rt.root,
-                onProgress: (line) => sink.write(line),
-            });
-        } finally {
-            sink.close();
-        }
-        if (!result.ok) {
-            return { kind: "error", message: `Speech install failed: ${result.error}` };
-        }
+        const failed = await installSpeech(ctx, rt, engine);
+        if (failed !== null) return { kind: "error", message: failed };
     }
     const talk = talkPhrasesOf(ctx.config.voice).split(",")[0]!.trim();
     return await save(
         ctx,
         [{ path: "voice.speech", value: true }],
         [
-            "Spoken replies are on.",
+            "Text-to-speech for replies is on.",
             talk.length > 0
                 ? `Say "${talk}", then your message: the reply is read aloud in a sentence or three.`
                 : "There is no talk phrase yet: /voice-always talk default.",

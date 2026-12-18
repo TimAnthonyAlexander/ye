@@ -80,6 +80,8 @@ export interface SlashCommandContext {
     // Masked single-line input, for a secret that must not reach prompt
     // history. Null when the user pressed Esc.
     askSecret(title: string, description: string): Promise<string | null>;
+    // One line of plain text, starting from `initial`. Null when the user pressed Esc.
+    askText(title: string, description: string, initial?: string): Promise<string | null>;
     // Rebuild the active provider from the current config, after its URL or
     // key changed. Resolves with its context window.
     reloadProvider(): Promise<number>;

@@ -1404,6 +1404,13 @@ export const App = ({
     const askSecret = (title: string, description: string): Promise<string | null> =>
         askForKey({ title, description });
 
+    const askText = (
+        title: string,
+        description: string,
+        initial?: string,
+    ): Promise<string | null> =>
+        askForKey({ title, description, plain: true, ...(initial ? { initial } : {}) });
+
     const reloadProvider = async (): Promise<number> => {
         const state = stateRef.current;
         if (!state) throw new Error("session not ready");
@@ -1597,6 +1604,7 @@ export const App = ({
             editConfig,
             saveConfigEdits,
             askSecret,
+            askText,
             reloadProvider,
             setGoal: (condition) => {
                 const s = stateRef.current;

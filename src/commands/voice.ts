@@ -20,8 +20,8 @@ import {
 } from "../voice/install.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
 
-const USAGE = "/voice · /voice on · /voice off · /voice model · /voice uninstall";
-const HOW = "Hold Space to talk; let go to put the text in the input. Esc cancels.";
+const USAGE = "/voice · /voice setup · /voice on · /voice off · /voice model · /voice uninstall";
+export const HOW = "Hold Space to talk; let go to put the text in the input. Esc cancels.";
 
 export interface VoiceRuntime {
     readonly root: string;
@@ -54,7 +54,7 @@ const downloadSize = (engine: Engine, model: VoiceModel, rt: VoiceRuntime): numb
     (isModelInstalled(model, rt.root) ? 0 : model.sizeMb) +
     (isEngineInstalled(engine, rt.root) ? 0 : engine.sizeMb);
 
-const pickModel = async (
+export const pickModel = async (
     ctx: SlashCommandContext,
     engine: Engine,
     rt: VoiceRuntime,
@@ -179,28 +179,32 @@ export const buildVoiceCommand = (rt: VoiceRuntime): SlashCommand => ({
                 ctx,
                 engine,
                 rt,
-                "Speech model (runs locally and free, no audio leaves this machine)",
+                "Dictation model (runs locally and free, no audio leaves this machine)",
             );
             if (model === null) return { kind: "ok" };
             return await enable(ctx, engine, model, rt);
         }
-        if (verb !== "" && verb !== "on") {
+        if (verb !== "" && verb !== "on" && verb !== "setup") {
             return { kind: "error", message: `Unknown subcommand \`${verb}\`. Usage: ${USAGE}` };
         }
+        if (verb === "" && ctx.config.voice?.enabled === true) {
+            ctx.addSystemMessage(
+                `${statusLines(ctx, engine, rt)}\n  /voice setup asks about hands-free and text-to-speech again.`,
+            );
+            return { kind: "ok" };
+        }
+        // Lazy: the setup reaches /voice-always, which imports this module.
+        if (verb !== "on") return await (await import("./voiceSetup.ts")).runVoiceSetup(ctx, rt);
 
         const model = configuredModel(ctx.config);
         if (isEngineInstalled(engine, rt.root) && isModelInstalled(model, rt.root)) {
-            if (ctx.config.voice?.enabled === true && verb === "") {
-                ctx.addSystemMessage(statusLines(ctx, engine, rt));
-                return { kind: "ok" };
-            }
             return await enable(ctx, engine, model, rt);
         }
         const picked = await pickModel(
             ctx,
             engine,
             rt,
-            `Pick a speech model. It downloads to ${rt.root} and runs on this machine.`,
+            `Pick a dictation model. It downloads to ${rt.root} and runs on this machine.`,
         );
         if (picked === null) {
             ctx.addSystemMessage("Cancelled. Nothing was downloaded.");

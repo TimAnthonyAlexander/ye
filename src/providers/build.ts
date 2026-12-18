@@ -10,6 +10,9 @@ export { resolveApiKey, setProviderApiKey } from "./apiKey.ts";
 export interface KeyPromptPayload {
     readonly title: string;
     readonly description: string;
+    // Shows what is typed instead of masking it, starting from `initial`.
+    readonly plain?: boolean;
+    readonly initial?: string;
 }
 
 export interface TryBuildArgs {

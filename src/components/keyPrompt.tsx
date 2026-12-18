@@ -20,7 +20,8 @@ const MASK_CHAR = "•";
 // Intentional non-features: no mid-string cursor, no arrow-key navigation. Keys
 // aren't edited mid-string in practice; if they typo'd, Esc and re-launch.
 export const KeyPrompt = ({ payload, onRespond }: KeyPromptProps) => {
-    const [buffer, setBuffer] = useState("");
+    const [buffer, setBuffer] = useState(payload.initial ?? "");
+    const plain = payload.plain === true;
 
     useInput((input, key) => {
         if (key.escape) {
@@ -66,15 +67,15 @@ export const KeyPrompt = ({ payload, onRespond }: KeyPromptProps) => {
             <Text dimColor>{payload.description}</Text>
             <Box marginTop={1}>
                 <Text>
-                    {MASK_CHAR.repeat(buffer.length)}
+                    {plain ? buffer : MASK_CHAR.repeat(buffer.length)}
                     <Text inverse> </Text>
-                    {buffer.length > 0 && <Text dimColor>{count}</Text>}
+                    {!plain && buffer.length > 0 && <Text dimColor>{count}</Text>}
                 </Text>
             </Box>
             <Box marginTop={1}>
                 <KeyHints
                     hints={[
-                        ["enter", "save"],
+                        ["enter", plain ? "ok" : "save"],
                         ["esc", "cancel"],
                     ]}
                 />
