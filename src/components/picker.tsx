@@ -7,12 +7,20 @@ import { KeyHints, Panel, SelectRow } from "./panel.tsx";
 // "↑ N more" / "↓ N more" hints flag the offscreen items.
 const MAX_VISIBLE = 8;
 
+export interface PickerTag {
+    readonly text: string;
+    readonly tone: "good" | "bad" | "plain";
+}
+
 export interface PickerOption {
     readonly id: string;
     readonly label: string;
     readonly description?: string;
+    readonly tags?: readonly PickerTag[];
     readonly kind?: "item" | "header";
 }
+
+const TAG_COLOR = { good: theme.success, bad: theme.danger, plain: undefined } as const;
 
 export interface PickerPayload {
     readonly title: string;
@@ -35,7 +43,8 @@ const matches = (query: string, opt: PickerOption): boolean => {
     if (opt.kind === "header") return query.length === 0;
     if (query.length === 0) return true;
     const q = query.toLowerCase();
-    const hay = `${opt.label} ${opt.id} ${opt.description ?? ""}`.toLowerCase();
+    const tags = (opt.tags ?? []).map((tag) => tag.text).join(" ");
+    const hay = `${opt.label} ${opt.id} ${opt.description ?? ""} ${tags}`.toLowerCase();
     return hay.includes(q);
 };
 
@@ -202,6 +211,19 @@ export const Picker = ({ payload, onRespond }: PickerProps) => {
                                     )}
                                 </Text>
                                 {opt.description && <Text dimColor>{opt.description}</Text>}
+                                {opt.tags && opt.tags.length > 0 && (
+                                    <Text wrap="wrap">
+                                        {opt.tags.map((tag, i) => (
+                                            <Text
+                                                key={tag.text}
+                                                color={TAG_COLOR[tag.tone]}
+                                                dimColor={tag.tone === "plain"}
+                                            >
+                                                {`${i > 0 ? " " : ""}[${tag.text.replaceAll(" ", "\u00a0")}]`}
+                                            </Text>
+                                        ))}
+                                    </Text>
+                                )}
                             </SelectRow>
                         );
                     })}

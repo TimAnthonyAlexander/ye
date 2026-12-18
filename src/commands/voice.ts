@@ -59,14 +59,20 @@ const pickModel = async (
         title,
         options: VOICE_MODELS.map((model) => {
             const size = downloadSize(engine, model, rt);
-            const tags = [
-                ...(model.id === DEFAULT_VOICE_MODEL ? ["recommended"] : []),
-                size === 0 ? "installed" : `${size} MB download`,
-            ];
             return {
                 id: model.id,
                 label: model.label,
-                description: `${model.description} · ${tags.join(" · ")}`,
+                tags: [
+                    ...model.pros.map((text) => ({ text, tone: "good" as const })),
+                    ...model.cons.map((text) => ({ text, tone: "bad" as const })),
+                    ...(model.id === DEFAULT_VOICE_MODEL
+                        ? [{ text: "recommended", tone: "plain" as const }]
+                        : []),
+                    {
+                        text: size === 0 ? "installed" : `${size} MB download`,
+                        tone: "plain" as const,
+                    },
+                ],
             };
         }),
         initialId: current,
@@ -155,7 +161,12 @@ export const buildVoiceCommand = (rt: VoiceRuntime): SlashCommand => ({
             return { kind: "ok" };
         }
         if (verb === "model") {
-            const model = await pickModel(ctx, engine, rt, "Speech model (runs locally)");
+            const model = await pickModel(
+                ctx,
+                engine,
+                rt,
+                "Speech model (runs locally and free, no audio leaves this machine)",
+            );
             if (model === null) return { kind: "ok" };
             return await enable(ctx, engine, model, rt);
         }

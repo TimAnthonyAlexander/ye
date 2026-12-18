@@ -37,7 +37,8 @@ export const engineFor = (
 export interface VoiceModel {
     readonly id: string;
     readonly label: string;
-    readonly description: string;
+    readonly pros: readonly string[];
+    readonly cons: readonly string[];
     readonly archive: string;
     readonly sizeMb: number;
     // Files the model needs, relative to its directory; an install missing one
@@ -55,7 +56,8 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
     {
         id: "parakeet",
         label: "Parakeet TDT 0.6B v3",
-        description: "best accuracy, fast, 25 European languages",
+        pros: ["live preview", "best accuracy", "fast"],
+        cons: ["25 European languages only"],
         archive: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         sizeMb: 488,
         files: ["tokens.txt", "encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx"],
@@ -72,7 +74,8 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
     {
         id: "whisper-turbo",
         label: "Whisper large-v3-turbo",
-        description: "99 languages, slower, text appears only when you let go",
+        pros: ["99 languages"],
+        cons: ["no live preview", "slower"],
         archive: "sherpa-onnx-whisper-turbo",
         sizeMb: 564,
         files: ["turbo-tokens.txt", "turbo-encoder.int8.onnx", "turbo-decoder.int8.onnx"],
@@ -87,7 +90,8 @@ export const VOICE_MODELS: readonly VoiceModel[] = [
     {
         id: "moonshine",
         label: "Moonshine base",
-        description: "English only, smallest and fastest",
+        pros: ["live preview", "fastest", "smallest"],
+        cons: ["English only"],
         archive: "sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
         sizeMb: 111,
         files: ["tokens.txt", "encoder_model.ort", "decoder_model_merged.ort"],
