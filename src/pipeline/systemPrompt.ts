@@ -912,7 +912,9 @@ Hooks don't hot-reload. A restart is always required after editing \`~/.ye/confi
 
 const PROJECT_NOTES_BLOCK = `# Project notes
 
-The user may have a project notes file (\`CLAUDE.md\` if it exists, otherwise \`YE.md\`) at the project root. If present, its content is appended below as durable instructions for this project. Treat it as the user's stated preferences — follow it.`;
+The user may have a project notes file (\`CLAUDE.md\` if it exists, otherwise \`YE.md\`, otherwise \`AGENTS.md\`) at the project root. If present, its content is appended below as durable instructions for this project. Treat it as the user's stated preferences — follow it.
+
+The \`----- project (…) -----\` heading below names the file the notes came from, and when it is a symlink, the file it points to. When the user asks you to update the project notes, edit that file: Edit and Write follow a symlink and keep the link. Only the first of those three names is read, so never create a second one next to it (a \`YE.md\` beside a \`CLAUDE.md\` is never loaded).`;
 
 const ENV_BLOCK = (env: SystemPromptEnv): string => {
     const lines = [
@@ -1115,7 +1117,7 @@ Transcribes speech in a local audio or video file to text, on this machine. Non-
 Writes \`text\` as speech to an audio file (\`.wav\`, or mp3/m4a/ogg/flac via ffmpeg). Set \`language\` (ISO code) for non-English text. To say something aloud, write a \`.wav\` and play it through Bash with the command the result gives. First use may ask for a download, like Transcribe.`;
 
 const SMALL_PROJECT_NOTES_BLOCK = `# Project notes
-If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest.`;
+If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest. The \`----- project (…) -----\` heading names the file, and its symlink target if it has one: that is the file to edit. Never create a second notes file beside it.`;
 
 // OpenAI-only persistence addendum for the small prompt. Compressed twin of
 // PERSISTENCE_BLOCK_OPENAI for the small-prompt token budget. Lifted from

@@ -1,4 +1,4 @@
-import { chmod, rename, stat } from "node:fs/promises";
+import { chmod, realpath, rename, stat } from "node:fs/promises";
 
 interface AtomicWriteOptions {
     // Copy the existing file's permission bits onto the new content.
@@ -8,12 +8,15 @@ interface AtomicWriteOptions {
 
 // Atomic file write: write to a temp file in the same directory, then rename.
 // Same-volume rename is atomic on POSIX, so a crashed process never leaves a
-// half-written file at the target path.
+// half-written file at the target path. A symlink is followed and its target
+// written: renaming onto the link itself replaced it with a plain file, which
+// broke a CLAUDE.md -> YE.md link the first time the notes were edited.
 export const atomicWrite = async (
-    path: string,
+    given: string,
     content: string,
     opts: AtomicWriteOptions = {},
 ): Promise<void> => {
+    const path = await realpath(given).catch(() => given);
     const tmp = `${path}.ye-${crypto.randomUUID()}.tmp`;
     await Bun.write(tmp, content);
     if (opts.preserveMode) {
