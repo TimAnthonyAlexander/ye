@@ -23,6 +23,7 @@ import {
     isUserQuestion,
     type SubagentToolContext,
     type ToolContext,
+    type ToolQuestion,
     type ToolResult,
     type TurnState,
 } from "../tools/index.ts";
@@ -437,7 +438,12 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
         // current action-line snapshots through emitProgress; we drain those
         // into tool.progress events while tool.execute is in flight.
         const progressQueue: Array<readonly string[]> = [];
+        const askQueue: Array<{
+            readonly question: ToolQuestion;
+            readonly answer: (label: string) => void;
+        }> = [];
         let wakeup = deferred<void>();
+        const canAsk = promptUnavailable(config, state) === null;
 
         const toolCtx: ToolContext = {
             cwd: state.projectRoot,
@@ -455,6 +461,15 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 progressQueue.push(lines);
                 wakeup.resolve();
             },
+            ...(canAsk
+                ? {
+                      ask: (question: ToolQuestion) =>
+                          new Promise<string>((answer) => {
+                              askQueue.push({ question, answer });
+                              wakeup.resolve();
+                          }),
+                  }
+                : {}),
             ...(subagentContext ? { subagentContext } : {}),
         };
 
@@ -489,6 +504,21 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 };
                 yield progressEvent;
                 // Volatile UI state — not persisted to the session transcript.
+            }
+            while (askQueue.length > 0) {
+                const { question, answer } = askQueue.shift()!;
+                const qEvent: Event = {
+                    type: "userQuestion.prompt",
+                    id: call.id,
+                    payload: {
+                        question: question.question,
+                        options: question.options,
+                        multiSelect: false,
+                    },
+                    respond: answer,
+                };
+                yield qEvent;
+                await session.appendEvent(transcriptable(qEvent));
             }
             if (executed) break;
         }

@@ -31,7 +31,9 @@ export const summarizeArgs = (name: string, args: unknown): string => {
             return firstLine(str(a, "command"));
         case "Read":
         case "Write":
-        case "Edit": {
+        case "Edit":
+        case "Transcribe":
+        case "Speak": {
             const path = str(a, "path");
             return path.length > 0 ? prettyPath(path) : "";
         }
@@ -213,6 +215,16 @@ export const resultSize = (
                 : null;
         case "Bash":
             return bashSize(text);
+        case "Transcribe": {
+            const m = /^<transcribe [^>]*audio="([^"]+)"[^>]*segments="(\d+)"/.exec(text);
+            return m === null
+                ? null
+                : { text: `${m[1]} audio · ${plural(Number(m[2]), "phrase")}`, tone: "muted" };
+        }
+        case "Speak": {
+            const m = / · ([\d.]+)s of speech/.exec(text);
+            return m === null ? null : { text: `${m[1]}s of speech`, tone: "muted" };
+        }
         default:
             return null;
     }

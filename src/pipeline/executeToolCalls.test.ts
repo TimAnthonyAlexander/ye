@@ -854,6 +854,60 @@ describe("normal execution", () => {
 // Sequential loop — AskUserQuestion
 // ===========================================================================
 
+describe("ToolContext.ask", () => {
+    test("a question raised mid-call is put to the user and answered", async () => {
+        const t = mkTool({
+            name: "Asker",
+            execute: async (_args: unknown, ctx: ToolContext) => {
+                if (ctx.ask === undefined) return { ok: false, error: "no ask" };
+                const label = await ctx.ask({
+                    question: "Install it?",
+                    options: [{ label: "Yes" }, { label: "No" }],
+                });
+                return { ok: true, value: `answered ${label}` };
+            },
+        });
+        toolMap.set("Asker", t);
+
+        const deps = baseDeps({ toolCalls: [mkCall("a1", "Asker")] });
+        const allEvents: Event[] = [];
+        for await (const ev of executeToolCalls(deps)) {
+            allEvents.push(ev);
+            if (ev.type === "userQuestion.prompt") ev.respond("Yes");
+        }
+
+        const question = allEvents.find((e) => e.type === "userQuestion.prompt");
+        expect(question).toMatchObject({
+            id: "a1",
+            payload: { question: "Install it?", multiSelect: false },
+        });
+        const end = allEvents.find((e) => e.type === "tool.end") as { result: ToolResult };
+        expect(end.result).toEqual({ ok: true, value: "answered Yes" });
+        expect(session.events.some((e) => e.type === "userQuestion.prompt")).toBe(true);
+    });
+
+    test("no ask where nobody can answer", async () => {
+        let seen: unknown = "unset";
+        toolMap.set(
+            "Asker",
+            mkTool({
+                name: "Asker",
+                execute: async (_args: unknown, ctx: ToolContext) => {
+                    seen = ctx.ask;
+                    return { ok: true, value: "done" };
+                },
+            }),
+        );
+        for (const state of [mkState({ headless: true }), mkState({ parentSessionId: "parent" })]) {
+            seen = "unset";
+            await collect(
+                executeToolCalls(baseDeps({ toolCalls: [mkCall("a1", "Asker")], state })),
+            );
+            expect(seen).toBeUndefined();
+        }
+    });
+});
+
 describe("AskUserQuestion", () => {
     test("userQuestion.prompt yielded, answer replaces tool result in history", async () => {
         const t = mkTool({

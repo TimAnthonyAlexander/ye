@@ -51,6 +51,8 @@ const SUBJECTS: Readonly<Record<string, SubjectSpec>> = {
     Write: { arg: "path", kind: "path" },
     Glob: { arg: "path", kind: "path", cwdWhenAbsent: true },
     Grep: { arg: "path", kind: "path", cwdWhenAbsent: true },
+    Transcribe: { arg: "path", kind: "path" },
+    Speak: { arg: "path", kind: "path" },
     Bash: { arg: "command", kind: "command" },
     WebFetch: { arg: "url", kind: "text" },
     WebSearch: { arg: "query", kind: "text" },

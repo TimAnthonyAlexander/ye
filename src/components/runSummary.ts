@@ -73,6 +73,8 @@ const NOUNS: Readonly<Record<string, Noun>> = {
     ),
     EnterPlanMode: PLAN,
     ExitPlanMode: PLAN,
+    Transcribe: noun("Transcribe", "transcription", "Transcribing"),
+    Speak: noun("Speak", "speech file", "Speaking into"),
 };
 
 // `10 tola:get_task calls`: one count per MCP tool, under its display name.

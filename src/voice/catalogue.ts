@@ -128,6 +128,11 @@ export const fileBinary = (engine: Engine, root: string = STT_DIR): string =>
 export const streamBinary = (engine: Engine, root: string = STT_DIR): string =>
     join(engineDir(engine, root), "bin", "sherpa-onnx-vad-microphone-simulated-streaming-asr");
 
+// Cuts a file into phrases at pauses and decodes each: what the Transcribe tool
+// runs, so an hour of audio never has to fit one decode.
+export const fileVadBinary = (engine: Engine, root: string = STT_DIR): string =>
+    join(engineDir(engine, root), "bin", "sherpa-onnx-vad-with-offline-asr");
+
 // Spoken replies need the build with text-to-speech. Dictation keeps the
 // smaller one it was installed with; on Linux arm64 they are the same archive.
 const SPEECH_ENGINE_ARCHIVES: Readonly<Record<string, readonly [string, number]>> = {

@@ -21,8 +21,11 @@ import { ScheduleWakeupTool } from "./scheduleWakeup/index.ts";
 import { SendMessageTool } from "./sendMessage/index.ts";
 import { SessionSearchTool } from "./sessionSearch/index.ts";
 import { SkillTool } from "./skill/index.ts";
+import { SpeakTool } from "./speak/index.ts";
 import { SpokenRepliesTool } from "./spokenReplies/index.ts";
 import { SpokenRepliesAlwaysTool } from "./spokenRepliesAlways/index.ts";
+import { TranscribeTool } from "./transcribe/index.ts";
+import { engineFor } from "../voice/catalogue.ts";
 import { spokenModeAvailable } from "../voice/spokenMode.ts";
 import { TaskOutputTool } from "./taskOutput/index.ts";
 import { TaskStopTool } from "./taskStop/index.ts";
@@ -65,6 +68,8 @@ const TOOLS: readonly Tool[] = [
     ScheduleWakeupTool,
     SpokenRepliesTool,
     SpokenRepliesAlwaysTool,
+    TranscribeTool,
+    SpeakTool,
 ];
 
 // Executable but never advertised: reached only through resolveToolAlias, for a
@@ -92,11 +97,17 @@ const SPOKEN_TOOL_NAMES: ReadonlySet<string> = new Set([
     SpokenRepliesAlwaysTool.name,
 ]);
 
+// sherpa-onnx ships for macOS and Linux only.
+const AUDIO_TOOL_NAMES: ReadonlySet<string> = new Set([TranscribeTool.name, SpeakTool.name]);
+const audioToolsAvailable = engineFor() !== null;
+
 export const listTools = (): readonly Tool[] => {
     const withLsp = lspToolsAvailable() ? TOOLS : TOOLS_WITHOUT_LSP;
-    const builtins = spokenModeAvailable()
-        ? withLsp
-        : withLsp.filter((t) => !SPOKEN_TOOL_NAMES.has(t.name));
+    const builtins = withLsp.filter(
+        (t) =>
+            (spokenModeAvailable() || !SPOKEN_TOOL_NAMES.has(t.name)) &&
+            (audioToolsAvailable || !AUDIO_TOOL_NAMES.has(t.name)),
+    );
     const mcp = mcpTools();
     return mcp.length > 0 ? [...builtins, ...mcp] : builtins;
 };

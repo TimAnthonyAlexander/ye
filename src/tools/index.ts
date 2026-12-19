@@ -7,6 +7,7 @@ export {
     type Tool,
     type ToolAnnotations,
     type ToolContext,
+    type ToolQuestion,
     type ToolResult,
     type TurnState,
 } from "./types.ts";

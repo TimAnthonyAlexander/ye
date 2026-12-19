@@ -43,6 +43,11 @@ export interface SubagentToolContext {
     readonly parentRequest?: ForkBase;
 }
 
+export interface ToolQuestion {
+    readonly question: string;
+    readonly options: readonly { readonly label: string; readonly description?: string }[];
+}
+
 export interface ToolContext {
     readonly cwd: string;
     readonly signal: AbortSignal;
@@ -67,6 +72,10 @@ export interface ToolContext {
     // Task) push a current snapshot of recent action lines here; the pipeline
     // re-emits them as tool.progress events for the UI.
     readonly emitProgress?: (lines: readonly string[]) => void;
+    // Puts a question to the user mid-call and resolves with the chosen label.
+    // Absent where nobody can answer (headless, subagents,
+    // denyInsteadOfPrompting) and on calls that run in parallel.
+    readonly ask?: (question: ToolQuestion) => Promise<string>;
     log(msg: string): void;
 }
 

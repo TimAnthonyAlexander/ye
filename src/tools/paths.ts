@@ -12,7 +12,15 @@ export const toAbsolutePath = (path: string, cwd: string): string => {
     return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
 };
 
-const PATH_ARG_TOOLS: ReadonlySet<string> = new Set(["Read", "Edit", "Write", "Glob", "Grep"]);
+const PATH_ARG_TOOLS: ReadonlySet<string> = new Set([
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "Transcribe",
+    "Speak",
+]);
 
 // The permission gate and the tool must resolve a relative path identically, or
 // a deny rule could be evaluated against a different file than the one written.

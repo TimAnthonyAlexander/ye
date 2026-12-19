@@ -522,6 +522,36 @@ When to use:
 - The user refers to earlier work ("like we did yesterday", "the bug from last week", "what did we decide about X").
 - You need a decision, a command or an explanation from a past session, or from before this session was compacted.
 
+## Transcribe
+
+Transcribes the speech in a local audio or video file to text, on this machine (sherpa-onnx). Use it whenever the user hands you a recording, a voice memo, a meeting, a podcast or a video and wants to know what is said in it.
+
+Schema:
+- \`path\` (string, required) — the file. WAV is read directly; mp3, m4a, ogg, flac and every video format go through ffmpeg, and the error says how to install it when it is missing.
+- \`timestamps\` (boolean, optional, default true) — each phrase on its own line with its start time, \`[m:ss]\`.
+- \`model\` (string, optional) — \`parakeet\` (25 European languages, fast), \`whisper-turbo\` (99 languages, slower), \`moonshine\` (English only, smallest). Leave it empty to use the one already installed.
+- \`language\` (string, optional) — an ISO 639-1 code, used only by \`whisper-turbo\`; empty detects it.
+
+Notes:
+- The result is \`<transcribe path=… audio="12:04" model=… segments="N">\`, the transcript, \`</transcribe>\`. A long transcript is cut in the middle like Bash output and saved whole; Grep it or Read it with offset/limit.
+- Parakeet decodes about 25x faster than real time; Whisper about 2x. An hour of audio on Whisper takes about half an hour, so say so before starting one.
+- The first use may ask the user to approve a one-time model download (100–560 MB to \`~/.ye/stt\`). If they decline, do not call it again unless they ask. In headless runs and subagents nobody can approve it, and the tool says so.
+
+## Speak
+
+Turns text into speech and writes an audio file, on this machine (Supertonic 3, 31 languages).
+
+Schema:
+- \`text\` (string, required) — what to say, written as it should be spoken: no markdown, symbols and abbreviations spelled out. Up to 20,000 chars.
+- \`path\` (string, required) — the file to write; \`.wav\`, or \`.mp3\`, \`.m4a\`, \`.aac\`, \`.ogg\`, \`.opus\`, \`.flac\` through ffmpeg.
+- \`language\` (string, optional, default \`en\`) — the text's ISO 639-1 code; set it for anything not in English.
+- \`speed\` (number, optional) — 0.5 to 2, 1 is normal.
+- \`overwrite\` (boolean, optional) — replace an existing file; without it an existing path is refused.
+
+Notes:
+- To say something out loud, write a \`.wav\` (to a temp path unless the user wants the file) and play it through Bash with the command the result gives you (\`afplay\` on macOS, \`paplay\` on Linux).
+- The first use may ask the user to approve a one-time download (about 155 MB), like Transcribe.
+
 ## ExitPlanMode
 
 The only state-modifying tool allowed in PLAN mode. Submits a proposed plan and requests a switch out of PLAN.
@@ -1076,7 +1106,13 @@ Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.m
 Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Pass \`global: true\` only for a memory saved globally. Prompted in NORMAL.
 
 ## SessionSearch { query?, session_id?, message?, count?, all_projects? }
-Searches the user's past Ye sessions in this project (all with \`all_projects\`), including this one from before compaction. \`query\` finds sessions with numbered matching messages; \`session_id\` plus \`message\` reads around a match. Use when the user refers to earlier work. Read-only.`;
+Searches the user's past Ye sessions in this project (all with \`all_projects\`), including this one from before compaction. \`query\` finds sessions with numbered matching messages; \`session_id\` plus \`message\` reads around a match. Use when the user refers to earlier work. Read-only.
+
+## Transcribe { path, timestamps?, model?, language? }
+Transcribes speech in a local audio or video file to text, on this machine. Non-WAV input needs ffmpeg. One line per phrase with \`[m:ss]\` unless \`timestamps\` is false. \`model\`: empty for the installed one, \`whisper-turbo\` for languages outside Europe (with \`language\` as an ISO code). The first use may ask the user to approve a model download; if declined, do not retry unless asked.
+
+## Speak { text, path, language?, speed?, overwrite? }
+Writes \`text\` as speech to an audio file (\`.wav\`, or mp3/m4a/ogg/flac via ffmpeg). Set \`language\` (ISO code) for non-English text. To say something aloud, write a \`.wav\` and play it through Bash with the command the result gives. First use may ask for a download, like Transcribe.`;
 
 const SMALL_PROJECT_NOTES_BLOCK = `# Project notes
 If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest.`;
