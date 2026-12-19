@@ -126,6 +126,15 @@ describe("resultSize", () => {
         ],
         ["Glob", {}, ok({ paths: ["/a", "/b"], truncated: false }), "2 files", "muted"],
         ["Glob", {}, ok('{"paths":["/a"],"truncated":true}'), "1 file+", "muted"],
+        ["Glob", {}, ok("src/a.ts\nsrc/b.ts"), "2 files", "muted"],
+        [
+            "Glob",
+            {},
+            ok("src/a.ts\n… 41 more files (pass offset: 1 for the next page)"),
+            "1 file · 41 more",
+            "muted",
+        ],
+        ["Glob", {}, ok("No files found"), "no files", "muted"],
         [
             "WebSearch",
             {},

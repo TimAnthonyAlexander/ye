@@ -165,11 +165,20 @@ const grepSize = (text: string, args: Record<string, unknown>): ResultSize | nul
     };
 };
 
+// A path per line, ending in `… N more files` when there are more; transcripts
+// from before that format hold `{ paths, truncated }`.
 const globSize = (value: unknown): ResultSize | null => {
     const v = objectValue(value);
-    if (v === null || !Array.isArray(v["paths"])) return null;
-    const n = v["paths"].length;
-    return { text: `${plural(n, "file")}${v["truncated"] === true ? "+" : ""}`, tone: "muted" };
+    if (v !== null && Array.isArray(v["paths"])) {
+        const n = v["paths"].length;
+        return { text: `${plural(n, "file")}${v["truncated"] === true ? "+" : ""}`, tone: "muted" };
+    }
+    if (typeof value !== "string") return null;
+    if (value === "No files found") return { text: "no files", tone: "muted" };
+    const lines = value.split("\n");
+    const more = /^… (\d+) more files/.exec(lines[lines.length - 1] ?? "");
+    const shown = plural(more === null ? lines.length : lines.length - 1, "file");
+    return { text: more === null ? shown : `${shown} · ${more[1]} more`, tone: "muted" };
 };
 
 const webSearchSize = (text: string): ResultSize | null => {

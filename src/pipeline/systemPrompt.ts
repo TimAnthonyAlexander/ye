@@ -371,16 +371,9 @@ Notes:
 
 ## Glob
 
-Matches files by glob pattern.
-
-Schema:
-- \`pattern\` (string, required) — e.g. \`"**/*.ts"\`
-- \`path\` (string, optional) — search root, defaults to cwd
-
-Notes:
-- Returns absolute paths sorted by mtime descending (most recently modified first).
-- Result list capped at 200 paths; if truncated, refine the pattern.
-- Read-only.
+- One path per line, most recently modified first, so \`head_limit: 1\` is the newest match. Paths are relative to the working directory inside it, \`~/\` under home, absolute elsewhere: pass them to Read as they are.
+- At most 100 paths unless \`head_limit\` says otherwise (up to 1000). A longer list ends with \`… N more files\` and the \`offset\` for the next page; narrowing the pattern or \`path\` is usually better than paging.
+- \`pattern\` is relative to the search root (\`path\`, default the working directory); an absolute path in \`pattern\` matches nothing.
 
 ## Definition, References, SymbolSearch
 
@@ -1045,8 +1038,8 @@ Waits on state you do NOT own — a job on a remote host, a CI run, a file appea
 ## Grep { pattern, path?, output_mode?, type?, glob?, case_insensitive?, multiline?, head_limit?, offset? }
 Ripgrep regex. \`output_mode\`: \`"content"\` (default), \`"files_with_matches"\`, \`"count"\`. \`head_limit\`/\`offset\` page output lines. Exit 1 = no matches (not error). Read-only.
 
-## Glob { pattern, path? }
-Match files by glob (e.g. \`"**/*.ts"\`). Returns up to 200 absolute paths sorted by mtime descending. Read-only.
+## Glob { pattern, path?, head_limit?, offset? }
+Match files by glob (e.g. \`"**/*.ts"\`). One path per line, newest first, up to 100 (\`head_limit\` changes it, \`offset\` pages). Pass the paths to Read as they are. Read-only.
 
 ## Definition { path, line, column } / References { path, line, column, includeDeclaration? } / SymbolSearch { query }
 Language-server navigation: real symbol resolution, not name matching. \`line\` and \`column\` are **1-based** (as Read and Grep print them) and must point at the symbol itself. Definition returns the defining \`file:line:column\`; References returns every use (sorted, capped at 500); SymbolSearch finds declared symbols by name across the workspace. These exist only when the user configured \`lsp.servers\` — if they are not in your tool list, use Grep instead. Read-only.

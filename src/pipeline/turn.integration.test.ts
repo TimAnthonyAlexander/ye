@@ -225,9 +225,7 @@ describe("runTurn integration", () => {
             expect(toolEnd.id).toBe("tc-glob-1");
             expect(toolEnd.result.ok).toBe(true);
             if (toolEnd.result.ok) {
-                const value = toolEnd.result.value as { paths: string[]; truncated: boolean };
-                expect(value.paths.length).toBeGreaterThanOrEqual(1);
-                expect(value.paths.some((p: string) => p.endsWith("sample.ts"))).toBe(true);
+                expect(toolEnd.result.value).toBe("sample.ts");
             }
         }
 
