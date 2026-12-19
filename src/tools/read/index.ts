@@ -34,13 +34,13 @@ const tooLargeMessage = (
     start: number,
     range: string,
     total: number,
+    size: number,
 ): string => {
     let longest = 0;
     lines.forEach((line, i) => {
         if (line.length > (lines[longest]?.length ?? 0)) longest = i;
     });
     const longLine = lines[longest]?.length ?? 0;
-    const size = lines.reduce((sum, line) => sum + line.length + 1, 0);
     const over = `cannot read ${display}: lines ${range} are ${kb(size)}, over Read's ${kb(MAX_OUTPUT_CHARS)} limit for one result.`;
     if (longLine > MAX_OUTPUT_CHARS / 2) {
         return `${over} Line ${start + longest + 1} alone is ${kb(longLine)} (generated or minified?), so paging will not help: Grep for what you need instead.`;
@@ -183,7 +183,12 @@ const execute = async (
     const range = `${start + 1}-${start + sliced.length}`;
     const numbered = sliced.map((line, i) => `${start + i + 1}\t${line}`).join("\n");
     if (numbered.length > MAX_OUTPUT_CHARS) {
-        return { ok: false, error: tooLargeMessage(display, sliced, start, range, total) };
+        // The size the limit was measured on, line numbers included: without
+        // them the message could name a size under the limit it refused.
+        return {
+            ok: false,
+            error: tooLargeMessage(display, sliced, start, range, total, numbered.length),
+        };
     }
 
     const header = `<read path="${path}" lines="${total}" range="${range}">`;

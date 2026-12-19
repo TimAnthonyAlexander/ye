@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { join, relative } from "node:path";
 
 export type GrepMode = "content" | "files_with_matches" | "count";
 
@@ -172,8 +172,9 @@ export const grepFallback = async (args: FallbackArgs): Promise<string> => {
     const hits: FileHit[] = [];
     for (const full of files) {
         if (args.signal.aborted) break;
-        const display = isDir ? relative(args.root, full) || basename(full) : basename(full);
-        const hit = await searchFile(full, display, re);
+        // Absolute like rg's, which prints paths with the root as given; the tool
+        // rewrites both to the form Glob uses.
+        const hit = await searchFile(full, full, re);
         if (hit) hits.push(hit);
     }
 
@@ -185,7 +186,9 @@ const formatHits = (hits: readonly FileHit[], mode: GrepMode, isDir: boolean): s
         case "files_with_matches":
             return hits.map((h) => h.display).join("\n");
         case "count":
-            return hits.map((h) => `${h.display}:${h.lines.length}`).join("\n");
+            return hits
+                .map((h) => (isDir ? `${h.display}:${h.lines.length}` : `${h.lines.length}`))
+                .join("\n");
         case "content":
             return hits
                 .flatMap((h) =>

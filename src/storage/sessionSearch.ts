@@ -222,6 +222,8 @@ export interface SessionHit {
     readonly session: IndexedSession;
     readonly score: number;
     readonly hits: readonly MessageHit[];
+    // Every query term occurs somewhere in the session, title included.
+    readonly coversAll: boolean;
 }
 
 // Ranks sessions by their best messages. A message scores more for each query
@@ -281,7 +283,7 @@ export const searchSessions = (
             coverage *
             (Math.max(titleScore, top[0]?.score ?? 0) +
                 0.25 * top.slice(1).reduce((s, h) => s + h.score, 0));
-        return { session, score, hits: scored };
+        return { session, score, hits: scored, coversAll: covered === terms.length };
     });
     return result.sort((a, b) => b.score - a.score || b.session.modifiedAt - a.session.modifiedAt);
 };

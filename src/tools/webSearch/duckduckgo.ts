@@ -40,6 +40,9 @@ const unwrapDdgRedirect = (raw: string): string => {
 export interface SearchResult {
     readonly title: string;
     readonly url: string;
+    // The engine's one-line description, where it gives one: enough to tell an
+    // off-target hit from a real one without fetching it.
+    readonly snippet?: string;
 }
 
 export interface ResultFilter {
@@ -68,6 +71,28 @@ export const duckDuckGoSearchUrl = (query: string): string =>
 // surface a clear error rather than silently returning empty.
 const RESULT_LINK_RE =
     /<a[^>]*class="[^"]*\bresult__a\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+// Each result's description links to the same destination as its title.
+const SNIPPET_RE =
+    /<a[^>]*class="[^"]*\bresult__snippet\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+const SNIPPET_CHARS = 240;
+
+const snippetsByUrl = (html: string): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const m of html.matchAll(SNIPPET_RE)) {
+        const href = unwrapDdgRedirect(decodeEntities(m[1] ?? ""));
+        const text = decodeEntities(stripTags(m[2] ?? ""))
+            .replace(/\s+/g, " ")
+            .trim();
+        if (href && text && !out.has(href)) {
+            const chars = [...text];
+            out.set(
+                href,
+                chars.length > SNIPPET_CHARS ? `${chars.slice(0, SNIPPET_CHARS).join("")}…` : text,
+            );
+        }
+    }
+    return out;
+};
 
 // DDG returns its anti-bot CAPTCHA interstitial with HTTP 202 Accepted (not
 // 429/403), so we can't lean on the status code. The page itself is unmistakable.
@@ -84,6 +109,7 @@ export const parseDuckDuckGoHtml = (html: string, a: ResultFilter): ParseOutcome
 
     const results: SearchResult[] = [];
     const seen = new Set<string>();
+    const snippets = snippetsByUrl(html);
     for (const m of html.matchAll(RESULT_LINK_RE)) {
         const href = unwrapDdgRedirect(decodeEntities(m[1] ?? ""));
         const title = decodeEntities(stripTags(m[2] ?? "")).trim();
@@ -105,7 +131,8 @@ export const parseDuckDuckGoHtml = (html: string, a: ResultFilter): ParseOutcome
 
         if (seen.has(href)) continue;
         seen.add(href);
-        results.push({ title, url: href });
+        const snippet = snippets.get(href);
+        results.push({ title, url: href, ...(snippet ? { snippet } : {}) });
         if (results.length >= a.limit) break;
     }
 

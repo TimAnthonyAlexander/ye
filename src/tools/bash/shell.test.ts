@@ -2,12 +2,46 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildShellArgv, type ShellKind } from "./shell.ts";
+import { agentSafeAliases, buildShellArgv, type ShellKind } from "./shell.ts";
 
 const run = (argv: readonly string[]): { out: string; code: number } => {
     const r = Bun.spawnSync({ cmd: [...argv], stdout: "pipe", stderr: "pipe" });
     return { out: r.stdout.toString(), code: r.exitCode };
 };
+
+describe("agentSafeAliases", () => {
+    test("drops aliases that re-run their own command with flags, keeps the rest", () => {
+        const dump = [
+            "greet () {",
+            "\techo hi",
+            "}",
+            "alias awk='awk -F'",
+            "alias sed='sed -r'",
+            "alias wc='wc -l'",
+            "alias halt='sudo halt'",
+            "alias -- ls='ls -lahF --color=auto'",
+            "alias cat=bat",
+            "alias vi=nvim",
+            "alias gs='git status'",
+            "alias egrep='grep -E'",
+            "alias -g ...=../..",
+            "alias -s ts=nvim",
+            "alias it='echo '\\''quoted'\\'''",
+        ].join("\n");
+        expect(agentSafeAliases(dump)).toBe(
+            [
+                "greet () {",
+                "\techo hi",
+                "}",
+                "alias cat=bat",
+                "alias vi=nvim",
+                "alias gs='git status'",
+                "alias egrep='grep -E'",
+                "alias it='echo '\\''quoted'\\'''",
+            ].join("\n"),
+        );
+    });
+});
 
 describe("buildShellArgv", () => {
     test("no snapshot runs the command as is", () => {

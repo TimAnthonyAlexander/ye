@@ -3,7 +3,10 @@ import { readdir, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const OUTPUT_CAP = 32_000;
-const HALF = OUTPUT_CAP / 2;
+// A quarter kept from the start, three from the end: a failing build or test
+// run says what went wrong last, and the start mostly says what it began.
+const HEAD = OUTPUT_CAP / 4;
+const TAIL = OUTPUT_CAP - HEAD;
 // A runaway command (`yes`, a looping log) must not fill the disk.
 const MAX_SAVED_BYTES = 64 * 1024 * 1024;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -63,7 +66,7 @@ const cutTail = (tail: string): { shown: string; atLineStart: boolean } => {
 };
 
 // One stream of a command's output. Everything is kept while it fits in
-// OUTPUT_CAP chars; past that only the first and last halves stay in memory,
+// OUTPUT_CAP chars; past that only its start and its end stay in memory,
 // and the raw bytes go to a file the model can Read or Grep, so the error at
 // the end of a long build log is never the part that is lost.
 export class OutputCapture {
@@ -132,14 +135,14 @@ export class OutputCapture {
         this.newlines += newlinesIn(text);
         this.lastChar = text[text.length - 1]!;
         if (this.overflowed) {
-            this.tail = (this.tail + text).slice(-(HALF + 1));
+            this.tail = (this.tail + text).slice(-(TAIL + 1));
             return;
         }
         this.text += text;
         if (this.text.length <= OUTPUT_CAP) return;
         this.overflowed = true;
-        this.head = this.text.slice(0, HALF);
-        this.tail = this.text.slice(-(HALF + 1));
+        this.head = this.text.slice(0, HEAD);
+        this.tail = this.text.slice(-(TAIL + 1));
         this.text = "";
         this.openFile();
     }

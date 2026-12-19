@@ -280,9 +280,9 @@ describe("post-write formatting", () => {
         expect(w.ok).toBe(true);
         expect(await readFile(path, "utf8")).toBe("alpha\n");
         if (w.ok) {
-            const value = w.value as { bytes: number; note?: string };
-            expect(value.bytes).toBe(6);
-            expect(value.note).toContain("formatter exited 7");
+            const value = w.value as string;
+            expect(value).toContain('bytes="6"');
+            expect(value).toContain("<feedback>\n- formatter exited 7");
         }
     });
 
@@ -291,8 +291,37 @@ describe("post-write formatting", () => {
         const ctx = makeCtx();
         const w = await WriteTool.execute({ path, content: "alpha\n" }, ctx);
         expect(w.ok).toBe(true);
-        if (w.ok) {
-            expect(w.value as { bytes: number; note?: string }).toEqual({ bytes: 6 });
+        if (w.ok) expect(w.value as string).not.toContain("<feedback>");
+    });
+
+    test("F16 a file outside the project is never run through the project's formatter", async () => {
+        const outside = await mkdtemp(join(tmpdir(), "ye-format-outside-"));
+        try {
+            const path = join(outside, "scratch.txt");
+            const ctx = makeCtx({
+                enabled: true,
+                formatters: { "*.txt": "printf 'FMT\\n' >> $FILE" },
+            });
+            const w = await WriteTool.execute({ path, content: "alpha\n" }, ctx);
+            expect(w.ok).toBe(true);
+            expect(await readFile(path, "utf8")).toBe("alpha\n");
+        } finally {
+            await rm(outside, { recursive: true, force: true });
         }
+    });
+
+    test("F17 a formatter's error keeps its line breaks, so a code frame stays readable", async () => {
+        const path = join(workDir, "new.txt");
+        const ctx = makeCtx({
+            enabled: true,
+            formatters: {
+                "*.txt":
+                    ": $FILE; printf 'SyntaxError (1:5)\\n> 1 | x = “\\n    |     ^\\n' >&2; exit 2",
+            },
+        });
+        const w = await WriteTool.execute({ path, content: "alpha\n" }, ctx);
+        expect(w.ok && (w.value as string)).toEndWith(
+            "<feedback>\n- formatter exited 2; the file is written but left unformatted:\nSyntaxError (1:5)\n> 1 | x = “\n    |     ^\n</feedback>",
+        );
     });
 });

@@ -139,6 +139,7 @@ const isTrailer = (line: string): boolean => line.startsWith("…");
 
 const grepSize = (text: string, args: Record<string, unknown>): ResultSize | null => {
     if (!text.startsWith("<grep")) return null;
+    if (text.startsWith('<grep exit_code="1">')) return { text: "no hits", tone: "muted" };
     const lines = text
         .split("\n")
         .slice(1)
@@ -176,7 +177,7 @@ const globSize = (value: unknown): ResultSize | null => {
     if (typeof value !== "string") return null;
     if (value === "No files found") return { text: "no files", tone: "muted" };
     const lines = value.split("\n");
-    const more = /^… (\d+) more files/.exec(lines[lines.length - 1] ?? "");
+    const more = /^… (\d+) more files?/.exec(lines[lines.length - 1] ?? "");
     const shown = plural(more === null ? lines.length : lines.length - 1, "file");
     return { text: more === null ? shown : `${shown} · ${more[1]} more`, tone: "muted" };
 };
@@ -251,6 +252,11 @@ export interface DiffStat {
 // shows no stat, since `+40 −0` would only restate the line count.
 export const writeDiffStat = (result: ToolResult | undefined): DiffStat | null => {
     if (!result || !result.ok) return null;
+    if (typeof result.value === "string" && result.value.startsWith("<write ")) {
+        const m = / added="(\d+)" removed="(\d+)"/.exec(result.value);
+        return m === null ? null : { added: Number(m[1]), removed: Number(m[2]) };
+    }
+    // Transcripts from before the header hold `{ bytes, added, removed }`.
     const v = objectValue(result.value);
     if (v === null || typeof v["added"] !== "number" || typeof v["removed"] !== "number") {
         return null;

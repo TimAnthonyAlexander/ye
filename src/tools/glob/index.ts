@@ -123,7 +123,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const rest = matches.length - start - page.length;
     if (rest > 0) {
         lines.push(
-            `… ${rest} more files (pass offset: ${start + page.length} for the next page, or narrow the pattern or path)`,
+            `… ${rest} more ${rest === 1 ? "file" : "files"} (pass offset: ${start + page.length} for the next page, or narrow the pattern or path)`,
         );
     }
     return { ok: true, value: lines.join("\n") };

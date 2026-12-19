@@ -59,7 +59,7 @@ const makeCtx = (withSubagentContext = true): ToolContext => ({
                   config: stubConfig,
                   parentHistory: [{ role: "user", content: "parent turn" }],
                   parentRequest: {
-                      systemPrompt: "parent system prompt",
+                      systemPrompt: ["parent system prompt"],
                       tools: ["Read", "Task"],
                       model: "stub-model",
                   },
@@ -74,7 +74,7 @@ const runBackground = async (): Promise<string> => {
         makeCtx(),
     );
     if (!res.ok) throw new Error(`expected success, got: ${res.error}`);
-    return (res.value as { summary: string }).summary;
+    return res.value as string;
 };
 
 beforeEach(() => {

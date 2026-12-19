@@ -13,6 +13,7 @@ import { listTools } from "../registry.ts";
 import type { ToolContext } from "../types.ts";
 import { DefinitionTool } from "./definition.ts";
 import { ReferencesTool } from "./references.ts";
+import { sortedUnique } from "./shared.ts";
 import { SymbolSearchTool } from "./symbolSearch.ts";
 
 const FIXTURE = join(import.meta.dir, "..", "..", "lsp", "fixtures", "fakeServer.ts");
@@ -162,6 +163,15 @@ describe("LSP navigation tools", () => {
         }
     });
 
+    test("N6b locations sort by line number, not as text", () => {
+        expect(sortedUnique(["a.ts:407:1", "a.ts:7:2", "a.ts:40:1", "a.ts:7:10"])).toEqual([
+            "a.ts:7:2",
+            "a.ts:7:10",
+            "a.ts:40:1",
+            "a.ts:407:1",
+        ]);
+    });
+
     test("N7 SymbolSearch reports kind, container and 1-based location", async () => {
         const r = await SymbolSearchTool.execute(
             { query: "foo" },
@@ -190,6 +200,14 @@ describe("LSP navigation tools", () => {
             expect(text(r.value)).toContain('count="2"');
             expect(text(r.value)).toContain("Function fooHandler");
         }
+    });
+
+    test("N6c References waits out a cold project instead of returning the declaration alone", async () => {
+        const r = await ReferencesTool.execute(
+            { path: samplePath, line: 1, column: 1 },
+            makeCtx({ enabled: true, servers: { typescript: fakeServer("coldProject") } }),
+        );
+        expect(r.ok && text(r.value)).toContain('count="3"');
     });
 
     test("N7c SymbolSearch stays correct on a second call", async () => {

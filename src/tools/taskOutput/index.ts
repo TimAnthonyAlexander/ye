@@ -16,7 +16,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         return { ok: false, error: `no background subagent with id "${v.value.task_id}"` };
     }
 
-    const durationMs = Date.now() - task.startedAt;
+    const durationMs = (task.endedAt ?? Date.now()) - task.startedAt;
 
     // A running subagent exposes no partial progress, so this call can only ever
     // return "still running" — zero information. Returning ok:true taught the

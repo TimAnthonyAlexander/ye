@@ -1,11 +1,12 @@
-import { basename } from "node:path";
+import { basename, isAbsolute, relative } from "node:path";
 import { resolveFormat } from "../config/detect.ts";
 import { killGroupHard } from "./bash/kill.ts";
 import { recordFile } from "./fs.ts";
 import type { ToolContext } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
-const STDERR_CAP = 200;
+const STDERR_CAP = 800;
+const STDERR_LINES = 8;
 
 let timeoutMs = DEFAULT_TIMEOUT_MS;
 
@@ -60,9 +61,17 @@ const buildCommand = (template: string, path: string): string => {
         : `${template} ${quoted}`;
 };
 
-const oneLine = (text: string): string => {
-    const flat = text.replace(/\s+/g, " ").trim();
-    return flat.length > STDERR_CAP ? `${flat.slice(0, STDERR_CAP)}…` : flat;
+// The first lines of the formatter's complaint, line breaks kept: a syntax
+// error's code frame flattened onto one line could not be read.
+const excerpt = (text: string): string => {
+    const lines = text
+        .replace(/\x1b\[[0-9;]*m/g, "")
+        .split("\n")
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim().length > 0);
+    const kept = lines.slice(0, STDERR_LINES).join("\n");
+    const cut = kept.length > STDERR_CAP ? `${kept.slice(0, STDERR_CAP)}…` : kept;
+    return lines.length > STDERR_LINES ? `${cut}\n…` : cut;
 };
 
 const failureNote = (timedOut: boolean, exitCode: number, stderr: string): string | null => {
@@ -70,9 +79,16 @@ const failureNote = (timedOut: boolean, exitCode: number, stderr: string): strin
         return `formatter timed out after ${timeoutMs}ms; the file is written but left unformatted`;
     }
     if (exitCode === 0) return null;
-    const detail = oneLine(stderr);
-    const suffix = detail === "" ? "" : `: ${detail}`;
+    const detail = excerpt(stderr);
+    const suffix = detail === "" ? "" : `:\n${detail}`;
     return `formatter exited ${exitCode}; the file is written but left unformatted${suffix}`;
+};
+
+// The project's formatter is for the project's files. Run on ~/.ye/config.json
+// or a scratch file in /tmp it reformatted them by rules they were never under.
+const insideProject = (path: string, root: string): boolean => {
+    const rel = relative(root, path);
+    return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
 };
 
 // Runs the configured formatter for a file that was just written.
@@ -89,6 +105,7 @@ export const runFormatter = async (
 ): Promise<FormatOutcome> => {
     const cfg = resolveFormat(ctx.config, ctx.cwd).value;
     if (cfg.enabled !== true || cfg.formatters === undefined) return NOTHING;
+    if (!insideProject(path, ctx.cwd)) return NOTHING;
     const template = selectTemplate(cfg.formatters, path);
     if (template === null) return NOTHING;
 

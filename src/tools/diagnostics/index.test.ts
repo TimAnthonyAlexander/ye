@@ -161,9 +161,32 @@ describe("DiagnosticsTool", () => {
         );
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
-            expect(r.value).toContain("no diagnostics for the requested paths");
-            expect(r.value).toContain("filtered out");
+            expect(r.value).toContain(
+                "no diagnostics for the requested paths, but the typecheck failed: 1 line about other files was left out",
+            );
         }
+    });
+
+    test("D10c a path outside the project is refused, never reported as passed", async () => {
+        const r = await run({ typecheck: "exit 0" }, { paths: ["/tmp/elsewhere/a.ts"] });
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("/tmp/elsewhere/a.ts is outside this project");
+    });
+
+    test("D10b a package manager's own lines are not diagnostics", async () => {
+        const passed = await run(
+            { typecheck: "echo '$ tsc --noEmit'; echo '> pkg@1.0.0 typecheck'; exit 0" },
+            { paths: ["src/a.ts"] },
+        );
+        expect(passed.ok && bodyOf(passed.value as string)).toBe(
+            "(no diagnostics — the typecheck passed)",
+        );
+
+        const failed = await run({
+            typecheck:
+                "echo '$ tsc --noEmit'; echo 'src/a.ts(1,1): error A'; echo 'error: script \"typecheck\" exited with code 2'; exit 2",
+        });
+        expect(failed.ok && bodyOf(failed.value as string)).toBe("src/a.ts(1,1): error A");
     });
 
     test("D11 truncation keeps the tail", async () => {

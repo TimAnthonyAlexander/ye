@@ -524,6 +524,54 @@ describe("EditTool", () => {
         }
     });
 
+    test("E19b a common start is not a near miss: the error says nothing is close", async () => {
+        const path = join(workDir, "code.ts");
+        await writeFile(path, "export const greet = () => 1;\nexport const sum = 2;\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            { path, old_string: "export const product = (a, b) => a * b;", new_string: "x" },
+            ctx,
+        );
+        expect(!r.ok && r.error).toContain("Nothing in the file is close to old_string");
+        expect(!r.ok && r.error).not.toContain("yours:");
+    });
+
+    test("E19d a line that differs by a word is shown as the closest line, not 'nothing is close'", async () => {
+        const path = join(workDir, "word.ts");
+        await writeFile(
+            path,
+            "export function greet(name: string) {}\n\nexport const farewell = (name: string) => `Bye, ${name}`;\n",
+            "utf8",
+        );
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            {
+                path,
+                old_string: "export const farewell = (person: string) => `Bye, ${person}`;",
+                new_string: "x",
+            },
+            ctx,
+        );
+        expect(!r.ok && r.error).toContain(
+            "The closest lines in the file:\n3\texport const farewell = (name: string) => `Bye, ${name}`;",
+        );
+        expect(!r.ok && r.error).not.toContain("Nothing in the file is close");
+    });
+
+    test("E19c an escaping difference early in the text still gets the byte windows", async () => {
+        const path = join(workDir, "win.ts");
+        await writeFile(path, 'const p = "C:\\Device\\Harddisk";\n', "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            { path, old_string: 'const p = "C:\\\\Device\\\\Harddisk";', new_string: "x" },
+            ctx,
+        );
+        expect(!r.ok && r.error).toContain("yours:");
+    });
+
     test("E14 subagent isolation: parent's Read does not satisfy child's Edit", async () => {
         const path = join(workDir, "shared.txt");
         await writeFile(path, "shared content", "utf8");

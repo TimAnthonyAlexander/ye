@@ -110,7 +110,10 @@ const handle = async (message: Record<string, unknown>): Promise<void> => {
         const context = isRecord(params) ? params["context"] : undefined;
         const includeDeclaration = isRecord(context) && context["includeDeclaration"] === true;
         const dir = uri.slice(0, uri.lastIndexOf("/"));
-        const locations = [at(`${dir}/use-b.ts`, 6, 2), at(`${dir}/use-a.ts`, 1, 0)];
+        // A cold tsserver's single-file project knows the declaration and none
+        // of the files that import it.
+        const cold = MODE === "coldProject" && coldCalls < 2;
+        const locations = cold ? [] : [at(`${dir}/use-b.ts`, 6, 2), at(`${dir}/use-a.ts`, 1, 0)];
         if (includeDeclaration) locations.push(at(uri, 41, 8));
         await respond(id, locations);
         return;

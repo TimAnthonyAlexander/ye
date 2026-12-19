@@ -1,6 +1,5 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import {
     configuredTargets,
     getClient,
@@ -9,11 +8,17 @@ import {
 } from "../../lsp/manager.ts";
 import { languageForPath } from "../../lsp/languages.ts";
 import type { LspClient } from "../../lsp/client.ts";
-import { workspaceSymbols, type LspSymbol } from "../../lsp/queries.ts";
+import {
+    PROJECT_READY_TIMEOUT_MS,
+    waitForProject,
+    workspaceSymbols,
+    type LspSymbol,
+} from "../../lsp/queries.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import {
     attr,
+    byLocation,
     MAX_ENTRIES,
     startFailureMessage,
     toDisplay,
@@ -22,8 +27,6 @@ import {
 } from "./shared.ts";
 
 const WARMUP_DIRS = ["src", "lib", "app", "."];
-const READY_TIMEOUT_MS = 5000;
-const POLL_INTERVAL_MS = 200;
 
 // The file must belong to the SAME server, or a mixed repo opens a .ts document
 // against gopls.
@@ -41,40 +44,6 @@ const findWarmupFile = (root: string, configKey: string): string | undefined => 
         }
     }
     return undefined;
-};
-
-// A language server builds its project asynchronously after the first didOpen,
-// and until it finishes tsserver answers workspace/symbol with an EMPTY LIST
-// rather than an error — a silent wrong answer that reads as "no such symbol".
-// Opening a document is necessary but not sufficient, so poll until results
-// arrive. A query with genuinely no matches waits out the full timeout; that is
-// the price of not reporting a cold project as an empty workspace.
-// A cold server answers a workspace query by throwing ("No Project") or by
-// returning an empty list, and both look exactly like a genuine no-match.
-// Readiness cannot be judged by "did the probe return anything" either: until
-// the real project loads, tsserver serves a single-file inferred project and
-// happily answers from the warmup file alone. So the signal is a symbol
-// resolving in a DIFFERENT file — that is only possible once the project spans
-// the workspace.
-const READINESS_QUERY = "a";
-
-const projectReady = async (
-    client: LspClient,
-    warmupPath: string,
-    deadline: number,
-): Promise<void> => {
-    for (;;) {
-        try {
-            const probe = await workspaceSymbols(client, READINESS_QUERY);
-            if (probe.some((symbol) => symbol.location.uri !== pathToFileURL(warmupPath).href)) {
-                return;
-            }
-        } catch {
-            // Still building: a cold tsserver throws rather than answering empty.
-        }
-        if (Date.now() >= deadline) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
 };
 
 // The warmup document must be opened on EVERY call, not once per client. It is
@@ -98,7 +67,7 @@ const warmupSymbols = async (
     }
 
     try {
-        await projectReady(client, path, Date.now() + READY_TIMEOUT_MS);
+        await waitForProject(client, path, Date.now() + PROJECT_READY_TIMEOUT_MS);
         // Deliberately unguarded: if the project never came up, the real query
         // raises the server's own error instead of reporting an empty workspace.
         return await workspaceSymbols(client, query);
@@ -145,9 +114,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         return { ok: false, error: failures.join(" ") };
     }
 
-    const lines = [...new Set(symbols.map((symbol) => describe(symbol, ctx.cwd)))].sort((a, b) =>
-        a.localeCompare(b),
-    );
+    const lines = [...new Set(symbols.map((symbol) => describe(symbol, ctx.cwd)))].sort(byLocation);
     const kept = lines.slice(0, MAX_ENTRIES);
     const omitted = lines.length - kept.length;
 

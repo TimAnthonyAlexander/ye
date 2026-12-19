@@ -7,6 +7,7 @@ import type { Config } from "../../config/index.ts";
 import type { Provider } from "../../providers/index.ts";
 import { _wipeSessionCheckpoints } from "../../storage/checkpoints.ts";
 import { getTurnCheckpointDir } from "../../storage/paths.ts";
+import { writeDiffStat } from "../../components/toolSummary.ts";
 import { ReadTool } from "../read/index.ts";
 import type { ToolContext } from "../types.ts";
 import { WriteTool } from "./index.ts";
@@ -118,13 +119,21 @@ describe("WriteTool", () => {
         expect(await readFile(path, "utf8")).toBe("fresh content");
     });
 
-    test("W4b a new file reports no line counts; an overwrite reports them", async () => {
+    test("W4b the result names the file and whether it was created; an overwrite reports line counts", async () => {
         const path = join(workDir, "counts.txt");
         const ctx = makeCtx();
         const created = await WriteTool.execute({ path, content: "a\nb\nc" }, ctx);
-        expect(created).toEqual({ ok: true, value: { bytes: 5 } });
+        expect(created).toEqual({
+            ok: true,
+            value: '<write path="counts.txt" created="true" lines="3" bytes="5">',
+        });
         const r = await WriteTool.execute({ path, content: "a\nB\nc\nd" }, ctx);
-        expect(r).toEqual({ ok: true, value: { bytes: 7, added: 2, removed: 1 } });
+        expect(r).toEqual({
+            ok: true,
+            value: '<write path="counts.txt" created="false" lines="4" bytes="7" added="2" removed="1">',
+        });
+        expect(writeDiffStat(r)).toEqual({ added: 2, removed: 1 });
+        expect(writeDiffStat(created)).toBeNull();
     });
 
     test("W5 new-file checkpoint records null-snapshot marker", async () => {

@@ -1,8 +1,9 @@
+import { isAbsolute, relative, resolve } from "node:path";
 import { resolveVerify } from "../../config/detect.ts";
 import { killGroupHard } from "../bash/kill.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
-import { filterByPaths, pathNeedles } from "./filter.ts";
+import { filterByPaths, pathNeedles, stripRunnerNoise } from "./filter.ts";
 
 type Check = "typecheck" | "lint";
 
@@ -50,6 +51,11 @@ const timeoutMessage = (check: Check, command: string, timeoutMs: number): strin
     `Raise \`verify.timeoutMs\` in ~/.ye/config.json if the check is genuinely this slow, or run it with Bash using \`run_in_background: true\`. ` +
     `A timeout says nothing about whether the code is correct.`;
 
+const linesLeftOut = (n: number): string =>
+    n === 1
+        ? "1 line about other files was left out"
+        : `${n} lines about other files were left out`;
+
 const countLines = (text: string): number => (text.length === 0 ? 0 : text.split("\n").length);
 
 const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
@@ -59,6 +65,19 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const paths = v.value.paths;
     if (paths !== undefined && paths.some((p) => typeof p !== "string" || p.length === 0)) {
         return { ok: false, error: "arg paths must be an array of non-empty strings" };
+    }
+
+    // The check runs on the project, so a path outside it is never checked, and
+    // "passed" would vouch for a file the checker never saw.
+    const outside = (paths ?? []).filter((p) => {
+        const rel = relative(ctx.cwd, isAbsolute(p) ? p : resolve(ctx.cwd, p));
+        return rel.startsWith("..") || isAbsolute(rel);
+    });
+    if (outside.length > 0) {
+        return {
+            ok: false,
+            error: `${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside this project (${ctx.cwd}), and Diagnostics only runs the project's own ${check}, so ${outside.length === 1 ? "it is" : "they are"} never checked. To check a file elsewhere, run a checker on it with Bash.`,
+        };
     }
 
     const verify = resolveVerify(ctx.config, ctx.cwd).value;
@@ -106,10 +125,12 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     // stdout and stderr are merged into one stream: checkers split diagnostics
     // across the two inconsistently (tsc writes to stdout, many linters to
     // stderr), and the model wants a single ordered list either way.
-    const combined = [stdout, stderr]
-        .filter((s) => s.trim().length > 0)
-        .join("\n")
-        .trim();
+    const combined = stripRunnerNoise(
+        [stdout, stderr]
+            .filter((s) => s.trim().length > 0)
+            .join("\n")
+            .trim(),
+    );
 
     const needles = paths && paths.length > 0 ? pathNeedles(paths, ctx.cwd) : undefined;
     const filtered = needles ? filterByPaths(combined, needles) : combined;
@@ -117,15 +138,18 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
 
     let body: string;
     if (filtered.length > 0) {
-        const note =
-            dropped > 0
-                ? `\n(${dropped} line(s) about other files were filtered out by \`paths\`)`
-                : "";
+        const note = dropped > 0 ? `\n(${linesLeftOut(dropped)} by \`paths\`)` : "";
         body = `${truncateTail(filtered)}${note}`;
     } else if (needles && combined.length > 0) {
-        body = `(no diagnostics for the requested paths — ${dropped} line(s) of output about other files were filtered out)`;
+        body =
+            exitCode === 0
+                ? `(no diagnostics for the requested paths; the ${check} passed, and ${linesLeftOut(dropped)})`
+                : `(no diagnostics for the requested paths, but the ${check} failed: ${linesLeftOut(dropped)} — omit \`paths\` to see them)`;
     } else {
-        body = `(no diagnostics — the ${check} command reported nothing)`;
+        body =
+            exitCode === 0
+                ? `(no diagnostics — the ${check} passed)`
+                : `(no diagnostics, but the ${check} command exited ${exitCode} without saying why)`;
     }
 
     const pathsAttr = paths && paths.length > 0 ? ` paths="${attr(paths.join(", "))}"` : "";

@@ -66,6 +66,25 @@ describe("parseDuckDuckGoHtml", () => {
         });
     });
 
+    test("each result carries the description DuckDuckGo links to the same page", () => {
+        const href = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fbun.com%2Fblog%2Fbun%2Dv1.3&amp;rut=x";
+        const html =
+            `<a rel="nofollow" class="result__a" href="${href}">Bun 1.3 | Bun Blog</a>` +
+            `<a class="result__snippet" href="${href}"><b>Bun</b> 1.3 adds   a SQL API &amp; Redis.</a>` +
+            `<a rel="nofollow" class="result__a" href="https://example.com/x">No description</a>`;
+        expect(parseDuckDuckGoHtml(html, { limit: 10 })).toEqual({
+            ok: true,
+            results: [
+                {
+                    title: "Bun 1.3 | Bun Blog",
+                    url: "https://bun.com/blog/bun-v1.3",
+                    snippet: "Bun 1.3 adds a SQL API & Redis.",
+                },
+                { title: "No description", url: "https://example.com/x" },
+            ],
+        });
+    });
+
     test("allowed domains narrow the results", async () => {
         const out = parseDuckDuckGoHtml(await fixture("ddg-results.html"), {
             limit: 10,

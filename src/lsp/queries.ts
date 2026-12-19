@@ -132,6 +132,35 @@ export const definitionAt = (
         ),
     );
 
+// A language server builds its project asynchronously after the first didOpen.
+// Until then tsserver serves a single-file project for the open document, so
+// workspace/symbol answers empty or from that file alone, and references finds
+// the declaration but none of the files that import it — every cold answer
+// looks like a real one. Ready means a symbol resolves in a file other than
+// the open one, which only the full project can answer. A one-file project
+// waits out the deadline; that is the price of not trusting a cold answer.
+export const PROJECT_READY_TIMEOUT_MS = 5000;
+const READY_POLL_MS = 200;
+const READINESS_QUERY = "a";
+
+export const waitForProject = async (
+    client: LspClient,
+    openPath: string,
+    deadline: number,
+): Promise<void> => {
+    const open = pathToFileURL(openPath).href;
+    for (;;) {
+        try {
+            const probe = await workspaceSymbols(client, READINESS_QUERY);
+            if (probe.some((symbol) => symbol.location.uri !== open)) return;
+        } catch {
+            // Still building: a cold tsserver throws rather than answering empty.
+        }
+        if (Date.now() >= deadline) return;
+        await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
+    }
+};
+
 export const referencesAt = (
     client: LspClient,
     path: string,
@@ -139,14 +168,15 @@ export const referencesAt = (
     position: LspPosition,
     includeDeclaration: boolean,
 ): Promise<readonly LspLocation[]> =>
-    withDocument(client, path, languageId, async () =>
-        normalizeLocations(
+    withDocument(client, path, languageId, async () => {
+        await waitForProject(client, path, Date.now() + PROJECT_READY_TIMEOUT_MS);
+        return normalizeLocations(
             await client.request("textDocument/references", {
                 ...textDocumentParams(path, position),
                 context: { includeDeclaration },
             }),
-        ),
-    );
+        );
+    });
 
 export const workspaceSymbols = async (
     client: LspClient,

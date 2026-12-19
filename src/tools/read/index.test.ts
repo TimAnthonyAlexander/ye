@@ -218,7 +218,8 @@ describe("ReadTool", () => {
         const r = await ReadTool.execute({ path }, ctx);
         expect(r.ok).toBe(false);
         if (!r.ok) {
-            expect(r.error).toContain("lines 1-2000 are 295 KB, over Read's 195 KB limit");
+            // Measured with the line numbers, as the limit is.
+            expect(r.error).toContain("lines 1-2000 are 304 KB, over Read's 195 KB limit");
             expect(r.error).toContain("offset and limit");
         }
         expect(ctx.turnState.readFiles.has(path)).toBe(false);

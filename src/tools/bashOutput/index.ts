@@ -1,6 +1,6 @@
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
-import { formatBashResult, getBackgroundManager } from "../bash/background.ts";
+import { formatBashResult, getBackgroundManager, ranForMs } from "../bash/background.ts";
 
 interface BashOutputArgs {
     readonly bash_id: string;
@@ -16,7 +16,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         return { ok: false, error: `no background task with id "${v.value.bash_id}"` };
     }
 
-    const durationMs = Date.now() - task.startedAt;
+    const durationMs = ranForMs(task);
 
     if (task.status === "running") {
         // Nothing captured yet means this peek was a completion check, not a

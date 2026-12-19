@@ -187,6 +187,49 @@ export const lineColOf = (source: string, offset: number): string => {
 const HINT_LINES = 12;
 const HINT_LINE_CHARS = 200;
 const MIN_APPLIED_CHARS = 20;
+const MAX_SIMILARITY_LINES = 5000;
+
+const numbered = (lines: readonly string[], from: number, to: number): string[] =>
+    lines.slice(from, to).map((line, i) => {
+        const text = line.length > HINT_LINE_CHARS ? `${line.slice(0, HINT_LINE_CHARS)}…` : line;
+        return `${from + i + 1}\t${text}`;
+    });
+
+const wordsOf = (text: string): string[] =>
+    normalize(text).match(/[\p{L}\p{N}_$]+|[^\s\p{L}\p{N}_$]/gu) ?? [];
+
+// Share of old_string's words (as a multiset) found in the candidate.
+const overlap = (want: readonly string[], have: readonly string[]): number => {
+    const pool = new Map<string, number>();
+    for (const w of have) pool.set(w, (pool.get(w) ?? 0) + 1);
+    let hits = 0;
+    for (const w of want) {
+        const n = pool.get(w) ?? 0;
+        if (n > 0) {
+            hits += 1;
+            pool.set(w, n - 1);
+        }
+    }
+    return want.length === 0 ? 0 : hits / want.length;
+};
+
+// No line of old_string matches a file line exactly, as when one word in a
+// single line differs. The window of as many lines that shares most of its
+// words is shown when it shares at least two thirds of them.
+const similarLines = (lines: readonly string[], search: readonly string[]): string | null => {
+    if (lines.length > MAX_SIMILARITY_LINES) return null;
+    const span = Math.min(search.length, HINT_LINES);
+    const want = wordsOf(search.join("\n"));
+    if (want.length < 3) return null;
+    let best = -1;
+    let score = 0;
+    for (let i = 0; i + span <= lines.length; i++) {
+        const s = overlap(want, wordsOf(lines.slice(i, i + span).join("\n")));
+        if (s > score) [best, score] = [i, s];
+    }
+    if (best < 0 || score < 2 / 3) return null;
+    return ["The closest lines in the file:", ...numbered(lines, best, best + span)].join("\n");
+};
 
 // What to show for an old_string that matched nothing, so the next attempt can
 // succeed without a re-Read: new_string is already there (the edit was applied
@@ -231,7 +274,7 @@ export const missHint = (source: string, oldString: string, newString: string): 
     for (const [s, c] of votes) {
         if (c > count) [start, count] = [s, c];
     }
-    if (count === 0 || count * 2 < wanted) return null;
+    if (count === 0 || count * 2 < wanted) return similarLines(lines, search);
 
     const matched = search.flatMap((line, offset) => {
         const k = key(line);
@@ -240,9 +283,5 @@ export const missHint = (source: string, oldString: string, newString: string): 
     });
     const from = matched[0]!;
     const to = Math.min(matched[matched.length - 1]! + 1, from + HINT_LINES);
-    const shown = lines.slice(from, to).map((line, i) => {
-        const text = line.length > HINT_LINE_CHARS ? `${line.slice(0, HINT_LINE_CHARS)}…` : line;
-        return `${from + i + 1}\t${text}`;
-    });
-    return ["The closest lines in the file:", ...shown].join("\n");
+    return ["The closest lines in the file:", ...numbered(lines, from, to)].join("\n");
 };

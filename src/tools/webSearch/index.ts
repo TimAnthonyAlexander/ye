@@ -97,7 +97,9 @@ const fallbackSearch = async (
         const outcome = await attempt.run();
         if (outcome.ok) {
             ctx.emitProgress?.([`got ${outcome.results.length} results from ${attempt.label}`]);
-            const lines = outcome.results.map((r) => `- [${r.title}](${r.url})`);
+            const lines = outcome.results.map((r) =>
+                r.snippet ? `- [${r.title}](${r.url})\n  ${r.snippet}` : `- [${r.title}](${r.url})`,
+            );
             return { ok: true, value: [`results from ${attempt.label}`, ...lines].join("\n") };
         }
         failures.push(`${attempt.label}: ${outcome.error}`);
@@ -200,7 +202,7 @@ const execute = async (
 export const makeWebSearchTool = (deps: FallbackDeps): Tool => ({
     name: "WebSearch",
     description:
-        "Search the web. Returns a markdown list of `- [title](url)`; Brave/DuckDuckGo results are headed by a `results from <engine>` line. " +
+        "Search the web. Returns a markdown list of `- [title](url)`, each with a one-line description under it where the engine gives one; Brave/DuckDuckGo results are headed by a `results from <engine>` line. " +
         "After answering with search results you MUST include a `Sources:` section with each cited URL as a markdown link. " +
         "\n\n" +
         "Engines: `auto` (default) uses the provider's built-in search if available; `openrouter` forces OpenRouter's server-side search (Exa/Parallel/native, with cited URLs); `fallback` forces Brave→DuckDuckGo (through a headless browser when one is installed). " +

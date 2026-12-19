@@ -11,6 +11,7 @@ import {
 } from "../../subagents/index.ts";
 import { getBackgroundSubagentManager } from "../../subagents/background.ts";
 import { formatChildLine } from "../../subagents/formatLine.ts";
+import { prettyPath } from "../../ui/path.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 
@@ -20,12 +21,6 @@ interface TaskArgs {
     readonly thoroughness?: ExploreThoroughness;
     readonly max_turns?: number;
     readonly run_in_background?: boolean;
-}
-
-interface TaskResultValue {
-    readonly summary: string;
-    readonly transcriptPath: string;
-    readonly turnCount: number;
 }
 
 const isThoroughness = (v: unknown): v is ExploreThoroughness =>
@@ -94,10 +89,7 @@ const buildSchema = (kinds: readonly string[] | null): object => ({
     },
 });
 
-const execute = async (
-    rawArgs: unknown,
-    ctx: ToolContext,
-): Promise<ToolResult<TaskResultValue>> => {
+const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
     const v = validateArgs<TaskArgs>(rawArgs, buildSchema(null));
     if (!v.ok) return v;
 
@@ -180,17 +172,13 @@ const execute = async (
         // second instead of ending its turn.
         return {
             ok: true,
-            value: {
-                summary:
-                    `Background subagent started: ${id}\nKind: ${kind}\nPrompt: ${prompt}\n` +
-                    `${id} is now running on its own. There is nothing to check and nothing to wait for in this turn: ` +
-                    `its summary is delivered to you automatically in a <system-note> the moment it finishes, even if you have ended your turn and gone idle. ` +
-                    `If you have no other work to do right now, END YOUR TURN — you will be woken. ` +
-                    `Do NOT call TaskOutput on ${id}; while it runs TaskOutput returns an error and no information. ` +
-                    `KillAgent stops it if you no longer want its result.`,
-                transcriptPath: "",
-                turnCount: 0,
-            },
+            value:
+                `Background subagent started: ${id}\nKind: ${kind}\nPrompt: ${prompt}\n` +
+                `${id} is now running on its own. There is nothing to check and nothing to wait for in this turn: ` +
+                `its summary is delivered to you automatically in a <system-note> the moment it finishes, even if you have ended your turn and gone idle. ` +
+                `If you have no other work to do right now, END YOUR TURN — you will be woken. ` +
+                `Do NOT call TaskOutput on ${id}; while it runs TaskOutput returns an error and no information. ` +
+                `KillAgent stops it if you no longer want its result.`,
         };
     }
 
@@ -214,13 +202,14 @@ const execute = async (
             signal: ctx.signal,
             onChildEvent,
         });
+        // Plain text, like every file tool's result. As a JSON object the
+        // summary arrived with its line breaks escaped as \n.
+        const transcript = result.transcriptPath
+            ? ` transcript="${prettyPath(result.transcriptPath, ctx.cwd)}"`
+            : "";
         return {
             ok: true,
-            value: {
-                summary: result.summary,
-                transcriptPath: result.transcriptPath,
-                turnCount: result.turnCount,
-            },
+            value: `<task kind="${kind}" turns="${result.turnCount}"${transcript}>\n${result.summary}\n</task>`,
         };
     } catch (e) {
         if (e instanceof SubagentError) {

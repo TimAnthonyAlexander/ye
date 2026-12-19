@@ -51,7 +51,16 @@ export interface BackgroundTask {
     timedOut: boolean;
     delivered: boolean;
     readonly startedAt: number;
+    // When it exited, timed out or was killed; null while it runs.
+    endedAt: number | null;
 }
+
+// How long it ran, or has been running. Measured to delivery instead, a
+// `sleep 8` read back as 11.7s: the notice is drained at the next turn's start.
+export const ranForMs = (task: {
+    readonly startedAt: number;
+    readonly endedAt: number | null;
+}): number => (task.endedAt ?? Date.now()) - task.startedAt;
 
 class BackgroundTaskManager {
     private readonly tasks = new Map<string, BackgroundTask>();
@@ -84,6 +93,7 @@ class BackgroundTaskManager {
             timedOut: false,
             delivered: false,
             startedAt: Date.now(),
+            endedAt: null,
         };
         this.tasks.set(id, task);
 
@@ -129,6 +139,7 @@ class BackgroundTaskManager {
             if (task.status !== "running") return;
             task.exitCode = exitCode;
             task.status = exitCode === 0 ? "completed" : "failed";
+            task.endedAt = Date.now();
         })();
 
         if (timeoutMs > 0) {
@@ -139,6 +150,7 @@ class BackgroundTaskManager {
                 task.status = "failed";
                 task.exitCode = null;
                 task.timedOut = true;
+                task.endedAt = Date.now();
                 markers.stdout += "\n[background task timed out]";
                 markers.stderr += `\ncommand timed out after ${timeoutMs}ms`;
                 render();
@@ -163,6 +175,7 @@ class BackgroundTaskManager {
         if (!task || task.status !== "running") return false;
         task.status = "killed";
         task.exitCode = null;
+        task.endedAt = Date.now();
         this.stopProcess(id);
         return true;
     }

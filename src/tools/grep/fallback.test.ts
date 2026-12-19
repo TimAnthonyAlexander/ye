@@ -7,6 +7,10 @@ import { grepFallback } from "./fallback.ts";
 let workDir: string;
 const signal = new AbortController().signal;
 
+// The scanner prints absolute paths, as rg does with an absolute root; the tool
+// rewrites them. Tests compare the part under the root.
+const rel = (out: string): string => out.replaceAll(`${workDir}/`, "");
+
 beforeEach(async () => {
     workDir = await mkdtemp(join(tmpdir(), "ye-grep-fb-"));
 });
@@ -25,7 +29,7 @@ describe("grepFallback", () => {
             mode: "content",
             signal,
         });
-        expect(out).toBe("a.ts:2:needle here");
+        expect(out).toBe(`${join(workDir, "a.ts")}:2:needle here`);
     });
 
     test("F1b case_insensitive matches, multiline refuses instead of missing", async () => {
@@ -45,7 +49,7 @@ describe("grepFallback", () => {
             case_insensitive: true,
             signal,
         });
-        expect(insensitive).toBe("a.ts:1:NEEDLE here");
+        expect(rel(insensitive)).toBe("a.ts:1:NEEDLE here");
 
         await expect(
             grepFallback({
@@ -79,13 +83,20 @@ describe("grepFallback", () => {
             mode: "files_with_matches",
             signal,
         });
-        expect(out.split("\n").sort()).toEqual(["a.ts", "b.ts"]);
+        expect(rel(out).split("\n").sort()).toEqual(["a.ts", "b.ts"]);
     });
 
     test("F4 count mode reports per-file match counts", async () => {
         await writeFile(join(workDir, "a.ts"), "x\nx\nx\n", "utf8");
         const out = await grepFallback({ pattern: "x", root: workDir, mode: "count", signal });
-        expect(out).toBe("a.ts:3");
+        expect(rel(out)).toBe("a.ts:3");
+        const single = await grepFallback({
+            pattern: "x",
+            root: join(workDir, "a.ts"),
+            mode: "count",
+            signal,
+        });
+        expect(single).toBe("3");
     });
 
     test("F5 type filter restricts by extension", async () => {
@@ -98,7 +109,7 @@ describe("grepFallback", () => {
             type: "py",
             signal,
         });
-        expect(out).toBe("a.py");
+        expect(rel(out)).toBe("a.py");
     });
 
     test("F6 glob filter restricts by bare pattern anywhere in tree", async () => {
@@ -112,7 +123,7 @@ describe("grepFallback", () => {
             glob: "*.md",
             signal,
         });
-        expect(out).toBe(join("sub", "deep.md"));
+        expect(rel(out)).toBe(join("sub", "deep.md"));
     });
 
     test("F7 skips node_modules", async () => {
@@ -125,7 +136,7 @@ describe("grepFallback", () => {
             mode: "files_with_matches",
             signal,
         });
-        expect(out).toBe("src.ts");
+        expect(rel(out)).toBe("src.ts");
     });
 
     test("F8 single-file root omits the path prefix", async () => {

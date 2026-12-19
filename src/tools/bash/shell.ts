@@ -55,6 +55,7 @@ const createSnapshot = async (shell: UserShell): Promise<string | null> => {
             rmSync(partial, { force: true });
             return null;
         }
+        await Bun.write(partial, agentSafeAliases(await Bun.file(partial).text()));
         renameSync(partial, file);
         return file;
     } catch {
@@ -62,6 +63,47 @@ const createSnapshot = async (shell: UserShell): Promise<string | null> => {
         return null;
     }
 };
+
+// Prefixes an alias may put before the command it re-runs.
+const PREFIXES: ReadonlySet<string> = new Set([
+    "sudo",
+    "command",
+    "noglob",
+    "nocorrect",
+    "builtin",
+]);
+
+const unquote = (value: string): string | null => {
+    if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+        return value.slice(1, -1).replaceAll(`'\\''`, "'");
+    }
+    if (value.startsWith("$'") || value.startsWith('"')) return null;
+    return value;
+};
+
+// An alias is the user's typing shortcut, and some of them change what a
+// standard command does: with `awk='awk -F'`, `sed='sed -r'`, `wc='wc -l'` or
+// `sort='sort -h'` every command the model writes from the documented
+// behaviour breaks, silently. So an alias that runs its own name again with
+// flags added (or under sudo) is left out of the model's shell. One that points
+// a name at another program (`cat=bat`, `vi=nvim`, `gs='git status'`) stays.
+// zsh's global and suffix aliases go too: they rewrite words anywhere in a
+// command line, or run a file by its extension.
+export const agentSafeAliases = (dump: string): string =>
+    dump
+        .split("\n")
+        .filter((line) => {
+            if (/^alias -[gs] /.test(line)) return false;
+            const m = /^alias (?:-- )?([^=\s]+)=(.*)$/.exec(line);
+            if (m === null) return true;
+            const value = unquote(m[2]!);
+            if (value === null) return true;
+            const words = value.trim().split(/\s+/);
+            let first = words[0] ?? "";
+            for (let i = 1; PREFIXES.has(first) && i < words.length; i++) first = words[i]!;
+            return first !== m[1];
+        })
+        .join("\n");
 
 let snapshot: Promise<string | null> | undefined;
 

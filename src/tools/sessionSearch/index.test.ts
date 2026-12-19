@@ -51,12 +51,20 @@ afterAll(async () => {
 describe("SessionSearch", () => {
     test("a query finds the session and the numbered message", async () => {
         const out = await run({ query: "tokenizer unicode" });
-        expect(out).toContain("1 of 2 sessions in this project match");
+        expect(out).toContain(
+            '1 of 2 sessions in this project match "tokenizer unicode" (1 holds every term):',
+        );
         expect(out).toContain(`Parser crash`);
         expect(out).toContain(`session ${A}`);
         expect(out).toContain("this session");
         expect(out).toContain("#21 user 2026-12-19 10:00: the tokenizer drops unicode");
         expect(out).not.toContain("Deploy notes");
+    });
+
+    test("a quoted phrase is not quoted twice, and a common word does not inflate the count", async () => {
+        const out = await run({ query: '"the tokenizer" deploy' });
+        expect(out).toContain('match "the tokenizer" deploy (0 hold every term)');
+        expect(out).not.toContain('""');
     });
 
     test("no match says how many were searched", async () => {

@@ -7,6 +7,7 @@ import {
     snippet,
     type IndexedSession,
     type SearchMessage,
+    type SessionHit,
 } from "../../storage/sessionSearch.ts";
 import { prettyPath } from "../../ui/path.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
@@ -35,6 +36,22 @@ const MIN_ID_PREFIX = 6;
 const clamp = (n: number | undefined, fallback: number, max: number): number =>
     Math.max(1, Math.min(max, n ?? fallback));
 
+// A query may hold "quoted phrases" of its own; wrapping it again read as
+// `""tool feedback""`.
+const quoted = (query: string | undefined): string => {
+    const q = (query ?? "").trim();
+    return q.includes('"') ? q : `"${q}"`;
+};
+
+// With several terms, a session holding just one common word ("Read") counts
+// as a match, so the plain count said 242 of 378 and meant nothing. Say how
+// many hold every term.
+const allTermsNote = (results: readonly SessionHit[], termCount: number): string => {
+    if (termCount < 2) return "";
+    const all = results.filter((r) => r.coversAll).length;
+    return ` (${all} ${all === 1 ? "holds" : "hold"} every term)`;
+};
+
 const day = (ts: string): string => ts.slice(0, 16).replace("T", " ");
 const dayOf = (ms: number): string => day(new Date(ms).toISOString());
 
@@ -47,7 +64,7 @@ const label = (
         s.title ?? "(untitled)",
         dayOf(s.modifiedAt),
         `session ${s.sessionId}`,
-        `${s.messages.length} messages`,
+        `${s.messages.length} ${s.messages.length === 1 ? "message" : "messages"}`,
     ];
     if (s.sessionId === ctx.sessionId) parts.push("this session");
     if (s.projectId !== ctx.projectId) {
@@ -155,7 +172,10 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         const hit = searchSessions([s], terms)[0];
         const hits = hit?.hits ?? [];
         if (hits.length === 0)
-            return { ok: true, value: `No message in session ${s.sessionId} matches "${query}".` };
+            return {
+                ok: true,
+                value: `No message in session ${s.sessionId} matches ${quoted(query)}.`,
+            };
         const lines = hits
             .slice(0, HITS_IN_ONE_SESSION)
             .sort((a, b) => a.index - b.index)
@@ -165,7 +185,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
             );
         return {
             ok: true,
-            value: `${hits.length} messages in session ${s.sessionId} match "${query}"${hits.length > HITS_IN_ONE_SESSION ? ` (best ${HITS_IN_ONE_SESSION} shown)` : ""}:\n${lines.join("\n")}\n\nRead one with session_id and message.`,
+            value: `${hits.length} ${hits.length === 1 ? "message" : "messages"} in session ${s.sessionId} ${hits.length === 1 ? "matches" : "match"} ${quoted(query)}${hits.length > HITS_IN_ONE_SESSION ? ` (best ${HITS_IN_ONE_SESSION} shown)` : ""}:\n${lines.join("\n")}\n\nRead one with session_id and message.`,
         };
     }
 
@@ -190,7 +210,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     if (results.length === 0) {
         return {
             ok: true,
-            value: `No session in ${scope} matches "${query}" (${sessions.length} searched).${all_projects ? "" : " Set all_projects to search every project."}`,
+            value: `No session in ${scope} matches ${quoted(query)} (${sessions.length} searched).${all_projects ? "" : " Set all_projects to search every project."}`,
         };
     }
     const best = clamp(limit, DEFAULT_SESSIONS, MAX_SESSIONS);
@@ -211,7 +231,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     });
     return {
         ok: true,
-        value: `${results.length} of ${sessions.length} sessions in ${scope} match "${query}"${results.length > best ? `, best ${best} shown` : ""}:\n\n${blocks.join("\n\n")}\n\nRead a session with session_id (and message to read around a match).`,
+        value: `${results.length} of ${sessions.length} sessions in ${scope} match ${quoted(query)}${allTermsNote(results, terms.length)}${results.length > best ? `, best ${best} shown` : ""}:\n\n${blocks.join("\n\n")}\n\nRead a session with session_id (and message to read around a match).`,
     };
 };
 

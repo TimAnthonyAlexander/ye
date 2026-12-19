@@ -64,12 +64,28 @@ const firstDivergence = (a: string, b: string): number => {
 // representation makes backslashes (`\\`), tabs (`\t`), and other control
 // chars countable byte-for-byte, which the model's display layer otherwise
 // collapses (`\\` → `\`) and can't reliably reason about.
+// Where escaping goes wrong: a doubled backslash, a quote style, a tab for
+// spaces, an invisible character.
+const ESCAPING_CHAR = /[\\"'`\t \u00a0\u2018-\u201f]/;
+
+// A shared start of 13 chars (`export const `) says nothing about where the
+// text went. The window is shown when the shared part is most of old_string,
+// or the difference is the kind of character escaping gets wrong.
+const isNearMiss = (old_string: string, fileRegion: string, d: number): boolean =>
+    d * 2 >= old_string.length ||
+    ESCAPING_CHAR.test(old_string[d] ?? "") ||
+    ESCAPING_CHAR.test(fileRegion[d] ?? "");
+
+const NOTHING_CLOSE =
+    "Nothing in the file is close to old_string; it may not be in this file at all. Grep for a distinctive part of it, or Read the file again.";
+
 const buildMismatchDetail = (original: string, old_string: string): string | null => {
     const m = longestPrefixInText(original, old_string);
-    if (!m) return null;
+    if (!m) return NOTHING_CLOSE;
     const fileRegion = original.slice(m.idx, m.idx + old_string.length);
     const d = firstDivergence(old_string, fileRegion);
     if (d === 0) return null;
+    if (!isNearMiss(old_string, fileRegion, d)) return NOTHING_CLOSE;
     const start = Math.max(0, d - DIVERGENCE_WINDOW);
     const yourEnd = Math.min(old_string.length, d + DIVERGENCE_WINDOW);
     const fileEnd = Math.min(fileRegion.length, d + DIVERGENCE_WINDOW);
@@ -227,10 +243,12 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const { tier, matches, replacementFor } = findMatches(original, old_string, new_string);
     const total = matches.length;
     if (total === 0) {
-        const hints = [
-            missHint(original, old_string, new_string),
-            buildMismatchDetail(original, old_string),
-        ].filter((h): h is string => h !== null);
+        const lines = missHint(original, old_string, new_string);
+        // The closest lines answer it already; "nothing is close" would contradict them.
+        const detail = buildMismatchDetail(original, old_string);
+        const hints = [lines, lines !== null && detail === NOTHING_CLOSE ? null : detail].filter(
+            (h): h is string => h !== null,
+        );
         return {
             ok: false,
             error: [

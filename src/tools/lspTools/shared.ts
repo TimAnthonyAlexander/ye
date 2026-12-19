@@ -64,8 +64,12 @@ export const toDisplay = (location: LspLocation, cwd: string): string => {
     return `${displayPath(path, cwd)}:${location.start.line + 1}:${location.start.character + 1}`;
 };
 
+// Numeric, so `turn.ts:7` comes before `turn.ts:407`.
+export const byLocation = (a: string, b: string): number =>
+    a.localeCompare(b, "en", { numeric: true });
+
 export const sortedUnique = (lines: readonly string[]): readonly string[] =>
-    [...new Set(lines)].sort((a, b) => a.localeCompare(b));
+    [...new Set(lines)].sort(byLocation);
 
 export const toLspPosition = (line: number, column: number): LspPosition => ({
     line: line - 1,

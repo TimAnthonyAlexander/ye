@@ -6,6 +6,7 @@ import {
     destroyBackgroundManager,
     formatBackgroundNotice,
     getBackgroundManager,
+    ranForMs,
     type BackgroundTask,
 } from "./background.ts";
 import { resolveTimeoutMs } from "./index.ts";
@@ -172,7 +173,15 @@ describe("formatBackgroundNotice", () => {
         timedOut: false,
         delivered: false,
         startedAt: 0,
+        endedAt: 1500,
         ...over,
+    });
+
+    test("ranForMs is the time to exit, not to delivery", () => {
+        expect(ranForMs(task({ startedAt: 1000, endedAt: 9000 }))).toBe(8000);
+        expect(
+            ranForMs(task({ startedAt: Date.now() - 50, endedAt: null })),
+        ).toBeGreaterThanOrEqual(50);
     });
 
     test("a completed task reports its real exit code", () => {

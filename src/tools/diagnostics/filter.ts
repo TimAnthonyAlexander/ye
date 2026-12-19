@@ -14,6 +14,26 @@ export const pathNeedles = (paths: readonly string[], cwd: string): readonly str
     return needles;
 };
 
+// What a package manager prints around a script: bun's `$ tsc --noEmit` and
+// `error: script "x" exited with code 2`, npm's and pnpm's `> pkg@1.0 lint` and
+// `> eslint .`, yarn's `yarn run v1.22` and `Done in 3.1s.`. None of it is a
+// diagnostic, and counted as one it reported a clean check as having output
+// about other files.
+const RUNNER_NOISE = [
+    /^\$ /,
+    /^error: script ".*" exited with code \d+$/,
+    /^> /,
+    /^yarn run v[\d.]+$/,
+    /^Done in [\d.]+m?s\.$/,
+];
+
+export const stripRunnerNoise = (output: string): string =>
+    output
+        .split("\n")
+        .filter((l) => !RUNNER_NOISE.some((re) => re.test(l)))
+        .join("\n")
+        .trim();
+
 // Indented lines (code frames, eslint's per-file message blocks) name no path
 // of their own, so they inherit the keep/drop decision of the line above them.
 export const filterByPaths = (output: string, needles: readonly string[]): string => {

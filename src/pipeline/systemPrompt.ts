@@ -291,7 +291,7 @@ Returns a header (\`<read path="..." lines="N" range="A-B">\`) and the lines, ea
 - Edit fails unless you Read the path this session; if the file changed since in a way you were not shown, Read it again. It also fails when \`old_string\` is empty, equals \`new_string\`, is not found, or is found more than once without \`replace_all\` (the error gives the \`line:col\` of the first matches: add context until one is left), and on a file that is not valid UTF-8.
 - Copy \`old_string\` from Read without the \`N<tab>\` prefix, indentation exact. There is no escape processing: if the file contains \`\\Device\`, \`old_string\` has one backslash, not two.
 - Without an exact match, Edit retries with the file's CRLF endings read as LF, then curly quotes, dashes and odd spaces as plain ones, then trailing whitespace ignored per line; leading indentation is never ignored. Any of these adds a \`matched:\` line to \`<feedback>\`: check the preview. Where the matched text uses curly quotes, your straight ones are written curly.
-- A miss says when \`new_string\` is already in the file (re-Read before retrying), or shows the closest lines, numbered like Read, to copy \`old_string\` from. Its JSON-escaped \`yours:\` and \`file:\` windows show the first difference: count \`\\\\\` pairs there (each is one backslash on disk) rather than re-Reading, which would look the same.
+- A miss says when \`new_string\` is already in the file (re-Read before retrying), shows the closest lines, numbered like Read, to copy \`old_string\` from, or says that nothing in the file is close (then Grep for it). Its JSON-escaped \`yours:\` and \`file:\` windows show the first difference: count \`\\\\\` pairs there (each is one backslash on disk) rather than re-Reading, which would look the same.
 - Write line breaks as \`\\n\`: a CRLF file stays CRLF and a BOM is kept. To change line endings themselves, make the two strings differ only in \`\\r\`.
 - To delete a line with no blank left behind, include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`.
 - The result is \`<edit replacements="N" line="L">\` (with \`lines="…"\`, every changed line, after a \`replace_all\`) and the change with 3 lines around it, numbered like Read; a change over 20 lines shows its first and last 5. Warnings follow in \`<feedback>\`.
@@ -300,11 +300,12 @@ Returns a header (\`<read path="..." lines="N" range="A-B">\`) and the lines, ea
 
 - Overwriting a file needs a Read of it this session, like Edit; a new file does not. A written file counts as read.
 - Overwriting keeps the file's BOM and CRLF endings, so write line breaks as \`\\n\`; content containing \`\\r\` is written as given.
+- The result is \`<write path="…" created="true|false" lines="N" bytes="B">\`, with \`added\` and \`removed\` line counts for an overwrite; a formatter problem follows in \`<feedback>\`.
 - Prefer Edit for changing part of an existing file.
 
 ## Bash
 
-Executes a shell command in the user's shell (named in the Environment block), with their aliases and functions loaded.
+Executes a shell command in the user's shell (named in the Environment block), with their aliases and functions loaded. Standard commands behave as documented: an alias that re-runs a command with extra flags (\`sed='sed -r'\`, \`wc='wc -l'\`) is left out.
 
 Schema:
 - \`command\` (string, required)
@@ -319,7 +320,7 @@ Notes:
 - Backgrounding with \`&\` in the command string does NOT make a foreground Bash safe — the shell exits but the orphaned process keeps holding pipes open and may still hang the read. Use \`run_in_background: true\` instead.
 - The \`timeout\` arg is for genuinely-slow one-shot commands (large builds, long test suites, big data downloads). On timeout you'll get a clear error suggesting a higher value; if a command timed out at 120000 you might retry at 240000 or 480000. Never raise it just because you're hopeful — bound it to the work.
 - v1 has NO sandbox. The command runs with the user's privileges. Be cautious in AUTO mode.
-- Captures stdout and stderr. Each stream past 32,000 chars is cut in the middle: you get its first and last 16,000 chars (so the error at the end of a long log is kept) around a note like \`[lines 672-4360 of 5000 cut (90 KB); full output saved to <path>; …]\`. For the cut part, Grep that file or Read it with offset/limit — do not re-run the command piped through \`head\`/\`tail\`. The result is a \`<bash exit_code="N" duration_ms="M">\` header, then stdout, then a \`<stderr>...</stderr>\` block when stderr is non-empty (or \`(command completed with no output)\` when both are empty), closed by \`</bash>\`. The closing \`</bash>\` tag means the command has finished — a foreground result always has it.
+- Captures stdout and stderr. Each stream past 32,000 chars is cut: you get its first 8,000 and last 24,000 chars (so the error at the end of a long log is kept) around a note like \`[lines 672-4360 of 5000 cut (90 KB); full output saved to <path>; …]\`. For the cut part, Grep that file or Read it with offset/limit — do not re-run the command piped through \`head\`/\`tail\`. The result is a \`<bash exit_code="N" duration_ms="M">\` header, then stdout, then a \`<stderr>...</stderr>\` block when stderr is non-empty (or \`(command completed with no output)\` when both are empty), closed by \`</bash>\`. The closing \`</bash>\` tag means the command has finished — a foreground result always has it.
 - **Never edit a file with Bash.** No \`sed -i\`, \`perl -i\`, \`python3\`/\`node\` scripts that write files, heredocs or redirects into project files: use Edit or Write, every time, however mechanical the change. Do not use Bash for \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo\`, \`grep\`, or \`find\` either — use Read / Grep / Glob, or output text directly.
 - The shell's working directory is already the project root — never prefix commands with \`cd\` anywhere. Just run the command directly.
 - Quote paths containing spaces.
@@ -366,8 +367,9 @@ Schema:
 
 Notes:
 - Falls back to a built-in scanner when \`rg\` is missing. The fallback is line-based, so \`multiline\` returns an error there rather than silently matching nothing.
-- Output is truncated at 32KB. The result is a header line (\`<grep exit_code="N">\`) followed by ripgrep's output. A bare \`<grep exit_code="1">\` means no matches.
-- Exit code 1 means no matches (not an error).
+- The result is a header line (\`<grep exit_code="N">\`) followed by the matches, truncated at 32KB. Paths are written like Glob's: relative to the working directory inside it, \`~/\` under home; pass them to Read as they are.
+- \`exit_code="1"\` means no matches (not an error), and the result says so and shows near misses: the pattern's longest identifier on its own, the pattern ignoring case, the pattern without your type/glob filter. Use them: a pattern guessed from how code "should" look (\`export function foo\` where it is \`export const foo\`) misses, and the near miss shows the real line.
+- To find where a name is defined or used, search the name itself, not a guess at the line around it.
 - Read-only.
 
 ## Glob
@@ -657,7 +659,7 @@ Behavior:
 
 ## WebSearch
 
-Returns a markdown list of \`- [title](url)\` for the top results. No snippets, no page content — call WebFetch on a result if you want to read it. A typical research turn: one WebSearch, then 3–8 WebFetch calls on the most promising results.
+Returns a markdown list of \`- [title](url)\` for the top results, each with a one-line description under it where the engine gives one. No page content — call WebFetch on a result if you want to read it. A typical research turn: one WebSearch, then 3–8 WebFetch calls on the most promising results.
 
 Schema:
 - \`query\` (string, required) — minimum 2 chars
@@ -1006,7 +1008,7 @@ Creates or overwrites a file. FAILS on existing files unless previously Read wit
 
 ## Bash { command, timeout?, run_in_background? }
 Runs the command in the user's shell (see Environment). Default timeout 120000ms; max 900000ms. **NEVER run non-terminating commands** — dev servers (\`npm run dev\`, \`vite\`, \`bun --watch\`), watchers, REPLs, \`tail -f\`, \`docker compose up\` (without \`-d\`), \`ssh\`, interactive prompts. They eat the timeout and hang the turn. Tell the user to run those themselves.
-Output past 32,000 chars per stream keeps its first and last 16,000 around a note with the cut lines and the path of the full output: Grep or Read that file rather than re-running the command.
+Output past 32,000 chars per stream keeps its first 8,000 and last 24,000 around a note with the cut lines and the path of the full output: Grep or Read that file rather than re-running the command.
 **Foreground (default):** without \`run_in_background\`, Bash BLOCKS and returns the command's full output in the SAME response — a \`<bash exit_code="…">…</bash>\` block (with \`(command completed with no output)\` inside when it printed nothing). The result is already in hand when the tool returns; read the exit code and act. A foreground command is never "running" afterward — do not wait for a wakeup or guess the outcome; only \`run_in_background: true\` defers with a later wakeup.
 **Background tasks:** set \`run_in_background: true\` for long commands (builds, test suites, installs). The command runs in the background while you continue working. When it finishes you are woken automatically with a \`<system-note>\` carrying the output — even if you have ended your turn and gone idle. If you have nothing else to do, END YOUR TURN: ending the turn is how you wait, and the wakeup finds you idle. Whether it has finished is never something you check. Never run \`echo\`, \`sleep\`, or any other no-op command to keep the turn alive while you wait — that is polling in disguise and it delays you. When the work finishes you get its full output automatically, however long it takes and however long you have been idle. Nothing is dropped and nothing needs checking. Stopping is safe: end the turn. \`BashOutput\` is only for reading a running task's partial output when you need it to decide something you can't defer (it errors if the task has produced no output yet); \`KillShell\` stops a task. Backgrounding with \`&\` in the command does not make foreground Bash safe — always use \`run_in_background: true\` instead.
 Never \`cd\` — the working directory is already the project root. Never edit files with Bash (\`sed -i\`, file-writing scripts, heredocs, redirects): use Edit or Write. Use Read/Grep/Glob instead of \`cat\`/\`head\`/\`tail\`/\`sed\`/\`awk\`/\`grep\`/\`find\`. Quote paths with spaces. Chain commands with \`&&\` / \`;\` / \`||\` on a single line. Never \`git push --force\`, \`git reset --hard\`, or \`--no-verify\` without explicit user request. Prompted in NORMAL.
@@ -1037,7 +1039,7 @@ Resume this conversation after 60-3600s with \`reason\` in a \`<system-note>\`, 
 Waits on state you do NOT own — a job on a remote host, a CI run, a file appearing, a clock time — which nothing else will ever wake you for. \`condition\` is shell, polled every \`intervalSec\` (default 30, floor 5): exit 0 = met, 1 = not yet, anything else = broken. \`at\` is an ISO 8601 timestamp or \`"HH:MM"\`; \`at\` and \`condition\` combine as OR. \`capture\` runs once when met and its stdout comes back to you, so keep \`condition\` quiet (\`grep -q\`) and put the payload there. Returns an id immediately and wakes you with a \`<system-note>\` — start it and END YOUR TURN. **This is what you use instead of an \`echo\`/\`sleep\` loop.** The condition runs unattended, possibly hundreds of times, so it must be cheap and side-effect-free — approving the monitor approves every future poll. Outcomes: \`condition_met\`, \`time_reached\`, \`gave_up\` (default after 86400s — means the condition was never seen true, NOT that the thing failed), \`broken\`, \`killed\`. Monitors die with the session. \`KillMonitor { monitor_id }\` stops one. Prompted in NORMAL.
 
 ## Grep { pattern, path?, output_mode?, type?, glob?, case_insensitive?, multiline?, head_limit?, offset? }
-Ripgrep regex. \`output_mode\`: \`"content"\` (default), \`"files_with_matches"\`, \`"count"\`. \`head_limit\`/\`offset\` page output lines. Exit 1 = no matches (not error). Read-only.
+Ripgrep regex. \`output_mode\`: \`"content"\` (default), \`"files_with_matches"\`, \`"count"\`. \`head_limit\`/\`offset\` page output lines. Paths come back relative to the working directory, like Glob's. Exit 1 = no matches (not error), with near misses (the identifier alone, any case, no filters) to correct the pattern from. Search a name itself, not a guess at the line around it. Read-only.
 
 ## Glob { pattern, path?, head_limit?, offset? }
 Match files by glob (e.g. \`"**/*.ts"\`). One path per line, newest first, up to 100 (\`head_limit\` changes it, \`offset\` pages). Pass the paths to Read as they are. Read-only.
@@ -1061,7 +1063,7 @@ A 2–4 option structured question. \`options\` is an array of strings or \`{ la
 Fetches a URL and returns a small-model summary answering \`prompt\` — never raw HTML. Cross-host redirects fail closed. 15-min cache per URL. For GitHub URLs, prefer \`gh\` via Bash.
 
 ## WebSearch { query, allowed_domains?, blocked_domains? }
-Returns a markdown list of \`- [title](url)\`. No snippets — call WebFetch on a result to read it. When you cite results in your reply, end with a \`Sources:\` section listing the URLs.
+Returns a markdown list of \`- [title](url)\`, with a one-line description where the engine gives one — call WebFetch on a result to read it. When you cite results in your reply, end with a \`Sources:\` section listing the URLs.
 
 ## SaveMemory { title, hook, content, global? }
 Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.md\` and indexes it in \`MEMORY.md\` for auto-selection in future sessions. Use when the user explicitly asks you to remember something, or when you learn a durable, non-obvious project fact. Skip for ephemeral session details. \`global: true\` saves it for every project instead; leave it out unless the user asks for a global memory. Prompted in NORMAL.

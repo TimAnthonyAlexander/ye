@@ -12,14 +12,26 @@ interface WriteArgs {
     readonly content: string;
 }
 
-interface WriteValue {
+const attr = (value: string): string => value.replaceAll('"', "&quot;");
+
+// A header like Edit's `<edit …>`. `added` and `removed`, absent for a new
+// file, are what the transcript's `+N −M` shows.
+const writeResult = (fields: {
+    readonly path: string;
+    readonly created: boolean;
+    readonly lines: number;
     readonly bytes: number;
-    // Line counts against the file this Write replaced; absent for a new file.
-    // They are what the transcript's `+N −M` header shows.
     readonly added?: number;
     readonly removed?: number;
-    readonly note?: string;
-}
+    readonly note: string | null;
+}): string => {
+    const counts =
+        fields.added === undefined
+            ? ""
+            : ` added="${fields.added}" removed="${fields.removed ?? 0}"`;
+    const header = `<write path="${attr(fields.path)}" created="${fields.created}" lines="${fields.lines}" bytes="${fields.bytes}"${counts}>`;
+    return fields.note === null ? header : `${header}\n<feedback>\n- ${fields.note}\n</feedback>`;
+};
 
 const BOM = "\uFEFF";
 
@@ -34,7 +46,7 @@ const keepLineEndings = (original: string, content: string): string => {
     return crlf > lf ? content.replaceAll("\n", "\r\n") : content;
 };
 
-const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<WriteValue>> => {
+const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
     const v = validateArgs<WriteArgs>(rawArgs, WriteTool.schema);
     if (!v.ok) return v;
     const path = toAbsolutePath(v.value.path, ctx.cwd);
@@ -79,7 +91,18 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
     const written = formatted ?? content;
     const bytes = Buffer.byteLength(written, "utf8");
     const counts = original === null ? {} : countLineChanges(original, written);
-    return { ok: true, value: { bytes, ...counts, ...(note === null ? {} : { note }) } };
+    const lines = written.length === 0 ? 0 : written.replace(/\n$/, "").split("\n").length;
+    return {
+        ok: true,
+        value: writeResult({
+            path: prettyPath(path, ctx.cwd),
+            created: !fileExists,
+            lines,
+            bytes,
+            ...counts,
+            note,
+        }),
+    };
 };
 
 export const WriteTool: Tool = {
