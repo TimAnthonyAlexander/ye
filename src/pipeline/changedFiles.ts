@@ -1,8 +1,19 @@
 import { stat } from "node:fs/promises";
+import { sep } from "node:path";
 import { lineOps, type LineOp } from "../diff/lineOps.ts";
+import { HISTORY_FILE, PROJECTS_DIR, USAGE_FILE } from "../storage/paths.ts";
 import { hashContent, recordFile } from "../tools/fs.ts";
 import type { TurnState } from "../tools/types.ts";
 import { prettyPath } from "../ui/path.ts";
+
+// Files Ye appends to on every turn: its session transcripts, the prompt
+// history and the usage log. A change to one is never news to the model, and
+// reading one to look something up would otherwise cost a note the next turn.
+export const appendedByYe = (path: string): boolean =>
+    path === HISTORY_FILE ||
+    path === USAGE_FILE ||
+    (path.startsWith(`${PROJECTS_DIR}${sep}`) &&
+        path.slice(PROJECTS_DIR.length + 1).split(sep)[1] === "sessions");
 
 const CONTEXT_LINES = 2;
 // Past this a diff is not worth reading over the file itself.
@@ -55,6 +66,7 @@ export const changedFilesNote = async (
     const sections: string[] = [];
     let diffShown = false;
     for (const [path, entry] of turnState.readFiles) {
+        if (appendedByYe(path)) continue;
         const display = prettyPath(path, projectRoot);
         const s = await stat(path).catch(() => null);
         if (s === null || !s.isFile()) {

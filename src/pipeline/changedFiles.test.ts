@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { HISTORY_FILE, PROJECTS_DIR, USAGE_FILE } from "../storage/paths.ts";
 import { hashContent, recordFile } from "../tools/fs.ts";
 import type { TurnState } from "../tools/types.ts";
-import { changedFilesNote, diffSnippet } from "./changedFiles.ts";
+import { appendedByYe, changedFilesNote, diffSnippet } from "./changedFiles.ts";
 
 let dir: string;
 let turnState: TurnState;
@@ -102,6 +103,31 @@ describe("changedFilesNote", () => {
         const note = await changedFilesNote(turnState, dir);
         expect(note).toContain("too much to show here. Read it again before editing it.");
         expect(turnState.readFiles.has(path)).toBe(false);
+    });
+
+    test("Ye's own transcripts and logs are never reported", async () => {
+        const project = join(PROJECTS_DIR, `changed-test-${crypto.randomUUID()}`);
+        const transcript = join(project, "sessions", "s.jsonl");
+        const memory = join(project, "memory", "note.md");
+        try {
+            await mkdir(join(project, "sessions"), { recursive: true });
+            await mkdir(join(project, "memory"), { recursive: true });
+            for (const path of [transcript, memory]) {
+                await writeFile(path, "one\n");
+                await recordFile(turnState, path, "one\n");
+                await writeFile(path, "one\ntwo\n");
+            }
+            const note = await changedFilesNote(turnState, dir);
+            expect(note).not.toContain("s.jsonl");
+            expect(note).toContain("note.md changed on disk");
+        } finally {
+            await rm(project, { recursive: true, force: true });
+        }
+        expect(appendedByYe(HISTORY_FILE)).toBe(true);
+        expect(appendedByYe(USAGE_FILE)).toBe(true);
+        const sidechain = join(PROJECTS_DIR, "x", "sessions", "p", "sidechains", "a.jsonl");
+        expect(appendedByYe(sidechain)).toBe(true);
+        expect(appendedByYe(join(PROJECTS_DIR, "x", "memory", "sessions.md"))).toBe(false);
     });
 
     test("a file tracked by hash alone says it changed without a diff", async () => {
