@@ -7,6 +7,7 @@ import { peekMonitorManager } from "../../monitors/index.ts";
 import { peekBackgroundManager } from "../bash/background.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { hashContent } from "../fs.ts";
+import { notFoundMessage } from "../pathHints.ts";
 import { toAbsolutePath } from "../paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
@@ -33,6 +34,11 @@ const isBinary = (text: string): boolean => {
     }
     return replacements / text.length > BINARY_REPLACEMENT_RATIO;
 };
+
+// The empty string after a final newline is not a line, so offset -50 means
+// the last 50 lines of text.
+const lineCount = (lines: readonly string[]): number =>
+    lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
 
 // Nested notes are injected at most once per session, keyed by session id
 // because subagents read files under their own.
@@ -114,10 +120,7 @@ const execute = async (
     const file = Bun.file(path);
     if (!(await file.exists())) {
         const hint = await backgroundOutputHint(path, ctx.sessionId);
-        return {
-            ok: false,
-            error: hint ?? `file not found: ${prettyPath(path, ctx.cwd)}`,
-        };
+        return { ok: false, error: hint ?? (await notFoundMessage(path, ctx.cwd)) };
     }
 
     const image = await readImage(path, ctx);
@@ -136,16 +139,21 @@ const execute = async (
     }
 
     const allLines = text.split("\n");
-    const sliced = allLines.slice(offset, offset + limit);
+    const start = offset < 0 ? Math.max(0, lineCount(allLines) + offset) : offset;
+    const sliced = allLines.slice(start, start + limit);
+    if (sliced.length === 0) {
+        return {
+            ok: false,
+            error: `offset ${offset} is past the end of ${prettyPath(path, ctx.cwd)}, which has ${lineCount(allLines)} lines. A negative offset reads from the end: -50 is the last 50 lines.`,
+        };
+    }
     const numbered = sliced
-        .map((line, i) => `${String(offset + i + 1).padStart(6, " ")}\t${line}`)
+        .map((line, i) => `${String(start + i + 1).padStart(6, " ")}\t${line}`)
         .join("\n");
 
     ctx.turnState.readFiles.set(path, { hash: hashContent(text) });
 
-    const firstShown = sliced.length > 0 ? offset + 1 : 0;
-    const lastShown = sliced.length > 0 ? offset + sliced.length : 0;
-    const header = `<read path="${path}" lines="${allLines.length}" range="${firstShown}-${lastShown}">`;
+    const header = `<read path="${path}" lines="${allLines.length}" range="${start + 1}-${start + sliced.length}">`;
     const notes = await nestedNotesReminder(path, ctx);
     return { ok: true, value: `${header}\n${numbered}${notes}` };
 };
@@ -153,7 +161,7 @@ const execute = async (
 export const ReadTool: Tool = {
     name: "Read",
     description:
-        "Read a file from disk. Text comes back with line numbers. A PNG, JPEG, GIF or WebP image comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription); elsewhere it is rejected with an error saying so. Other binary files (PDFs, archives) are rejected. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
+        "Read a file from disk. Text comes back with line numbers. A PNG, JPEG, GIF or WebP image comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription); elsewhere it is rejected with an error saying so. Other binary files (PDFs, archives) are rejected. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that; a negative offset counts from the end (offset -50 reads the last 50 lines). A missing path comes back with the likeliest intended paths. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
     annotations: { readOnlyHint: true },
     schema: {
         type: "object",

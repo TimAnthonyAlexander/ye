@@ -2,10 +2,12 @@ import { checkpointFile } from "../../storage/index.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { runFormatter } from "../format.ts";
 import { atomicWrite, hashContent } from "../fs.ts";
+import { notFoundMessage } from "../pathHints.ts";
 import { toAbsolutePath } from "../paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import { evaluate as evaluateHeuristics } from "./heuristics.ts";
+import { applyMatches, findMatches, lineColOf, missHint, type MatchTier } from "./match.ts";
 
 interface EditArgs {
     readonly path: string;
@@ -75,39 +77,28 @@ const buildMismatchDetail = (original: string, old_string: string): string | nul
     );
 };
 
-// Walk every match of `needle` in `text` once, recording line:col for the
-// first `max` hits and the total count. Single pass — line/col counters
-// advance from the previous hit, never from index 0.
-const findOccurrences = (
-    text: string,
-    needle: string,
-    max: number,
-): { locations: readonly string[]; total: number } => {
-    const locations: string[] = [];
-    let line = 1;
-    let col = 1;
-    let cursor = 0;
-    let total = 0;
-    let from = 0;
-    while (true) {
-        const idx = text.indexOf(needle, from);
-        if (idx === -1) break;
-        while (cursor < idx) {
-            if (text.charCodeAt(cursor) === 10) {
-                line += 1;
-                col = 1;
-            } else {
-                col += 1;
-            }
-            cursor += 1;
-        }
-        total += 1;
-        if (locations.length < max) {
-            locations.push(`${line}:${col}`);
-        }
-        from = idx + needle.length;
+const TIER_NOTES: Readonly<Record<MatchTier, string | null>> = {
+    exact: null,
+    "line-endings":
+        "matched: old_string matched once the file's CRLF line endings were read as LF; new_string was written with CRLF",
+    unicode:
+        "matched: old_string matched only after typographic quotes, dashes and spaces were treated as plain ones; check the result",
+    "trailing-whitespace":
+        "matched: old_string matched only after trailing whitespace was ignored on each line; check the result",
+};
+
+const BOM = "\uFEFF";
+
+// Bun's text() drops a BOM and turns invalid UTF-8 into U+FFFD, either of
+// which an edit would then write back to disk.
+const readUtf8 = async (path: string): Promise<{ text: string; bom: boolean } | null> => {
+    const bytes = await Bun.file(path).bytes();
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    try {
+        return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), bom };
+    } catch {
+        return null;
     }
-    return { locations, total };
 };
 
 // Render ~PREVIEW_RADIUS lines before and after the change site, with
@@ -155,6 +146,10 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         return { ok: false, error: "old_string and new_string are identical" };
     }
     const display = prettyPath(path, ctx.cwd);
+    const file = Bun.file(path);
+    if (!(await file.exists())) {
+        return { ok: false, error: await notFoundMessage(path, ctx.cwd) };
+    }
     const entry = ctx.turnState.readFiles.get(path);
     if (!entry) {
         return {
@@ -163,12 +158,14 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         };
     }
 
-    const file = Bun.file(path);
-    if (!(await file.exists())) {
-        return { ok: false, error: `file not found: ${display}` };
+    const decoded = await readUtf8(path);
+    if (decoded === null) {
+        return {
+            ok: false,
+            error: `${display} is not valid UTF-8, so Edit would corrupt the characters it cannot decode. Change it another way, or ask the user.`,
+        };
     }
-
-    const original = await file.text();
+    const original = decoded.text;
     if (hashContent(original) !== entry.hash) {
         return {
             ok: false,
@@ -176,16 +173,25 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         };
     }
 
-    const { locations, total } = findOccurrences(original, old_string, MAX_OCCURRENCE_LOCATIONS);
+    const { tier, matches, replacementFor } = findMatches(original, old_string, new_string);
+    const total = matches.length;
     if (total === 0) {
-        const detail = buildMismatchDetail(original, old_string);
-        const suffix = detail !== null ? `\n${detail}` : "";
+        const hints = [
+            missHint(original, old_string, new_string),
+            buildMismatchDetail(original, old_string),
+        ].filter((h): h is string => h !== null);
         return {
             ok: false,
-            error: `old_string not found in ${display}.${suffix}`,
+            error: [
+                `old_string not found in ${display}. It must match the file exactly, including indentation.`,
+                ...hints,
+            ].join("\n"),
         };
     }
     if (total > 1 && !replace_all) {
+        const locations = matches
+            .slice(0, MAX_OCCURRENCE_LOCATIONS)
+            .map((m) => lineColOf(original, m.start));
         const more = total > locations.length ? ` (+${total - locations.length} more)` : "";
         return {
             ok: false,
@@ -193,10 +199,15 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         };
     }
 
-    const firstIdx = original.indexOf(old_string);
-    const updated = replace_all
-        ? original.split(old_string).join(new_string)
-        : original.slice(0, firstIdx) + new_string + original.slice(firstIdx + old_string.length);
+    const first = matches[0]!;
+    const written = replacementFor(first);
+    const updated = applyMatches(original, replace_all ? matches : [first], replacementFor);
+    if (updated === original) {
+        return {
+            ok: false,
+            error: `the edit leaves ${display} unchanged: the matched text already reads as new_string once line endings follow the file. To change line endings themselves, quote them exactly with \\r.`,
+        };
+    }
 
     await checkpointFile({
         projectId: ctx.projectId,
@@ -204,7 +215,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         turnIndex: ctx.turnIndex,
         path,
     });
-    await atomicWrite(path, updated, { preserveMode: true });
+    await atomicWrite(path, decoded.bom ? BOM + updated : updated, { preserveMode: true });
     ctx.turnState.readFiles.set(path, { hash: hashContent(updated) });
 
     const { content: formatted, note } = await runFormatter(path, updated, ctx);
@@ -212,20 +223,25 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     // Preview renders whatever is on disk now, so a formatter that reflowed the
     // file can't leave the model reading line numbers that have already moved.
     const previewSource = formatted ?? updated;
-    const formattedIdx = formatted === null ? -1 : formatted.indexOf(new_string);
-    const siteIdx = formattedIdx === -1 ? firstIdx : formattedIdx;
+    const formattedIdx = formatted === null ? -1 : formatted.indexOf(written);
+    const siteIdx = formattedIdx === -1 ? first.start : formattedIdx;
     const siteLineIdx = previewSource.slice(0, siteIdx).split("\n").length - 1;
-    const newStringLineSpan = new_string.split("\n").length;
+    const newStringLineSpan = written.split("\n").length;
     const { line, preview } = buildPreview(previewSource, siteLineIdx, newStringLineSpan);
 
     const feedback = evaluateHeuristics({
         original,
         updated,
         old_string,
-        new_string,
+        new_string: written,
         replace_all,
     });
-    const notes = note === null ? feedback : [...feedback, note];
+    const tierNote = TIER_NOTES[tier];
+    const notes = [
+        ...(tierNote === null ? [] : [tierNote]),
+        ...feedback,
+        ...(note === null ? [] : [note]),
+    ];
 
     return {
         ok: true,
@@ -238,7 +254,10 @@ export const EditTool: Tool = {
     description:
         "Exact-string replace in a file. Requires prior Read of the same file in this session. " +
         "If the file was modified externally since the last Read (formatter, another process, user edit), " +
-        "the call is rejected and you must Read again. Use replace_all to replace every occurrence.",
+        "the call is rejected and you must Read again. Use replace_all to replace every occurrence. " +
+        "Write line breaks as \\n: a CRLF file is matched and kept CRLF. With no exact match the edit retries " +
+        "treating typographic quotes, dashes and spaces as plain ones, then ignoring trailing whitespace per line, " +
+        "and says so in the result. A miss shows the closest lines in the file.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",

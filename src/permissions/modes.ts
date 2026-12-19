@@ -22,6 +22,8 @@ export const PLAN_ALLOWED: readonly string[] = [
     "Definition",
     "References",
     "SymbolSearch",
+    // Reads Ye's own session transcripts and nothing else.
+    "SessionSearch",
 ];
 
 // An MCP tool its server marks read-only (readOnlyHint) is allowed while

@@ -1,6 +1,8 @@
+import { getToolOutputDir } from "../../storage/paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import { formatBashResult, getBackgroundManager } from "./background.ts";
+import { capturePair, pump } from "./capture.ts";
 import { killGroup } from "./kill.ts";
 import { shellCommand } from "./shell.ts";
 
@@ -12,13 +14,7 @@ interface BashArgs {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 900_000;
-const OUTPUT_CAP = 32_000;
 const KILL_GRACE_MS = 500;
-
-const truncate = (text: string): string =>
-    text.length > OUTPUT_CAP
-        ? `${text.slice(0, OUTPUT_CAP)}\n…(truncated, ${text.length - OUTPUT_CAP} more chars)`
-        : text;
 
 // Background tasks exist for work that outlasts a foreground call, so they
 // default to the ceiling rather than 2 minutes — inheriting the foreground
@@ -78,7 +74,14 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
 
     if (v.value.run_in_background) {
         const mgr = getBackgroundManager(ctx.sessionId);
-        const id = mgr.start(command, ctx.cwd, timeoutMs, "", argv);
+        const id = mgr.start(
+            command,
+            ctx.cwd,
+            timeoutMs,
+            "",
+            argv,
+            getToolOutputDir(ctx.projectId),
+        );
         return {
             ok: true,
             value:
@@ -119,9 +122,10 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     if (ctx.signal.aborted) onAbort();
     else ctx.signal.addEventListener("abort", onAbort, { once: true });
 
+    const captures = capturePair(getToolOutputDir(ctx.projectId), "bash");
     const collectPromise = Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
+        pump(proc.stdout, captures.stdout),
+        pump(proc.stderr, captures.stderr),
     ]);
 
     const collected = await raceAbort(collectPromise, ctx.signal);
@@ -138,13 +142,17 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         return { ok: false, error: timeoutHint(timeoutMs) };
     }
 
-    const [stdout, stderr] = collected;
     const exitCode = await proc.exited;
     const durationMs = Math.round(performance.now() - startedAt);
 
     return {
         ok: true,
-        value: formatBashResult(truncate(stdout), truncate(stderr), exitCode, durationMs),
+        value: formatBashResult(
+            captures.stdout.render(),
+            captures.stderr.render(),
+            exitCode,
+            durationMs,
+        ),
     };
 };
 

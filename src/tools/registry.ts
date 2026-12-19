@@ -19,6 +19,7 @@ import { ReadTool } from "./read/index.ts";
 import { SaveMemoryTool } from "./saveMemory/index.ts";
 import { ScheduleWakeupTool } from "./scheduleWakeup/index.ts";
 import { SendMessageTool } from "./sendMessage/index.ts";
+import { SessionSearchTool } from "./sessionSearch/index.ts";
 import { SkillTool } from "./skill/index.ts";
 import { SpokenRepliesTool } from "./spokenReplies/index.ts";
 import { SpokenRepliesAlwaysTool } from "./spokenRepliesAlways/index.ts";
@@ -59,6 +60,7 @@ const TOOLS: readonly Tool[] = [
     SkillTool,
     SaveMemoryTool,
     ForgetMemoryTool,
+    SessionSearchTool,
     KillShellTool,
     ScheduleWakeupTool,
     SpokenRepliesTool,

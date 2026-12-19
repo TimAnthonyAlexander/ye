@@ -48,6 +48,8 @@ export const getProjectMemoryDir = (projectId: string): string =>
     join(getProjectDir(projectId), "memory");
 export const getSidechainSessionsDir = (projectId: string, parentSessionId: string): string =>
     join(getProjectSessionsDir(projectId), parentSessionId, "sidechains");
+export const getToolOutputDir = (projectId: string): string =>
+    join(getProjectDir(projectId), "tool-output");
 export const getProjectCheckpointsDir = (projectId: string): string =>
     join(getProjectDir(projectId), "checkpoints");
 export const getSessionCheckpointsDir = (projectId: string, sessionId: string): string =>

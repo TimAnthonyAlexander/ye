@@ -65,6 +65,12 @@ const NOUNS: Readonly<Record<string, Noun>> = {
     TaskStop: STOP,
     SaveMemory: MEMORY,
     ForgetMemory: MEMORY,
+    SessionSearch: noun(
+        "SessionSearch",
+        "session search",
+        "Searching past sessions for",
+        "session searches",
+    ),
     EnterPlanMode: PLAN,
     ExitPlanMode: PLAN,
 };

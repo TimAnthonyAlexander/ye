@@ -1,11 +1,8 @@
 import { formatBashResult } from "../tools/bash/background.ts";
+import { capturePair, pump } from "../tools/bash/capture.ts";
 import { shellCommand } from "../tools/bash/shell.ts";
 
-const MAX_OUTPUT = 32_000;
 const DEFAULT_TIMEOUT_MS = 120_000;
-
-const truncate = (s: string): string =>
-    s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\n… (truncated)` : s;
 
 // Runs a one-off shell command for the `!` input prefix and returns the same
 // formatted `<bash …>` block the model sees from the Bash tool. Never throws:
@@ -15,6 +12,7 @@ export const runBangCommand = async (
     command: string,
     cwd: string,
     signal: AbortSignal,
+    outputDir: string | null,
     timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<string> => {
     const startedAt = performance.now();
@@ -30,13 +28,19 @@ export const runBangCommand = async (
         const onAbort = (): void => proc.kill();
         signal.addEventListener("abort", onAbort, { once: true });
         try {
-            const [stdout, stderr] = await Promise.all([
-                new Response(proc.stdout).text(),
-                new Response(proc.stderr).text(),
+            const captures = capturePair(outputDir, "bang");
+            await Promise.all([
+                pump(proc.stdout, captures.stdout),
+                pump(proc.stderr, captures.stderr),
             ]);
             const exitCode = await proc.exited;
             const durationMs = Math.round(performance.now() - startedAt);
-            return formatBashResult(truncate(stdout), truncate(stderr), exitCode, durationMs);
+            return formatBashResult(
+                captures.stdout.render(),
+                captures.stderr.render(),
+                exitCode,
+                durationMs,
+            );
         } finally {
             clearTimeout(killTimer);
             signal.removeEventListener("abort", onAbort);

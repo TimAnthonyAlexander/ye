@@ -497,6 +497,24 @@ When to use:
 - You saved something throwaway (a test note, a one-off) and it should not outlive the session.
 - To revise a memory: edit the file directly with Edit, and only use ForgetMemory when the title or hook itself is wrong, since the index line is written by SaveMemory.
 
+## SessionSearch
+
+Searches and reads the user's past Ye sessions, in this project unless \`all_projects\` is true. The current session is included, so it also recovers this conversation's history from before a compaction.
+
+Schema:
+- \`query\` (string, optional) — words to find in user messages, replies, tool-call lines and titles; \`"quoted phrases"\` match whole. Best sessions first, each with up to 3 numbered matching messages.
+- \`session_id\` (string, optional) — a session id from a result (6+ leading characters are enough). Without \`query\` it reads that session's messages; with \`query\` it lists every matching message in it.
+- \`message\` (integer, optional) — the message number to read around (the \`#N\` in a result); default the newest messages.
+- \`count\` (integer, optional, default 7, max 30) — messages to read.
+- \`all_projects\` (boolean, optional) — search every project instead of this one.
+- \`limit\` (integer, optional) — sessions to return (search default 5, max 20; list default 15, max 50).
+
+With neither \`query\` nor \`session_id\` it lists recent sessions. Thinking and tool results are not searched. Read-only, allowed in PLAN.
+
+When to use:
+- The user refers to earlier work ("like we did yesterday", "the bug from last week", "what did we decide about X").
+- You need a decision, a command or an explanation from a past session, or from before this session was compacted.
+
 ## ExitPlanMode
 
 The only state-modifying tool allowed in PLAN mode. Submits a proposed plan and requests a switch out of PLAN.
@@ -1047,7 +1065,10 @@ Returns a markdown list of \`- [title](url)\`. No snippets — call WebFetch on 
 Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.md\` and indexes it in \`MEMORY.md\` for auto-selection in future sessions. Use when the user explicitly asks you to remember something, or when you learn a durable, non-obvious project fact. Skip for ephemeral session details. \`global: true\` saves it for every project instead; leave it out unless the user asks for a global memory. Prompted in NORMAL.
 
 ## ForgetMemory { title, global? }
-Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Pass \`global: true\` only for a memory saved globally. Prompted in NORMAL.`;
+Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Pass \`global: true\` only for a memory saved globally. Prompted in NORMAL.
+
+## SessionSearch { query?, session_id?, message?, count?, all_projects? }
+Searches the user's past Ye sessions in this project (all with \`all_projects\`), including this one from before compaction. \`query\` finds sessions with numbered matching messages; \`session_id\` plus \`message\` reads around a match. Use when the user refers to earlier work. Read-only.`;
 
 const SMALL_PROJECT_NOTES_BLOCK = `# Project notes
 If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest.`;

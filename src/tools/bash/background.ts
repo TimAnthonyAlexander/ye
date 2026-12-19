@@ -1,12 +1,6 @@
 import type { Subprocess } from "bun";
+import { capturePair, pump } from "./capture.ts";
 import { killGroupHard } from "./kill.ts";
-
-const OUTPUT_CAP = 32_000;
-
-const truncate = (text: string): string =>
-    text.length > OUTPUT_CAP
-        ? `${text.slice(0, OUTPUT_CAP)}\n…(truncated, ${text.length - OUTPUT_CAP} more chars)`
-        : text;
 
 export const formatBashResult = (
     stdout: string,
@@ -68,12 +62,15 @@ class BackgroundTaskManager {
     private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
     private counter = 0;
 
+    // `outputDir` is where an output too long to show whole is saved; null
+    // saves nothing.
     start(
         command: string,
         cwd: string,
         timeoutMs: number,
         toolCallId: string,
         argv?: readonly string[],
+        outputDir: string | null = null,
     ): string {
         const id = `bash-${++this.counter}`;
         const task: BackgroundTask = {
@@ -108,34 +105,20 @@ class BackgroundTaskManager {
         });
         this.procs.set(id, proc);
 
+        // Rendered onto the task as bytes arrive. Assigning once at exit would
+        // leave task.stdout empty for the whole run, making a running task's
+        // partial output unreadable.
+        const captures = capturePair(outputDir, id);
+        const markers = { stdout: "", stderr: "" };
+        const render = (): void => {
+            task.stdout = captures.stdout.render() + markers.stdout;
+            task.stderr = captures.stderr.render() + markers.stderr;
+        };
+
         void (async () => {
-            const stdoutStream = proc.stdout as ReadableStream<Uint8Array>;
-            const stderrStream = proc.stderr as ReadableStream<Uint8Array>;
-            const stdoutReader = stdoutStream.getReader();
-            const stderrReader = stderrStream.getReader();
-            const decoder = new TextDecoder();
-
-            // Append straight onto the task as bytes arrive. Buffering locally
-            // and assigning once at exit would leave task.stdout empty for the
-            // whole run, making a running task's partial output unreadable.
-            const readLoop = async (
-                reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> },
-                append: (text: string) => void,
-            ): Promise<void> => {
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    append(decoder.decode(value, { stream: true }));
-                }
-            };
-
             await Promise.all([
-                readLoop(stdoutReader, (text) => {
-                    task.stdout = truncate(task.stdout + text);
-                }),
-                readLoop(stderrReader, (text) => {
-                    task.stderr = truncate(task.stderr + text);
-                }),
+                pump(proc.stdout as ReadableStream<Uint8Array>, captures.stdout, render),
+                pump(proc.stderr as ReadableStream<Uint8Array>, captures.stderr, render),
             ]);
 
             const exitCode = await proc.exited;
@@ -156,8 +139,9 @@ class BackgroundTaskManager {
                 task.status = "failed";
                 task.exitCode = null;
                 task.timedOut = true;
-                task.stdout = truncate(`${task.stdout}\n[background task timed out]`);
-                task.stderr = truncate(`${task.stderr}\ncommand timed out after ${timeoutMs}ms`);
+                markers.stdout += "\n[background task timed out]";
+                markers.stderr += `\ncommand timed out after ${timeoutMs}ms`;
+                render();
             }, timeoutMs);
             timer.unref?.();
             this.timers.set(id, timer);

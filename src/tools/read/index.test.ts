@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../config/index.ts";
@@ -281,6 +281,111 @@ describe("ReadTool", () => {
             expect(lines[0]).toBe(`<read path="${path}" lines="1" range="1-1">`);
             expect(lines[1]).toBe("     1\t");
         }
+    });
+});
+
+describe("ReadTool — negative offsets", () => {
+    const tenRows = Array.from({ length: 10 }, (_, i) => `row-${i + 1}`).join("\n") + "\n";
+
+    test("RN1 offset -3 reads the last three lines of text", async () => {
+        const path = join(workDir, "tail.txt");
+        await writeFile(path, tenRows, "utf8");
+        const r = await ReadTool.execute({ path, offset: -3 }, makeCtx());
+        expect(r.ok).toBe(true);
+        if (r.ok && typeof r.value === "string") {
+            expect(r.value.split("\n")[0]).toBe(`<read path="${path}" lines="11" range="8-11">`);
+            expect(r.value).toContain("     8\trow-8");
+            expect(r.value).toContain("    10\trow-10");
+            expect(r.value).not.toContain("row-7");
+        }
+    });
+
+    test("RN2 a negative offset larger than the file starts at line 1", async () => {
+        const path = join(workDir, "short.txt");
+        await writeFile(path, tenRows, "utf8");
+        const r = await ReadTool.execute({ path, offset: -500, limit: 2 }, makeCtx());
+        expect(r.ok).toBe(true);
+        if (r.ok && typeof r.value === "string") {
+            expect(r.value).toContain("     1\trow-1");
+            expect(r.value).not.toContain("row-3");
+        }
+    });
+
+    test("RN3 an offset past the end says how long the file is", async () => {
+        const path = join(workDir, "end.txt");
+        await writeFile(path, tenRows, "utf8");
+        const r = await ReadTool.execute({ path, offset: 50 }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("which has 10 lines");
+    });
+});
+
+describe("ReadTool — did-you-mean on a missing path", () => {
+    test("RM1 a typo in the name suggests the real file", async () => {
+        await writeFile(join(workDir, "config.ts"), "x", "utf8");
+        const r = await ReadTool.execute({ path: join(workDir, "confg.ts") }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("file not found");
+            expect(r.error).toContain("Did you mean this?");
+            expect(r.error).toContain("config.ts");
+        }
+    });
+
+    test("RM2 another extension and a look-alike apostrophe are both suggested", async () => {
+        await writeFile(join(workDir, "index.tsx"), "x", "utf8");
+        await writeFile(join(workDir, "tim\u2019s notes.md"), "x", "utf8");
+        const a = await ReadTool.execute({ path: join(workDir, "index.ts") }, makeCtx());
+        expect(a.ok).toBe(false);
+        if (!a.ok) expect(a.error).toContain("index.tsx");
+        const b = await ReadTool.execute({ path: join(workDir, "tim's notes.md") }, makeCtx());
+        expect(b.ok).toBe(false);
+        if (!b.ok) expect(b.error).toContain("tim\u2019s notes.md");
+    });
+
+    test("RM3 a missing folder names the nearest existing one and the likely full path", async () => {
+        await mkdir(join(workDir, "src", "tools", "read"), { recursive: true });
+        await writeFile(join(workDir, "src", "tools", "read", "index.ts"), "x", "utf8");
+        const r = await ReadTool.execute(
+            { path: join(workDir, "src", "tool", "read", "index.ts") },
+            makeCtx(),
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("does not exist. The nearest folder that does is");
+            expect(r.error).toContain("\n  src/tools/read/index.ts");
+        }
+        const swapped = await ReadTool.execute(
+            { path: join(workDir, "src", "tools", "raed", "index.ts") },
+            makeCtx(),
+        );
+        if (!swapped.ok) expect(swapped.error).toContain("\n  src/tools/read/index.ts");
+    });
+
+    test("RM4 a path from the wrong root suggests the same path under the working directory", async () => {
+        const repo = join(workDir, "repo");
+        await mkdir(join(repo, "src"), { recursive: true });
+        await writeFile(join(repo, "src", "a.ts"), "x", "utf8");
+        const r = await ReadTool.execute(
+            { path: join(workDir, "src", "a.ts") },
+            makeCtx({ cwd: repo }),
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("Did you mean this?\n  src/a.ts");
+    });
+
+    test("RM5 a directory is called a directory, not a missing file", async () => {
+        await mkdir(join(workDir, "sub"));
+        const r = await ReadTool.execute({ path: join(workDir, "sub") }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("is a directory, not a file");
+    });
+
+    test("RM6 nothing similar means no suggestion", async () => {
+        await writeFile(join(workDir, "alpha.txt"), "x", "utf8");
+        const r = await ReadTool.execute({ path: join(workDir, "zzzzzz.md") }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).not.toContain("Did you mean");
     });
 });
 

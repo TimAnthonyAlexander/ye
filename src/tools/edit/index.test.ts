@@ -137,6 +137,85 @@ describe("EditTool", () => {
         }
     });
 
+    test("E4b a missing file never read gets a not-found hint, not a Read-first error", async () => {
+        await writeFile(join(workDir, "config.ts"), "x", "utf8");
+        const r = await EditTool.execute(
+            { path: join(workDir, "confg.ts"), old_string: "x", new_string: "y" },
+            makeCtx(),
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("file not found");
+            expect(r.error).toContain("config.ts");
+        }
+    });
+
+    test("E4c a BOM survives an edit", async () => {
+        const path = join(workDir, "bom.txt");
+        await writeFile(path, "\uFEFFhello\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute({ path, old_string: "hello", new_string: "world" }, ctx);
+        expect(r.ok).toBe(true);
+        const bytes = await Bun.file(path).bytes();
+        expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+        expect(await Bun.file(path).text()).toBe("world\n");
+    });
+
+    test("E4d a file that is not valid UTF-8 is refused, not corrupted", async () => {
+        const path = join(workDir, "latin1.txt");
+        // One Latin-1 é among plenty of ASCII: Read accepts it, with one U+FFFD.
+        const bytes = new Uint8Array([
+            ...new TextEncoder().encode(`${"x".repeat(200)}\ncaf`),
+            0xe9,
+            0x0a,
+        ]);
+        await writeFile(path, bytes);
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute({ path, old_string: "xxx", new_string: "y" }, ctx);
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain("not valid UTF-8");
+        expect([...(await Bun.file(path).bytes())]).toEqual([...bytes]);
+    });
+
+    test("E4e a CRLF file edited with LF stays CRLF and the result says how it matched", async () => {
+        const path = join(workDir, "crlf.txt");
+        await writeFile(path, "one\r\ntwo\r\nthree\r\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            { path, old_string: "one\ntwo", new_string: "one\n2" },
+            ctx,
+        );
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            expect(r.value).toContain("CRLF line endings were read as LF");
+            expect(r.value).not.toContain("crlf:");
+        }
+        expect(await Bun.file(path).text()).toBe("one\r\n2\r\nthree\r\n");
+    });
+
+    test("E4f a miss shows the closest lines", async () => {
+        const path = join(workDir, "near.ts");
+        await writeFile(path, "const a = 1;\nconst b = compute(a);\nexport { b };\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            {
+                path,
+                old_string: "const a = 1;\nconst b = calc(a);\nexport { b };",
+                new_string: "x",
+            },
+            ctx,
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("The closest lines in the file:");
+            expect(r.error).toContain("     2\tconst b = compute(a);");
+        }
+    });
+
     test("E5 rejects when file disappeared between Read and Edit", async () => {
         const path = join(workDir, "vanish.txt");
         await writeFile(path, "hello", "utf8");

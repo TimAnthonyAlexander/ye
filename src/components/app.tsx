@@ -100,6 +100,7 @@ import {
 } from "../pipeline/backgroundWakeup.ts";
 import type { Message, ToolCallRequest } from "../providers/index.ts";
 import type { ReplayedSession } from "../storage/index.ts";
+import { getToolOutputDir } from "../storage/paths.ts";
 import { estimateTokens } from "../pipeline/shapers/tokens.ts";
 import {
     defaultModelFor,
@@ -1801,7 +1802,12 @@ export const App = ({
         ]);
         let output: string;
         try {
-            output = await runBangCommand(command, state.projectRoot, ctrl.signal);
+            output = await runBangCommand(
+                command,
+                state.projectRoot,
+                ctrl.signal,
+                getToolOutputDir(state.projectId),
+            );
         } finally {
             streamingRef.current = false;
             abortRef.current = null;
