@@ -1,10 +1,12 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { removeMemoryEntry } from "../../memory/memoryIndex.ts";
+import { parseMemoryIndex, removeMemoryEntry } from "../../memory/memoryIndex.ts";
 import { getProjectMemoryDir } from "../../storage/paths.ts";
+import { saveMemoryIn } from "../saveMemory/index.ts";
 import type { ToolContext } from "../types.ts";
-import { ForgetMemoryTool } from "./index.ts";
+import { ForgetMemoryTool, forgetMemoryIn } from "./index.ts";
 
 // CONFIG_DIR is a module-level constant off homedir(), so the project id is
 // what isolates this — the same convention as storage/checkpoints.test.ts.
@@ -69,6 +71,43 @@ describe("ForgetMemory", () => {
         expect(await readFile(join(memoryDir(), "MEMORY.md"), "utf8")).toBe(
             "- [Kept](kept.md) — stays\n",
         );
+    });
+});
+
+// Same shape as ~/.ye: the index one level above the directory of files.
+describe("global store", () => {
+    const root = join(tmpdir(), `ye-global-memory-${process.pid}`);
+    const store = { dir: join(root, "memory"), indexPath: join(root, "MEMORY.md") };
+
+    afterEach(async () => {
+        await rm(root, { recursive: true, force: true });
+    });
+
+    test("F6 saves with a memory/ link that auto-selection resolves", async () => {
+        const r = await saveMemoryIn(store, {
+            title: "User location",
+            hook: "lives in Münster",
+            content: "Münster",
+        });
+        expect(r.ok).toBe(true);
+        expect(await readFile(store.indexPath, "utf8")).toBe(
+            "- [User location](memory/user_location.md) — lives in Münster\n",
+        );
+        const entries = await parseMemoryIndex(store.indexPath);
+        expect(entries.map((e) => e.path)).toEqual([join(store.dir, "user_location.md")]);
+    });
+
+    test("F7 forgets by title and by the index's memory/ link", async () => {
+        await saveMemoryIn(store, { title: "One", hook: "a", content: "a" });
+        await saveMemoryIn(store, { title: "Two", hook: "b", content: "b" });
+
+        const byTitle = await forgetMemoryIn(store, "One", "in the global memory");
+        expect(byTitle.ok === true && byTitle.value.indexEntriesRemoved).toBe(1);
+        const byLink = await forgetMemoryIn(store, "memory/two.md", "in the global memory");
+        expect(byLink.ok === true && byLink.value.indexEntriesRemoved).toBe(1);
+
+        expect(await readFile(store.indexPath, "utf8")).toBe("");
+        expect(await Bun.file(join(store.dir, "two.md")).exists()).toBe(false);
     });
 });
 

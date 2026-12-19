@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
-import { getProjectMemoryDir } from "../../storage/paths.ts";
+import { dirname, join } from "node:path";
+import { indexLink, memoryStore, type MemoryStore } from "../../memory/store.ts";
 import { atomicWrite } from "../fs.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
@@ -9,6 +9,7 @@ interface SaveMemoryArgs {
     readonly title: string;
     readonly hook: string;
     readonly content: string;
+    readonly global?: boolean;
 }
 
 interface SaveMemoryResult {
@@ -27,16 +28,13 @@ export const memorySlug = (title: string): string => {
 
 const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ").trim();
 
-const execute = async (
-    rawArgs: unknown,
-    ctx: ToolContext,
+export const saveMemoryIn = async (
+    store: MemoryStore,
+    args: SaveMemoryArgs,
 ): Promise<ToolResult<SaveMemoryResult>> => {
-    const v = validateArgs<SaveMemoryArgs>(rawArgs, SaveMemoryTool.schema);
-    if (!v.ok) return v;
-
-    const title = oneLine(v.value.title);
-    const hook = oneLine(v.value.hook);
-    const content = v.value.content;
+    const title = oneLine(args.title);
+    const hook = oneLine(args.hook);
+    const content = args.content;
 
     if (title.length === 0) return { ok: false, error: "title must be non-empty" };
     if (hook.length === 0) return { ok: false, error: "hook must be non-empty" };
@@ -44,11 +42,10 @@ const execute = async (
         return { ok: false, error: "content must be non-empty" };
     }
 
-    const dir = getProjectMemoryDir(ctx.projectId);
-    await mkdir(dir, { recursive: true });
+    await mkdir(store.dir, { recursive: true });
 
     const filename = `${memorySlug(title)}.md`;
-    const path = join(dir, filename);
+    const path = join(store.dir, filename);
     if (await Bun.file(path).exists()) {
         return {
             ok: false,
@@ -58,13 +55,23 @@ const execute = async (
 
     await atomicWrite(path, content.endsWith("\n") ? content : `${content}\n`);
 
-    const indexPath = join(dir, "MEMORY.md");
-    const indexEntry = `- [${title}](${filename}) — ${hook}\n`;
+    const { indexPath } = store;
+    await mkdir(dirname(indexPath), { recursive: true });
+    const indexEntry = `- [${title}](${indexLink(store, filename)}) — ${hook}\n`;
     const existing = (await Bun.file(indexPath).exists()) ? await Bun.file(indexPath).text() : "";
     const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
     await atomicWrite(indexPath, `${existing}${separator}${indexEntry}`);
 
     return { ok: true, value: { path, indexPath } };
+};
+
+const execute = async (
+    rawArgs: unknown,
+    ctx: ToolContext,
+): Promise<ToolResult<SaveMemoryResult>> => {
+    const v = validateArgs<SaveMemoryArgs>(rawArgs, SaveMemoryTool.schema);
+    if (!v.ok) return v;
+    return saveMemoryIn(memoryStore(v.value.global === true, ctx.projectId), v.value);
 };
 
 export const SaveMemoryTool: Tool<SaveMemoryArgs, SaveMemoryResult> = {
@@ -75,7 +82,9 @@ export const SaveMemoryTool: Tool<SaveMemoryArgs, SaveMemoryResult> = {
         "the memory becomes available for auto-selection in future sessions on this project. " +
         "Use this for facts, preferences, or feedback that should outlive the current session. " +
         "Args: `title` (short label, becomes the filename), `hook` (one-line summary used to " +
-        "decide relevance later), `content` (the memory body in markdown).",
+        "decide relevance later), `content` (the memory body in markdown), `global` (optional: " +
+        "true saves it for every project instead, in ~/.ye/memory. Leave it out unless the " +
+        "user asks for the memory to apply globally or across all projects).",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",
@@ -84,6 +93,7 @@ export const SaveMemoryTool: Tool<SaveMemoryArgs, SaveMemoryResult> = {
             title: { type: "string" },
             hook: { type: "string" },
             content: { type: "string" },
+            global: { type: "boolean" },
         },
     },
     execute,

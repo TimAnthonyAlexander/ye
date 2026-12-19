@@ -467,6 +467,7 @@ Schema:
 - \`title\` (string, required) — short label; becomes the filename via \`slugify(title).md\` and shows as the link text in \`MEMORY.md\`.
 - \`hook\` (string, required) — one-line summary used by the auto-memory selector to decide relevance. Be specific.
 - \`content\` (string, required) — the memory body in markdown. The auto-selection layer reads this file when the hook matches, so write what a future session would actually need.
+- \`global\` (boolean, optional) — \`true\` saves the memory for every project instead: the file goes to \`~/.ye/memory/\` and the entry to \`~/.ye/MEMORY.md\`. Leave it out unless the user asks for the memory to apply globally or across all projects; left out, the memory is saved for this project only. Never hand-write the global memory files: use this flag.
 
 Behavior:
 - Fails if a file with the same slug already exists. Pick a more specific title to disambiguate.
@@ -484,6 +485,7 @@ Deletes a memory this project saved: removes the markdown file and its \`MEMORY.
 
 Schema:
 - \`title\` (string, required) — the title the memory was saved under, or its filename as it appears in \`MEMORY.md\`. Both resolve to the same file.
+- \`global\` (boolean, optional) — \`true\` deletes from the global memory (\`~/.ye/MEMORY.md\`) instead. Leave it out unless the memory was saved globally.
 
 Behavior:
 - Removes the file and every index line pointing at it. A memory whose file and index line have drifted apart is cleaned up either way.
@@ -1041,11 +1043,11 @@ Fetches a URL and returns a small-model summary answering \`prompt\` — never r
 ## WebSearch { query, allowed_domains?, blocked_domains? }
 Returns a markdown list of \`- [title](url)\`. No snippets — call WebFetch on a result to read it. When you cite results in your reply, end with a \`Sources:\` section listing the URLs.
 
-## SaveMemory { title, hook, content }
-Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.md\` and indexes it in \`MEMORY.md\` for auto-selection in future sessions. Use when the user explicitly asks you to remember something, or when you learn a durable, non-obvious project fact. Skip for ephemeral session details. Prompted in NORMAL.
+## SaveMemory { title, hook, content, global? }
+Persists a per-project memory note under \`~/.ye/projects/<hash>/memory/<slug>.md\` and indexes it in \`MEMORY.md\` for auto-selection in future sessions. Use when the user explicitly asks you to remember something, or when you learn a durable, non-obvious project fact. Skip for ephemeral session details. \`global: true\` saves it for every project instead; leave it out unless the user asks for a global memory. Prompted in NORMAL.
 
-## ForgetMemory { title }
-Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Prompted in NORMAL.`;
+## ForgetMemory { title, global? }
+Deletes a memory SaveMemory wrote: the file and its \`MEMORY.md\` line together. Takes the title it was saved under, or the filename shown in the index. Use when a memory is wrong, obsolete, or was a throwaway. Pass \`global: true\` only for a memory saved globally. Prompted in NORMAL.`;
 
 const SMALL_PROJECT_NOTES_BLOCK = `# Project notes
 If a \`CLAUDE.md\` or \`YE.md\` exists at the project root, its content is appended below as durable instructions for this project — follow it. Long notes are cut to fit; Read the file when you need the rest.`;
