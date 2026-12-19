@@ -33,6 +33,7 @@ import {
 } from "./backgroundWakeup.ts";
 import type { StopReason } from "./events.ts";
 import { cancelScheduledWakeup } from "./scheduledWakeup.ts";
+import { restoreSeenFiles } from "./seenFiles.ts";
 import { queryLoop } from "./index.ts";
 import { hasUltrathink } from "./ultrathink.ts";
 import { GOAL_SET_EVENT, goalDirective, newGoal, parseGoalArgs } from "./goal.ts";
@@ -153,6 +154,8 @@ export const runHeadless = async (
         ghostWaitSuppressNext: false,
         ...(cfg.outputStyle !== undefined ? { outputStyle: cfg.outputStyle } : {}),
     };
+
+    if (replayed !== null) await restoreSeenFiles(state, replayed.seenFiles);
 
     const signal = new AbortController().signal;
 

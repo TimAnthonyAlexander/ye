@@ -18,6 +18,7 @@ import { type CollectedToolCall } from "./dispatch.ts";
 import { transcriptable, type Event, type StopReason } from "./events.ts";
 import { changedFilesNote } from "./changedFiles.ts";
 import { injectGitStatus } from "./gitStatus.ts";
+import { saveSeenFiles } from "./seenFiles.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
 import { runShapers } from "./shapers/index.ts";
@@ -240,9 +241,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         });
     }
 
-    // Inject git status as a system-reminder user message before assembly.
-    // Skipped when the working tree is unchanged from last turn.
-    await injectGitStatus(state, config);
+    await injectGitStatus(state, config, turnIndex === 0);
 
     const changed = await changedFilesNote(turnState, state.projectRoot);
     if (changed !== null) state.history.push({ role: "user", content: changed });
@@ -574,6 +573,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                   message: `Stopped at the turn limit of ${maxTurns} model calls (maxTurns.master). Send a message to continue.`,
               }
             : { type: "turn.end", stopReason };
+    await saveSeenFiles(state, session);
     yield turnEnd;
     await session.appendEvent(transcriptable(turnEnd));
 

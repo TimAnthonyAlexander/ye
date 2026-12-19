@@ -30,7 +30,10 @@ export const rewriteReminderTags = (text: string): string =>
 export const rewriteReminders = (messages: readonly Message[]): readonly Message[] => {
     let changed = false;
     const out = messages.map((m) => {
-        if (typeof m.content !== "string") return m;
+        // A tool result is a file, a grep hit or command output: rewriting a tag
+        // in it showed the model text that is not on disk, and every Edit
+        // quoting that text missed.
+        if (m.role === "tool" || typeof m.content !== "string") return m;
         const rewritten = rewriteReminderTags(m.content);
         if (rewritten === m.content) return m;
         changed = true;

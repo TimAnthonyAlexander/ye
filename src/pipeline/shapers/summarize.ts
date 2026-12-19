@@ -172,5 +172,7 @@ export const runSummarizeAndReplace = async (
     const freedTokens = Math.max(0, beforeTokens - afterTokens);
 
     state.history = [summaryMessage, ...recentHistory];
+    // The status shown earlier may have been summarised away; show it again.
+    state.lastGitStatusHash = undefined;
     return { result: "applied", freedTokens };
 };

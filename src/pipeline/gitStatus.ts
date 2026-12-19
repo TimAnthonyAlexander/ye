@@ -20,9 +20,6 @@ interface GitSnapshot {
     readonly entries: readonly string[];
 }
 
-const GIT_STATUS_UNCHANGED =
-    "<system-reminder>git status unchanged since last turn</system-reminder>";
-
 const DETACHED = "HEAD (no branch)";
 // An unborn branch: git 2.15 and later say `No commits yet on X`, older
 // releases `Initial commit on X`.
@@ -80,7 +77,15 @@ const truncate = (entries: readonly string[], maxLines: number): string => {
     );
 };
 
-export const injectGitStatus = async (state: SessionState, config: Config): Promise<void> => {
+// The status is read every turn, for the status bar, but shown to the model
+// only on the first turn of a chain and only when it differs from the last one
+// shown. Within a chain it changes through the model's own edits, which it
+// knows about; a "nothing changed" line on every tool call was pure clutter.
+export const injectGitStatus = async (
+    state: SessionState,
+    config: Config,
+    firstTurn: boolean,
+): Promise<void> => {
     const enabled = config.gitStatus?.enabled ?? true;
     if (!enabled) return;
     const maxLines = config.gitStatus?.maxLines ?? 30;
@@ -88,30 +93,16 @@ export const injectGitStatus = async (state: SessionState, config: Config): Prom
     const snapshot = await readGitSnapshot(state.projectRoot);
     if (snapshot === null) return;
     state.gitInfo = snapshot.info;
-
-    if (snapshot.entries.length === 0) {
-        state.history.push({
-            role: "user",
-            content:
-                "<system-reminder>working tree clean (no uncommitted changes)</system-reminder>",
-        });
-        state.lastGitStatusHash = "";
-        return;
-    }
+    if (!firstTurn) return;
 
     const output = truncate(snapshot.entries, maxLines);
-    const hash = Bun.hash(output).toString(16);
-
-    if (hash === state.lastGitStatusHash && state.lastGitStatusHash !== undefined) {
-        state.history.push({ role: "user", content: GIT_STATUS_UNCHANGED });
-        return;
-    }
-
+    const hash = output === "" ? "" : Bun.hash(output).toString(16);
+    if (hash === state.lastGitStatusHash) return;
     state.lastGitStatusHash = hash;
 
-    const body = `git status --porcelain (${maxLines} line limit):\n${output}`;
-    state.history.push({
-        role: "user",
-        content: `<system-reminder>\n${body}\n</system-reminder>`,
-    });
+    const content =
+        output === ""
+            ? "<system-reminder>working tree clean (no uncommitted changes)</system-reminder>"
+            : `<system-reminder>\ngit status --porcelain (${maxLines} line limit):\n${output}\n</system-reminder>`;
+    state.history.push({ role: "user", content });
 };

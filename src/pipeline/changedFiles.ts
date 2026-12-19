@@ -53,6 +53,7 @@ export const changedFilesNote = async (
     projectRoot: string,
 ): Promise<string | null> => {
     const sections: string[] = [];
+    let diffShown = false;
     for (const [path, entry] of turnState.readFiles) {
         const display = prettyPath(path, projectRoot);
         const s = await stat(path).catch(() => null);
@@ -72,6 +73,8 @@ export const changedFilesNote = async (
             continue;
         }
 
+        // Without stored content (a resumed session, an @-mention) there is
+        // nothing to diff against.
         const diff = entry.content === undefined ? null : diffSnippet(entry.content, text);
         if (diff === null || diff.length > MAX_DIFF_CHARS) {
             turnState.readFiles.delete(path);
@@ -83,11 +86,15 @@ export const changedFilesNote = async (
         }
         await recordFile(turnState, path, text);
         sections.push(`${display} changed on disk since you last read or wrote it:\n${diff}`);
+        diffShown = true;
     }
     if (sections.length === 0) return null;
+    const legend = diffShown
+        ? " Diff lines are numbered as the file reads now, `+` marks an added line and `-` a removed one."
+        : "";
     return (
         "<system-note>\n" +
-        "Files changed outside your own Edit and Write calls (by the user, a formatter or a command). Keep these changes; do not undo them unless the user asks. Diff lines are numbered as the file reads now, `+` marks an added line and `-` a removed one.\n\n" +
+        `Files changed outside your own Edit and Write calls (by the user, a formatter or a command). Keep these changes; do not undo them unless the user asks.${legend}\n\n` +
         `${sections.join("\n\n")}\n` +
         "</system-note>"
     );

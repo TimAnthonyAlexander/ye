@@ -47,6 +47,7 @@ import { type InstallOffer, pendingOffers, recordDecline } from "../lsp/install/
 import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
 import { cancelScheduledWakeup } from "../pipeline/scheduledWakeup.ts";
+import { restoreSeenFiles } from "../pipeline/seenFiles.ts";
 import { hasUltrathink } from "../pipeline/ultrathink.ts";
 import { GOAL_CLEARED_EVENT, GOAL_SET_EVENT, goalStatusText, newGoal } from "../pipeline/goal.ts";
 import {
@@ -1030,6 +1031,10 @@ export const App = ({
             await oldSession.close().catch(() => {});
         }
         state.history = [];
+        // The new transcript has recorded no files yet: the next turn writes
+        // every one the model still knows, and shows the git status afresh.
+        state.savedSeenFiles = new Map();
+        state.lastGitStatusHash = undefined;
         state.sessionRules = [];
         state.denialTrail = null;
         state.compactedThisTurn = false;
@@ -1143,6 +1148,8 @@ export const App = ({
 
         state.history = [...(replayed.history as Message[])];
         state.sessionRules = restoredSessionRules(cfgRef.current, replayed.sessionRules);
+        await restoreSeenFiles(state, replayed.seenFiles);
+        state.lastGitStatusHash = undefined;
         // The goal comes back with its timer and check count reset.
         state.goal = replayed.goal === null ? undefined : newGoal(replayed.goal);
         state.lastGoal = undefined;
@@ -1239,6 +1246,8 @@ export const App = ({
         // The files were restored and the reads that saw them are gone, so a
         // later turn must neither diff them as changed nor edit them unread.
         state.turnState.readFiles.clear();
+        state.savedSeenFiles = new Map();
+        state.lastGitStatusHash = undefined;
         state.sessionRules = [];
         state.denialTrail = null;
         state.compactedThisTurn = false;

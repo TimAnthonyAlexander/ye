@@ -43,13 +43,15 @@ describe("rewriteReminders", () => {
         expect(rewriteReminders(messages)).toBe(messages);
     });
 
-    test("null content and tool metadata survive untouched", () => {
-        const out = rewriteReminders([
+    test("tool results are never rewritten: they carry file contents", () => {
+        const messages: readonly Message[] = [
             { role: "assistant", content: null },
-            { role: "tool", tool_call_id: "t1", content: "<system-reminder>y</system-reminder>" },
-        ]);
-        expect(out[0]?.content).toBeNull();
-        expect(out[1]?.tool_call_id).toBe("t1");
-        expect(out[1]?.content).not.toContain("system-reminder");
+            {
+                role: "tool",
+                tool_call_id: "t1",
+                content: 'const note = "<system-reminder>y</system-reminder>";',
+            },
+        ];
+        expect(rewriteReminders(messages)).toBe(messages);
     });
 });

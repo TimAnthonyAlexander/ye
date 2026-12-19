@@ -100,10 +100,12 @@ export interface SessionState {
     // Append the notes hierarchy to systemPromptOverride. Custom agents only;
     // their `omitClaudeMd` clears it.
     includeNotes?: boolean;
-    // Git status injection: hash of the last injected status output. When the new
-    // output hashes to the same value, a short "nothing changed" note is injected
-    // instead of repeating the full status. undefined = not yet injected.
+    // Hash of the last git status shown to the model; an unchanged status is not
+    // shown again. undefined = none shown in the conversation the model has.
     lastGitStatusHash?: string;
+    // Hash of each file as last written to the session as a files.seen event,
+    // so a turn appends only what changed in turnState.readFiles.
+    savedSeenFiles?: Map<string, string>;
     // Branch and dirty flag from the same per-turn status read, for the status
     // bar. undefined outside a repository or with gitStatus disabled.
     gitInfo?: GitInfo;
