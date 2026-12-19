@@ -66,7 +66,14 @@ const firstDivergence = (a: string, b: string): number => {
 // collapses (`\\` → `\`) and can't reliably reason about.
 // Where escaping goes wrong: a doubled backslash, a quote style, a tab for
 // spaces, an invisible character.
-const ESCAPING_CHAR = /[\\"'`\t \u00a0\u2018-\u201f]/;
+const ESCAPING_CHAR = /[\\"'`\t \u00a0\u2002-\u200a\u2010-\u2015\u2018-\u201f\u2212]/;
+
+// JSON leaves a no-break space or an en-dash as is, which reads as a plain one.
+const escaped = (text: string): string =>
+    JSON.stringify(text).replace(
+        /[^\x20-\x7e]/g,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
 
 // A shared start of 13 chars (`export const `) says nothing about where the
 // text went. The window is shown when the shared part is most of old_string,
@@ -98,8 +105,8 @@ const buildMismatchDetail = (original: string, old_string: string): string | nul
     return (
         `Matched first ${d} chars, diverged at line ${lineNo}:${colNo}. ` +
         `Compare these JSON-escaped windows byte-for-byte (\\\\ is one literal backslash):\n` +
-        `  yours: ${JSON.stringify(yourSlice)}\n` +
-        `  file:  ${JSON.stringify(fileSlice)}`
+        `  yours: ${escaped(yourSlice)}\n` +
+        `  file:  ${escaped(fileSlice)}`
     );
 };
 
@@ -107,16 +114,8 @@ const TIER_NOTES: Readonly<Record<MatchTier, string | null>> = {
     exact: null,
     "line-endings":
         "matched: old_string matched once the file's CRLF line endings were read as LF; new_string was written with CRLF",
-    unicode:
-        "matched: old_string matched only after typographic quotes, dashes and spaces were treated as plain ones; check the result",
-    "trailing-whitespace":
-        "matched: old_string matched only after trailing whitespace was ignored on each line; check the result",
+    quotes: "matched: old_string matched once the file's curly quotes were read as straight ones. The file's quotes were kept where new_string repeats old_string, and straight quotes in text replacing curly ones were written curly; check the result",
 };
-
-const CURLY_NOTE =
-    "quotes: the matched text uses curly quotes, so new_string's straight quotes were written as curly ones";
-
-const curlyCount = (text: string): number => text.split(/[\u2018\u2019\u201c\u201d]/).length - 1;
 
 const BOM = "\uFEFF";
 
@@ -310,7 +309,6 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const tierNote = TIER_NOTES[tier];
     const notes = [
         ...(tierNote === null ? [] : [tierNote]),
-        ...(curlyCount(written) > curlyCount(new_string) ? [CURLY_NOTE] : []),
         ...feedback,
         ...(note === null ? [] : [note]),
     ];
@@ -336,8 +334,7 @@ export const EditTool: Tool = {
         "If the file was modified externally since the last Read (formatter, another process, user edit), " +
         "the call is rejected and you must Read again. Use replace_all to replace every occurrence. " +
         "Write line breaks as \\n: a CRLF file is matched and kept CRLF. With no exact match the edit retries " +
-        "treating typographic quotes, dashes and spaces as plain ones, then ignoring trailing whitespace per line, " +
-        "and says so in the result. A miss shows the closest lines in the file.",
+        "with curly quotes read as straight ones and says so in the result. A miss shows the closest lines in the file.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",

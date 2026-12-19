@@ -38,31 +38,43 @@ describe("findMatches", () => {
         expect(r.out.split("\r\n").length).toBe(source.split("\r\n").length);
     });
 
-    test("straight quotes and hyphens match their typographic forms", () => {
-        const source = "say \u201chello\u201d \u2014 it\u2019s fine\n";
-        const r = edit(source, 'say "hello" - it\'s fine', "say hi");
-        expect(r.tier).toBe("unicode");
+    test("straight quotes match curly ones", () => {
+        const source = "say \u201chello\u201d, it\u2019s fine\n";
+        const r = edit(source, 'say "hello", it\'s fine', "say hi");
+        expect(r.tier).toBe("quotes");
         expect(r.out).toBe("say hi\n");
     });
 
-    test("a replacement keeps the curly quotes of the text it replaces", () => {
+    test("dashes, no-break spaces and trailing whitespace must match exactly", () => {
+        expect(findMatches("a \u2013 b\n", "a - b", "x").matches.length).toBe(0);
+        expect(findMatches("price:\u00a010\n", "price: 10", "price: 12").matches.length).toBe(0);
+        expect(findMatches("if (x) {   \n", "if (x) {", "y").matches.length).toBe(1);
+        expect(findMatches("a  \nb\n", "a\nb", "y").matches.length).toBe(0);
+    });
+
+    test("text new_string leaves unchanged keeps the file's characters", () => {
+        const source = 'label("\u201cSave\u201d");\n';
+        const r = edit(source, 'label(""Save"");', 'title(""Save"");');
+        expect(r.tier).toBe("quotes");
+        expect(r.out).toBe('title("\u201cSave\u201d");\n');
+    });
+
+    test("straight quotes replacing curly ones are written curly", () => {
         const source = "<p>\u201cHello,\u201d she said. It\u2019s \u2018fine\u2019.</p>\n";
         const r = edit(
             source,
             "<p>\"Hello,\" she said. It's 'fine'.</p>",
             "<p>\"Hi,\" she said. It's 'great' (really).</p>",
         );
-        expect(r.tier).toBe("unicode");
         expect(r.out).toBe(
             "<p>\u201cHi,\u201d she said. It\u2019s \u2018great\u2019 (really).</p>\n",
         );
     });
 
-    test("straight quotes stay straight where the matched text also has straight ones", () => {
-        const source = "const s = '\u2018quoted\u2019';\n";
-        const r = edit(source, "const s = ''quoted'';", "const t = ''quoted'';");
-        expect(r.tier).toBe("unicode");
-        expect(r.out).toBe("const t = ''quoted'';\n");
+    test("a code line added after curly-quoted text keeps its straight quotes", () => {
+        const source = "// say \u201chi\u201d to them\nrest\n";
+        const r = edit(source, '// say "hi" to them', '// say "hi" to them\nconst g = "hi";');
+        expect(r.out).toBe('// say \u201chi\u201d to them\nconst g = "hi";\nrest\n');
     });
 
     test("an exact match leaves new_string's quotes alone", () => {
@@ -71,34 +83,19 @@ describe("findMatches", () => {
         expect(r.out).toBe('say \u201chi\u201d\n"y"\n');
     });
 
-    test("a no-break space matches a plain one", () => {
-        const r = edit("price:\u00a010\n", "price: 10", "price: 12");
-        expect(r.tier).toBe("unicode");
-        expect(r.out).toBe("price: 12\n");
-    });
-
-    test("trailing whitespace in the file or in old_string is ignored per line", () => {
-        const source = "if (x) {   \n    run();\t\n}\nrest\n";
-        const r = edit(source, "if (x) {\n    run();\n}", "if (x) run();");
-        expect(r.tier).toBe("trailing-whitespace");
-        expect(r.out).toBe("if (x) run();\nrest\n");
-    });
-
-    test("the trailing-whitespace tier keeps the final newline unless old_string had one", () => {
-        expect(edit("a  \nb\n", "a\n", "A\n").out).toBe("A\nb\n");
-        const r = edit("a  \nb  \nc\n", "a\nb", "AB");
-        expect(r.tier).toBe("trailing-whitespace");
-        expect(r.out).toBe("AB\nc\n");
-    });
-
     test("leading indentation is never ignored", () => {
         expect(findMatches("    a();\n    b();\n", "  a();\n b();", "x").matches.length).toBe(0);
     });
 
-    test("replace_all across a fuzzy tier replaces each match", () => {
-        const r = edit("a \u2013 b\na \u2013 b\n", "a - b", "x", true);
+    test("replace_all across the quotes tier replaces each match", () => {
+        const r = edit("a \u201cb\u201d\na \u201cb\u201d\n", 'a "b"', "x", true);
         expect(r.count).toBe(2);
         expect(r.out).toBe("x\nx\n");
+    });
+
+    test("a CRLF file keeps its endings and its curly quotes", () => {
+        const r = edit("one\r\nsay \u201chi\u201d\r\n", 'one\nsay "hi"', 'ONE\nsay "hi"');
+        expect(r.out).toBe("ONE\r\nsay \u201chi\u201d\r\n");
     });
 
     test("an edit that only changes \\r gets no forgiving tier", () => {

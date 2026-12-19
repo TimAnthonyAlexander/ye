@@ -404,6 +404,41 @@ describe("EditTool", () => {
         expect(updated.endsWith("\n")).toBe(true);
     });
 
+    test("E12b a hyphen for an en-dash misses, and the window shows both as escapes", async () => {
+        const path = join(workDir, "dash.ts");
+        await writeFile(path, "const sep = /[\u00a0\u2013]/;\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            { path, old_string: "const sep = /[ -]/;", new_string: "const separator = /[ -]/;" },
+            ctx,
+        );
+        expect(r.ok).toBe(false);
+        if (!r.ok) expect(r.error).toContain('file:  "const sep = /[\\u00a0\\u2013]/;"');
+        expect(await readFile(path, "utf8")).toBe("const sep = /[\u00a0\u2013]/;\n");
+    });
+
+    test("E12c a curly-quote match says so and keeps the file's quotes", async () => {
+        const path = join(workDir, "quotes.ts");
+        await writeFile(path, "// say \u201chi\u201d to them\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            {
+                path,
+                old_string: '// say "hi" to them',
+                new_string: '// say "hi" to them\nconst g = "hi";',
+            },
+            ctx,
+        );
+        expect(r.ok).toBe(true);
+        if (r.ok)
+            expect(r.value).toContain("matched: old_string matched once the file's curly quotes");
+        expect(await readFile(path, "utf8")).toBe(
+            '// say \u201chi\u201d to them\nconst g = "hi";\n',
+        );
+    });
+
     test("E13a forwards heuristic feedback onto EditValue when warnings fire", async () => {
         const path = join(workDir, "stub.txt");
         await writeFile(path, "function existing() { return 1; }\n", "utf8");

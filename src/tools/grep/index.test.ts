@@ -240,6 +240,12 @@ describe("identifierOf", () => {
         expect(identifierOf("applyArgAliases")).toBeNull();
         expect(identifierOf("a b c")).toBeNull();
     });
+
+    test("I2 keywords are skipped, so a short name next to them is the one retried", () => {
+        expect(identifierOf("export function add")).toBe("add");
+        expect(identifierOf("class Foo extends Bar")).toBe("Foo");
+        expect(identifierOf("export function")).toBeNull();
+    });
 });
 
 describe("displayPaths", () => {

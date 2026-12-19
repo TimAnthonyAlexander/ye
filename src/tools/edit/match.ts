@@ -5,7 +5,7 @@ export interface Match {
 
 // How old_string was found. Anything but "exact" is reported back to the
 // model, because the replacement then lands on text it did not quote verbatim.
-export type MatchTier = "exact" | "line-endings" | "unicode" | "trailing-whitespace";
+export type MatchTier = "exact" | "line-endings" | "quotes";
 
 export interface MatchResult {
     readonly tier: MatchTier;
@@ -15,12 +15,17 @@ export interface MatchResult {
 
 const CRLF = "\r\n";
 
-// Every replacement is one UTF-16 unit for one, so offsets into the normalised
-// text are offsets into the original.
+const CURLY_DOUBLE = /[\u201c\u201d]/;
+const CURLY_SINGLE = /[\u2018\u2019]/;
+
+// Only curly quotes are read as straight ones, as Claude Code does. Each is
+// one UTF-16 unit for one, so a match keeps old_string's length and offsets.
+const straightQuotes = (text: string): string =>
+    text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+
+// Read-only lookups (the miss hint) may be looser: they never write.
 const normalize = (text: string): string =>
-    text
-        .replace(/[\u2018\u2019\u201a\u201b]/g, "'")
-        .replace(/[\u201c\u201d\u201e\u201f]/g, '"')
+    straightQuotes(text)
         .replace(/[\u2010-\u2015\u2212]/g, "-")
         .replace(/[\u00a0\u2002-\u200a\u202f\u205f\u3000]/g, " ");
 
@@ -28,37 +33,6 @@ const occurrences = (text: string, needle: string): Match[] => {
     const found: Match[] = [];
     for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + needle.length)) {
         found.push({ start: i, end: i + needle.length });
-    }
-    return found;
-};
-
-// Matches old_string line by line, ignoring trailing whitespace on each line
-// and typographic variants. A match ends before the last line's newline unless
-// old_string itself ended with one.
-const lineOccurrences = (text: string, search: string): Match[] => {
-    const trailingNewline = search.endsWith("\n");
-    const wanted = search.split("\n");
-    if (trailingNewline) wanted.pop();
-    const key = (line: string): string => normalize(line.trimEnd());
-    const wantedKeys = wanted.map(key);
-
-    const starts: number[] = [0];
-    for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
-    const lineEnd = (n: number): number =>
-        n + 1 < starts.length ? starts[n + 1]! - 1 : text.length;
-
-    const found: Match[] = [];
-    for (let n = 0; n + wanted.length <= starts.length; n++) {
-        let ok = true;
-        for (let k = 0; k < wanted.length && ok; k++) {
-            ok = key(text.slice(starts[n + k]!, lineEnd(n + k))) === wantedKeys[k];
-        }
-        if (!ok) continue;
-        const last = n + wanted.length - 1;
-        const end = lineEnd(last);
-        if (trailingNewline && end === text.length) continue;
-        found.push({ start: starts[n]!, end: trailingNewline ? end + 1 : end });
-        n = last;
     }
     return found;
 };
@@ -72,33 +46,61 @@ const endingOf = (region: string, file: string): string => {
     return crlf > lf ? CRLF : "\n";
 };
 
-const OPENS_AFTER = /[\s([{<>\u2013\u2014]/;
+const opensAfter = (prev: string | undefined): boolean =>
+    prev === undefined || /[\s([{\u2013\u2014]/.test(prev);
 
-// Double quotes alternate, opening first. A single quote is also an
-// apostrophe, so it opens only where a word cannot be going on.
-const curlDouble = (text: string): string => {
-    let open = true;
-    return text.replace(/"/g, () => {
-        const q = open ? "\u201c" : "\u201d";
-        open = !open;
-        return q;
-    });
+// Claude Code's rule: a quote opens after whitespace or opening punctuation,
+// and a single quote between two letters is an apostrophe.
+const curl = (text: string, before: string | undefined, kind: "double" | "single"): string => {
+    const straight = kind === "double" ? '"' : "'";
+    let out = "";
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i]!;
+        if (c !== straight) {
+            out += c;
+            continue;
+        }
+        const prev = i === 0 ? before : text[i - 1];
+        const next = text[i + 1];
+        const apostrophe =
+            kind === "single" &&
+            prev !== undefined &&
+            /\p{L}/u.test(prev) &&
+            next !== undefined &&
+            /\p{L}/u.test(next);
+        const open = !apostrophe && opensAfter(prev);
+        out += kind === "double" ? (open ? "\u201c" : "\u201d") : open ? "\u2018" : "\u2019";
+    }
+    return out;
 };
 
-const curlSingle = (text: string): string =>
-    text.replace(/'/g, (_, i: number) =>
-        i === 0 || OPENS_AFTER.test(text[i - 1]!) ? "\u2018" : "\u2019",
-    );
-
-// When old_string matched only because curly quotes were read as straight
-// ones, the model's straight quotes in new_string would quietly change the
-// file's typography. Only a region that uses curly quotes of a kind and no
-// straight ones is converted: in code, straight quotes are delimiters.
-const keepCurlyQuotes = (replacement: string, region: string): string => {
-    let out = replacement;
-    if (/[\u201c\u201d]/.test(region) && !region.includes('"')) out = curlDouble(out);
-    if (/[\u2018\u2019]/.test(region) && !region.includes("'")) out = curlSingle(out);
-    return out;
+// The region is the matched text, equal to search once curly quotes read as
+// straight. Where new_string keeps old_string's start and end, the file's own
+// characters stay. Between them goes new_string as written, its straight
+// quotes curled only where the text it replaces used curly ones of that kind
+// and no straight ones: a new line of code keeps its delimiters.
+const rewrite = (region: string, search: string, replacement: string): string => {
+    if (region === search) return replacement;
+    let p = 0;
+    while (p < search.length && p < replacement.length && search[p] === replacement[p]) p++;
+    let s = 0;
+    while (
+        s < search.length - p &&
+        s < replacement.length - p &&
+        search[search.length - 1 - s] === replacement[replacement.length - 1 - s]
+    ) {
+        s++;
+    }
+    const replaced = region.slice(p, region.length - s);
+    let middle = replacement.slice(p, replacement.length - s);
+    const before = p > 0 ? region[p - 1] : undefined;
+    if (CURLY_DOUBLE.test(replaced) && !replaced.includes('"')) {
+        middle = curl(middle, before, "double");
+    }
+    if (CURLY_SINGLE.test(replaced) && !replaced.includes("'")) {
+        middle = curl(middle, before, "single");
+    }
+    return region.slice(0, p) + middle + region.slice(region.length - s);
 };
 
 export const findMatches = (source: string, oldString: string, newString: string): MatchResult => {
@@ -119,17 +121,15 @@ export const findMatches = (source: string, oldString: string, newString: string
     let tier: MatchTier = "line-endings";
     let found = hasCrlf ? occurrences(view, search) : [];
     if (found.length === 0) {
-        tier = "unicode";
-        found = occurrences(normalize(view), normalize(search));
+        tier = "quotes";
+        found = occurrences(straightQuotes(view), straightQuotes(search));
     }
-    if (found.length === 0) {
-        tier = "trailing-whitespace";
-        found = lineOccurrences(view, search);
-    }
-    const quoted = (m: Match, text: string): string =>
-        tier === "line-endings" ? text : keepCurlyQuotes(text, source.slice(m.start, m.end));
     if (!hasCrlf) {
-        return { tier, matches: found, replacementFor: (m) => quoted(m, replacement) };
+        return {
+            tier,
+            matches: found,
+            replacementFor: (m) => rewrite(source.slice(m.start, m.end), search, replacement),
+        };
     }
 
     // A view offset sits after every \r removed before it.
@@ -157,8 +157,9 @@ export const findMatches = (source: string, oldString: string, newString: string
         tier,
         matches,
         replacementFor: (m) => {
-            const ending = endingOf(source.slice(m.start, m.end), source);
-            const text = quoted(m, replacement);
+            const region = source.slice(m.start, m.end);
+            const ending = endingOf(region, source);
+            const text = rewrite(region.replaceAll(CRLF, "\n"), search, replacement);
             return ending === "\n" ? text : text.replaceAll("\n", ending);
         },
     };

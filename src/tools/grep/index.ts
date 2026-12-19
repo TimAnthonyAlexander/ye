@@ -154,13 +154,52 @@ const search = async (opts: SearchOpts, ctx: ToolContext): Promise<string> => {
     });
 };
 
-// The longest identifier in a pattern, once regex escapes are dropped: the
-// part a guessed pattern is usually right about. `export function foo` misses
-// when foo is declared `export const`, and `foo` alone finds it.
+// Words a guessed declaration gets wrong; the name next to them is what it is
+// usually right about.
+const KEYWORDS = new Set([
+    "export",
+    "default",
+    "function",
+    "const",
+    "let",
+    "var",
+    "class",
+    "interface",
+    "type",
+    "enum",
+    "import",
+    "from",
+    "async",
+    "await",
+    "return",
+    "static",
+    "public",
+    "private",
+    "protected",
+    "readonly",
+    "abstract",
+    "extends",
+    "implements",
+    "def",
+    "func",
+    "pub",
+    "struct",
+    "impl",
+    "trait",
+    "self",
+    "this",
+    "new",
+]);
+
+// The longest name in a pattern that is not a keyword, once regex escapes are
+// dropped. `export function foo` misses when foo is declared `export const`,
+// and `foo` alone finds it.
 export const identifierOf = (pattern: string): string | null => {
     const words = pattern.replace(/\\./g, " ").match(/[A-Za-z_$][\w$]*/g) ?? [];
-    const best = words.reduce<string>((a, w) => (w.length > a.length ? w : a), "");
-    return best.length >= 4 && best !== pattern ? best : null;
+    const best = words
+        .filter((w) => !KEYWORDS.has(w))
+        .reduce<string>((a, w) => (w.length > a.length ? w : a), "");
+    return best.length >= 3 && best !== pattern ? best : null;
 };
 
 interface Variant {
