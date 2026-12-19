@@ -7,10 +7,12 @@ import type { Event, StopReason } from "./events.ts";
 import { dropGhostWaitNudge } from "./ghostWait.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
+import { systemNote } from "./systemNote.ts";
 import { ULTRATHINK_NOTE } from "./ultrathink.ts";
 
-const FINAL_TURN_NOTE =
-    "<system-note>This is your last turn: your turn budget is used up after this reply. Do not call any more tools. Write your final report now from what you have found so far, and say plainly what you did not get to. This reply is the only thing the parent agent receives.</system-note>";
+const FINAL_TURN_NOTE = systemNote(
+    "This is your last turn: your turn budget is used up after this reply. Do not call any more tools. Write your final report now from what you have found so far, and say plainly what you did not get to. This reply is the only thing the parent agent receives.",
+);
 
 export type { Event, StopReason } from "./events.ts";
 export { newShapingFlags, newTurnState, resetShapingFlags } from "./state.ts";

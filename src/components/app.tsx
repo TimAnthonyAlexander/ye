@@ -166,7 +166,8 @@ import {
 import { ChatInput, type ChatInputHandle } from "./input.tsx";
 import { resolveVoice } from "../voice/index.ts";
 import { isSpeaking, speak, stopSpeaking } from "../voice/speak.ts";
-import { stripDictationNote, withDictationNote } from "../voice/dictationNote.ts";
+import { withDictationNote } from "../voice/dictationNote.ts";
+import { stripNotes } from "../pipeline/systemNote.ts";
 import { spokenReply } from "../voice/spokenReply.ts";
 import {
     isSpokenModeOn,
@@ -341,12 +342,16 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
 
     for (const msg of replayed.history as readonly Message[]) {
         if (msg.role === "user" && typeof msg.content === "string") {
+            // The user never saw Ye's notes; a message that was nothing but one
+            // (a background wakeup) gets no bubble, as it had none live.
+            const shown = stripNotes(msg.content);
+            if (shown === "" && msg.content.trim() !== "") continue;
             const mode = replayed.userModes.get(msg);
             items.push({
                 kind: "message",
                 id: newChatItemId(),
                 role: "user",
-                content: stripDictationNote(msg.content),
+                content: shown,
                 ...(mode !== undefined ? { mode } : {}),
             });
             continue;

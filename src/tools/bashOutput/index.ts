@@ -26,7 +26,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
                 ok: false,
                 error:
                     `${task.id} is still running and has produced no output yet, so there is nothing to read. ` +
-                    `Its full output is delivered to you automatically in a <system-reminder> when it finishes, even if you have ended your turn and gone idle. ` +
+                    `Its full output is delivered to you automatically in a <system-note> when it finishes, even if you have ended your turn and gone idle. ` +
                     `END YOUR TURN and wait to be woken rather than checking again.`,
             };
         }
@@ -50,7 +50,7 @@ export const BashOutputTool: Tool = {
     description:
         "Read a background bash task's partial output while it runs. Use it ONLY when you need that partial output to decide " +
         "something you cannot defer (e.g. early build logs) — NOT to check whether the task is done, which is never something " +
-        "you need to do: the full output is delivered to you automatically in a system-reminder when the task finishes, even " +
+        "you need to do: the full output is delivered to you automatically in a <system-note> when the task finishes, even " +
         "while you are idle. Calling it on a task that has produced no output yet returns an error.",
     annotations: { readOnlyHint: true },
     schema: {

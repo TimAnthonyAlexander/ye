@@ -96,6 +96,22 @@ describe("extractSession", () => {
         expect(messages[0]?.text).toBe("rename it");
     });
 
+    test("a note-only message, in the current or the oldest form, is not a user message", () => {
+        const { messages } = extractSession(
+            jsonl(
+                line("user.message", {
+                    content:
+                        '\n\n<system-note from="ye" hidden-from-user="true">\nA background bash task finished.\n</system-note>',
+                }),
+                line("user.message", {
+                    content: "<system-reminder>A monitor stopped.</system-reminder>",
+                }),
+                line("user.message", { content: "real words" }),
+            ),
+        );
+        expect(messages.map((m) => m.text)).toEqual(["real words"]);
+    });
+
     test("broken lines are skipped", () => {
         const { messages } = extractSession(
             `{"ts":"x","type":"user.message","content":"ok"}\n{"type":"user.message",broken\n`,

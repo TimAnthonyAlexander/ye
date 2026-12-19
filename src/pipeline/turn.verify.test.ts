@@ -221,7 +221,7 @@ describe("post-edit verification in runTurn", () => {
         );
         expect(stopReason).toBe("continue");
         const injected = lastContent(state);
-        expect(injected).toContain("<system-reminder>");
+        expect(injected).toContain('<system-note from="ye" hidden-from-user="true">');
         expect(injected).toContain("Post-edit verification");
         expect(injected).toContain("echo assertion-blew-up; exit 1");
         expect(injected).toContain("assertion-blew-up");

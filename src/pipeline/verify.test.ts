@@ -181,7 +181,7 @@ describe("formatVerifyReminder", () => {
 
     test("V12 retryable failure tells the model to fix and finish", () => {
         const text = formatVerifyReminder(failure, false);
-        expect(text).toContain("<system-reminder>");
+        expect(text).toContain('<system-note from="ye" hidden-from-user="true">');
         expect(text).toContain("bun test");
         expect(text).toContain("1 fail");
         expect(text).not.toContain("will not be retried");

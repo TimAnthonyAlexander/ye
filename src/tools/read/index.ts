@@ -4,6 +4,7 @@ import { imageDir, prepareImageFile } from "../../images/prepare.ts";
 import type { ImageToolValue } from "../../images/types.ts";
 import { collectNestedNotes } from "../../memory/index.ts";
 import { peekMonitorManager } from "../../monitors/index.ts";
+import { systemNote } from "../../pipeline/systemNote.ts";
 import { peekBackgroundManager } from "../bash/background.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { hashContent, recordFile } from "../fs.ts";
@@ -81,7 +82,9 @@ const nestedNotesReminder = async (path: string, ctx: ToolContext): Promise<stri
     for (const n of fresh) injectedNotes.add(`${ctx.sessionId}\u0000${n.path}`);
 
     const blocks = fresh.map((n) => `----- ${n.path} -----\n\n${n.content}`).join("\n\n");
-    return `\n<system-reminder>\nNested project notes that apply to this file's directory and everything below it:\n\n${blocks}\n</system-reminder>`;
+    return systemNote(
+        `Nested project notes that apply to this file's directory and everything below it:\n\n${blocks}`,
+    );
 };
 
 // Claude Code dropped TaskOutput and reads a background task's output file with
@@ -97,14 +100,14 @@ const backgroundOutputHint = async (path: string, sessionId: string): Promise<st
     }
     const { getBackgroundSubagentManager } = await import("../../subagents/background.ts");
     if (getBackgroundSubagentManager(sessionId).poll(id) !== undefined) {
-        return `"${id}" is a background subagent, not a file. Its result arrives on its own in a <system-reminder> when it finishes; TaskOutput (task_id: "${id}") reads it after that.`;
+        return `"${id}" is a background subagent, not a file. Its result arrives on its own in a <system-note> when it finishes; TaskOutput (task_id: "${id}") reads it after that.`;
     }
     if (
         peekMonitorManager(sessionId)
             ?.list()
             .some((m) => m.id === id)
     ) {
-        return `"${id}" is a monitor, not a file. Its outcome arrives on its own in a <system-reminder> when it fires.`;
+        return `"${id}" is a monitor, not a file. Its outcome arrives on its own in a <system-note> when it fires.`;
     }
     return null;
 };

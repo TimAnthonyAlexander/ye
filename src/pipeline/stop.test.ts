@@ -164,8 +164,8 @@ describe("shouldNudgePlanStart", () => {
         expect(shouldNudgePlanStart(false, "end_turn")).toBe(false);
     });
 
-    test("N5 reminder is a system-reminder that tells the model to start", () => {
-        expect(PLAN_START_REMINDER).toContain("<system-reminder>");
+    test("N5 reminder is a system note that tells the model to start", () => {
+        expect(PLAN_START_REMINDER).toContain('<system-note from="ye" hidden-from-user="true">');
         expect(PLAN_START_REMINDER.toLowerCase()).toContain("begin executing");
     });
 });

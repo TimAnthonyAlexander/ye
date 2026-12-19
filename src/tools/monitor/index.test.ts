@@ -119,7 +119,7 @@ describe("Monitor", () => {
             const text = await start({ reason: "build finishes", at: FAR_FUTURE });
             expect(text).toContain("automatically");
             expect(text).toContain("idle");
-            expect(text).toContain("<system-reminder>");
+            expect(text).toContain("<system-note>");
         });
 
         test("never tells the model to check on the monitor", async () => {

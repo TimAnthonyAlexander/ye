@@ -3,6 +3,7 @@ import { resolveInternalCall } from "../providers/internalCall.ts";
 import type { Message, Provider } from "../providers/index.ts";
 import { appendUsageRecord } from "../storage/usage.ts";
 import type { SessionState } from "./state.ts";
+import { systemNote } from "./systemNote.ts";
 
 export const MAX_GOAL_CHARS = 4000;
 // Checks in a row with no tool call between them: the model is answering the
@@ -85,7 +86,7 @@ export const goalDirective = (condition: string): string =>
     `Goal: ${condition}\n\nWork toward this goal now. Each time you stop, a separate model checks the goal against this conversation. It cannot run commands or read files, so make the evidence appear here: run the check that proves the goal and let its output show. If the goal cannot be met, say plainly why.`;
 
 const notMetNote = (condition: string, reason: string): string =>
-    `<system-note>The goal is not met yet: ${reason}\nKeep working toward it: ${condition}</system-note>`;
+    systemNote(`The goal is not met yet: ${reason}\nKeep working toward it: ${condition}`);
 
 const JUDGE_SYSTEM =
     "You check whether a goal has been reached in a coding session. You see only the session transcript; you cannot run anything. Judge from what the transcript shows, not from what the assistant claims without evidence. Reply with one JSON object and nothing else.";

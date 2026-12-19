@@ -417,7 +417,7 @@ describe("monitor drain", () => {
         );
     };
 
-    test("a finished monitor reaches history exactly once as a system-reminder", async () => {
+    test("a finished monitor reaches history exactly once as a system note", async () => {
         const mgr = getMonitorManager(monitorSession);
         const id = mgr.start({ reason: "wait for the build", condition: "true" }, workDir);
         for (let i = 0; i < 400 && !mgr.hasUndelivered(); i += 1) {
@@ -435,7 +435,7 @@ describe("monitor drain", () => {
         );
         expect(notices).toHaveLength(1);
         expect(notices[0]!.role).toBe("user");
-        expect(notices[0]!.content).toContain("<system-reminder>");
+        expect(notices[0]!.content).toContain('<system-note from="ye" hidden-from-user="true">');
         expect(notices[0]!.content).toContain("OUTCOME condition_met");
 
         await runOneTurn(state);

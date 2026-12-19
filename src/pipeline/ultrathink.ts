@@ -1,3 +1,5 @@
+import { systemNote } from "./systemNote.ts";
+
 const KEYWORD = /(?<![\w/.-])ultrathink(?![\w/-]|\.\w)/gi;
 
 // Where the keyword counts, as [start, end) offsets into the prompt: a word the
@@ -15,5 +17,6 @@ export const ultrathinkSpans = (prompt: string): readonly (readonly [number, num
 
 export const hasUltrathink = (prompt: string): boolean => ultrathinkSpans(prompt).length > 0;
 
-export const ULTRATHINK_NOTE =
-    "<system-note>The user asked you to ultrathink about this request. Reason it through thoroughly before you act or answer: check your assumptions against the code, weigh the alternatives, and verify the details. This chain runs at raised reasoning effort.</system-note>";
+export const ULTRATHINK_NOTE = systemNote(
+    "The user asked you to ultrathink about this request. Reason it through thoroughly before you act or answer: check your assumptions against the code, weigh the alternatives, and verify the details. This chain runs at raised reasoning effort.",
+);

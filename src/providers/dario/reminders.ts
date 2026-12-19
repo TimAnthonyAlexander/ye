@@ -12,11 +12,13 @@ import type { Message } from "../types.ts";
 // Neither is true of a current dario. Since 5.5.80 `sanitizeMessages` returns
 // before scrubbing anything for a request `isGenuineCCClient` accepts, which
 // every Ye request is (./passthrough.ts), and the empty-block breakpoint bug
-// was fixed upstream (dario#1117). The rename stays as a safety net: it costs
-// the model nothing (same framing, another name), and it keeps reminders alive
-// if a request ever misses the passthrough shape or meets an older proxy the
-// user runs themselves — dario's own `--preserve-orchestration-tags` opt-out
-// is a daemon flag Ye cannot rely on.
+// was fixed upstream (dario#1117). Ye itself now writes every note as
+// `<system-note>` (pipeline/systemNote.ts), but a resumed session recorded
+// before that still carries `<system-reminder>` in its history, so the rename
+// stays as a safety net for those: it keeps them alive if a request ever misses
+// the passthrough shape or meets an older proxy the user runs themselves —
+// dario's own `--preserve-orchestration-tags` opt-out is a daemon flag Ye
+// cannot rely on.
 const OPEN = /<system-reminder>/g;
 const CLOSE = /<\/system-reminder>/g;
 

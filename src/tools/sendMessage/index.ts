@@ -43,14 +43,14 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
             ok: true,
             value:
                 `Message queued for ${id}, which is still running. It reads it at the start of its next turn. ` +
-                `Its result is delivered to you automatically in a <system-reminder> when it finishes; END YOUR TURN if you have nothing else to do.`,
+                `Its result is delivered to you automatically in a <system-note> when it finishes; END YOUR TURN if you have nothing else to do.`,
         };
     }
     return {
         ok: true,
         value:
             `${id} had finished and is now resumed with your message, keeping its earlier conversation. ` +
-            `It runs in the background as before: its new result is delivered to you automatically in a <system-reminder> when it finishes. ` +
+            `It runs in the background as before: its new result is delivered to you automatically in a <system-note> when it finishes. ` +
             `If you have no other work to do right now, END YOUR TURN — you will be woken.`,
     };
 };

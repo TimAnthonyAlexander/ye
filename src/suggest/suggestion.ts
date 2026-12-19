@@ -1,3 +1,4 @@
+import { stripNotes } from "../pipeline/systemNote.ts";
 import type { Message } from "../providers/types.ts";
 
 export const MAX_SUGGESTION_CHARS = 72;
@@ -69,13 +70,13 @@ export const sanitizeSuggestion = (raw: string): string | null => {
 
 // Git status, background notices and @-mentioned file contents ride on user
 // messages, but the user never typed them.
-const INJECTED_BLOCKS = /<(system-note|mentioned-files)>[\s\S]*?<\/\1>/g;
+const MENTIONED_FILES = /<mentioned-files>[\s\S]*?<\/mentioned-files>/g;
 const TRANSCRIPT_TAGS = /<\/?(?:conversation|next)>/gi;
 
 const spokenText = (msg: Message): string | null => {
     if (msg.role !== "user" && msg.role !== "assistant") return null;
     if (typeof msg.content !== "string") return null;
-    const text = msg.content.replace(INJECTED_BLOCKS, "").trim();
+    const text = stripNotes(msg.content.replace(MENTIONED_FILES, ""));
     return text.length > 0 ? text : null;
 };
 

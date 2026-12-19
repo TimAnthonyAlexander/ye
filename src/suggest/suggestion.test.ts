@@ -155,6 +155,15 @@ const history: readonly Message[] = [
     { role: "user", content: "<system-note>git status unchanged since last turn</system-note>" },
     {
         role: "user",
+        content: "<system-reminder>A background bash task finished.</system-reminder>",
+    },
+    {
+        role: "user",
+        content:
+            '\n\n<system-note from="ye" hidden-from-user="true">\nworking tree clean\n</system-note>',
+    },
+    {
+        role: "user",
         content:
             "also check @src/a.ts\n<mentioned-files>secret file body</mentioned-files>\n<system-note>working tree clean</system-note>",
     },

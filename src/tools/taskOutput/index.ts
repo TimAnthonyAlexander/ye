@@ -27,7 +27,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
             ok: false,
             error:
                 `${task.id} is still running, and a running subagent has no partial output to read — this call can never tell you anything. ` +
-                `Its summary is delivered to you automatically in a <system-reminder> the moment it finishes, even if you have ended your turn and gone idle. ` +
+                `Its summary is delivered to you automatically in a <system-note> the moment it finishes, even if you have ended your turn and gone idle. ` +
                 `END YOUR TURN and wait to be woken. Do not call TaskOutput on ${task.id} again; use KillAgent if you no longer want its result.`,
         };
     }
@@ -59,7 +59,7 @@ export const TaskOutputTool: Tool = {
         "completed and its summary is no longer in your context. This is NOT a progress or status check: calling it on a " +
         "still-running subagent returns an ERROR and no information, because a running subagent has no partial output. " +
         "You never need it to learn that a subagent finished — the summary is delivered to you automatically in a " +
-        "system-reminder when it does, even while you are idle.",
+        "<system-note> when it does, even while you are idle.",
     annotations: { readOnlyHint: true },
     schema: {
         type: "object",

@@ -19,6 +19,7 @@ import { transcriptable, type Event, type StopReason } from "./events.ts";
 import { changedFilesNote } from "./changedFiles.ts";
 import { injectGitStatus } from "./gitStatus.ts";
 import { saveSeenFiles } from "./seenFiles.ts";
+import { systemNote } from "./systemNote.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
 import { runShapers } from "./shapers/index.ts";
@@ -68,8 +69,9 @@ export interface TurnDeps {
 }
 
 const MAX_CUTOFF_CONTINUES = 2;
-const OUTPUT_CUTOFF_REMINDER =
-    "<system-reminder>Your last reply was cut off at the output token limit before it finished, so any tool call you were writing was lost and nothing ran. Continue from where you stopped. Keep each reply well under the limit: think less per step, and write a large file in parts (Write the first part, then Edit to append the rest).</system-reminder>";
+const OUTPUT_CUTOFF_REMINDER = systemNote(
+    "Your last reply was cut off at the output token limit before it finished, so any tool call you were writing was lost and nothing ran. Continue from where you stopped. Keep each reply well under the limit: think less per step, and write a large file in parts (Write the first part, then Edit to append the rest).",
+);
 
 const buildAssistantMessage = (
     text: string,
@@ -188,7 +190,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     for (const task of bgMgr.drainCompleted()) {
         state.history.push({
             role: "user",
-            content: `<system-reminder>\n${formatBackgroundNotice(task, Date.now() - task.startedAt)}\n</system-reminder>`,
+            content: systemNote(formatBackgroundNotice(task, Date.now() - task.startedAt)),
         });
     }
 
@@ -216,7 +218,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         }
         state.history.push({
             role: "user",
-            content: `<system-reminder>\n${body}\n${runningNote}\n</system-reminder>`,
+            content: systemNote(`${body}\n${runningNote}`),
         });
     }
 
@@ -227,7 +229,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     for (const task of monitorMgr.drainCompleted()) {
         state.history.push({
             role: "user",
-            content: `<system-reminder>\n${monitorCompletionNotice(task)}\n</system-reminder>`,
+            content: systemNote(monitorCompletionNotice(task)),
         });
     }
 
@@ -237,7 +239,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     if (wakeup !== undefined) {
         state.history.push({
             role: "user",
-            content: `<system-reminder>\n${scheduledWakeupNotice(wakeup)}\n</system-reminder>`,
+            content: systemNote(scheduledWakeupNotice(wakeup)),
         });
     }
 

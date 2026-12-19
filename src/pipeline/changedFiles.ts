@@ -5,6 +5,7 @@ import { HISTORY_FILE, PROJECTS_DIR, USAGE_FILE } from "../storage/paths.ts";
 import { hashContent, recordFile } from "../tools/fs.ts";
 import type { TurnState } from "../tools/types.ts";
 import { prettyPath } from "../ui/path.ts";
+import { systemNote } from "./systemNote.ts";
 
 // Files Ye appends to on every turn: its session transcripts, the prompt
 // history and the usage log. A change to one is never news to the model, and
@@ -104,10 +105,8 @@ export const changedFilesNote = async (
     const legend = diffShown
         ? " Diff lines are numbered as the file reads now, `+` marks an added line and `-` a removed one."
         : "";
-    return (
-        "<system-note>\n" +
+    return systemNote(
         `Files changed outside your own Edit and Write calls (by the user, a formatter or a command). Keep these changes; do not undo them unless the user asks.${legend}\n\n` +
-        `${sections.join("\n\n")}\n` +
-        "</system-note>"
+            sections.join("\n\n"),
     );
 };

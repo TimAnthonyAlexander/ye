@@ -43,7 +43,7 @@ const STATIC_DESCRIPTION =
     "is returned to you. Use a subagent when the task would otherwise pollute your context " +
     "with many tool calls. " +
     "By DEFAULT the subagent runs in the BACKGROUND: Task returns immediately with a " +
-    "task ID and its summary is delivered to you automatically in a system-reminder when it " +
+    "task ID and its summary is delivered to you automatically in a <system-note> when it " +
     "finishes, even while you are idle. So fire one or several, then either do unrelated work " +
     "or end your turn — ending your turn is how you wait, and a running subagent cannot be " +
     "inspected (TaskOutput errors until it finishes). Pass run_in_background: false " +
@@ -184,7 +184,7 @@ const execute = async (
                 summary:
                     `Background subagent started: ${id}\nKind: ${kind}\nPrompt: ${prompt}\n` +
                     `${id} is now running on its own. There is nothing to check and nothing to wait for in this turn: ` +
-                    `its summary is delivered to you automatically in a <system-reminder> the moment it finishes, even if you have ended your turn and gone idle. ` +
+                    `its summary is delivered to you automatically in a <system-note> the moment it finishes, even if you have ended your turn and gone idle. ` +
                     `If you have no other work to do right now, END YOUR TURN — you will be woken. ` +
                     `Do NOT call TaskOutput on ${id}; while it runs TaskOutput returns an error and no information. ` +
                     `KillAgent stops it if you no longer want its result.`,

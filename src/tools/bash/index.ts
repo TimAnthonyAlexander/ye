@@ -86,7 +86,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
             ok: true,
             value:
                 `Background task started: ${id}\nCommand: ${command}\n` +
-                `${id} is now running on its own. Its full output is delivered to you automatically in a <system-reminder> when it finishes, ` +
+                `${id} is now running on its own. Its full output is delivered to you automatically in a <system-note> when it finishes, ` +
                 `even if you have ended your turn and gone idle. If you have no other work to do right now, END YOUR TURN — you will be woken. ` +
                 `Do NOT call BashOutput to find out whether it is done; that is never something you need to check. ` +
                 `Call BashOutput only if you need this task's partial output to decide something you cannot defer. KillShell stops it.`,
@@ -164,7 +164,7 @@ export const BashTool: Tool = {
         "Do NOT use this to start dev servers, watchers, or any command that runs indefinitely — those will hang the turn until timeout. " +
         "Never use this to change a file (`sed -i`, `perl -i`, scripts that write files, heredocs, `>` redirects): every file change goes through Edit or Write. " +
         "For long-running commands (builds, test suites, installs), set `run_in_background: true` to start the command as a background task and continue working while it runs. " +
-        "Its output is then delivered to you automatically in a system-reminder when it finishes, even while you are idle — so end your turn and wait rather than checking on it. " +
+        "Its output is then delivered to you automatically in a <system-note> when it finishes, even while you are idle — so end your turn and wait rather than checking on it. " +
         "BashOutput reads a running task's partial output when you need it to decide something you cannot defer (never to check whether it is done); KillShell stops a task. " +
         "v1 has NO sandbox: in AUTO mode this command runs immediately with the user's privileges. " +
         "Prefer Read/Edit/Write/Glob/Grep over Bash when they fit.",

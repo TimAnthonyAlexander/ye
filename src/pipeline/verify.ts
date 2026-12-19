@@ -1,6 +1,7 @@
 import { resolveVerify } from "../config/detect.ts";
 import type { Config, VerifyConfig } from "../config/types.ts";
 import { killGroupHard } from "../tools/bash/kill.ts";
+import { systemNote } from "./systemNote.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const OUTPUT_CAP = 4_000;
@@ -181,5 +182,5 @@ export const formatVerifyReminder = (failure: VerifyFailure, final: boolean): st
         ? `Verification has now failed ${MAX_VERIFY_CONTINUATIONS + 1} times and will not be retried automatically. Stop retrying and tell the user it is still failing.`
         : "Fix the cause, then finish. Verification runs again when you next stop.";
     const body = failure.output.length > 0 ? `Output (tail):\n${failure.output}\n` : "";
-    return `<system-reminder>\nPost-edit verification: ${headline}\n${body}${closing}\n</system-reminder>`;
+    return systemNote(`Post-edit verification: ${headline}\n${body}${closing}`);
 };

@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import type { Config } from "../config/index.ts";
 import type { SessionState } from "./state.ts";
+import { systemNote } from "./systemNote.ts";
 
 export interface GitStatusInjection {
     readonly content: string;
@@ -102,7 +103,7 @@ export const injectGitStatus = async (
 
     const content =
         output === ""
-            ? "<system-reminder>working tree clean (no uncommitted changes)</system-reminder>"
-            : `<system-reminder>\ngit status --porcelain (${maxLines} line limit):\n${output}\n</system-reminder>`;
+            ? systemNote("working tree clean (no uncommitted changes)")
+            : systemNote(`git status --porcelain (${maxLines} line limit):\n${output}`);
     state.history.push({ role: "user", content });
 };

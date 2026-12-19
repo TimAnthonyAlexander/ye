@@ -51,8 +51,9 @@ export const buildDarioFromConfig = (config: Config): Provider => {
     // shared adapter cannot see. It replaces the whole tool array with Claude
     // Code's unless the request is shaped like a CC one, so two marker system
     // blocks go in front (./passthrough.ts); and outside that path it deletes
-    // `<system-reminder>` blocks, so they are renamed as a safety net
-    // (./reminders.ts). Both run before the adapter builds the body.
+    // `<system-reminder>` blocks, which older sessions' history still carries,
+    // so they are renamed as a safety net (./reminders.ts). Both run before the
+    // adapter builds the body.
     return {
         id: inner.id,
         capabilities: inner.capabilities,

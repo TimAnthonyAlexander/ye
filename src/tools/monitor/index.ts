@@ -74,7 +74,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         `Reason: ${args.reason}`,
         watching,
         `${id} is now running on its own. There is nothing to check and nothing to wait for in this turn: ` +
-            `its outcome and captured output are delivered to you automatically in a <system-reminder> the moment it finishes, ` +
+            `its outcome and captured output are delivered to you automatically in a <system-note> the moment it finishes, ` +
             `even if you have ended your turn and gone idle. ` +
             `If you have no other work to do right now, END YOUR TURN — you will be woken. ` +
             `Do NOT run the condition yourself to see where it is at, and do NOT start a second monitor for the same thing. ` +
@@ -104,7 +104,7 @@ export const MonitorTool: Tool = {
         "MUST be cheap and free of side effects: a check, never an action. Approving this monitor " +
         "approves every future poll of that command, without a further prompt. " +
         "Monitor returns immediately with an id and the result arrives on its own in a " +
-        "<system-reminder>, so start it and then end your turn rather than waiting.",
+        "<system-note>, so start it and then end your turn rather than waiting.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",

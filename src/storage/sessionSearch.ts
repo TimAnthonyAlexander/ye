@@ -1,5 +1,6 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { stripNotes } from "../pipeline/systemNote.ts";
 import { PROJECTS_DIR, getProjectMetaPath, getProjectSessionsDir } from "./paths.ts";
 import { resolveTitle } from "./titleText.ts";
 
@@ -36,10 +37,7 @@ const TYPE_AT_START = /"type":"([^"]+)"/;
 
 // Text Ye adds to a prompt that the user did not write.
 const stripInjected = (text: string): string =>
-    text
-        .replace(/<system-note>[\s\S]*?<\/system-note>/g, "")
-        .replace(/<mentioned-files>[\s\S]*?<\/mentioned-files>/g, "")
-        .trim();
+    stripNotes(text.replace(/<mentioned-files>[\s\S]*?<\/mentioned-files>/g, ""));
 
 const CALL_ARG_KEYS = ["path", "command", "pattern", "query", "url", "prompt", "condition"];
 const MAX_CALL_CHARS = 100;

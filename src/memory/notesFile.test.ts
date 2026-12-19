@@ -239,17 +239,17 @@ const readValue = async (path: string, ctx: ToolContext): Promise<string> => {
 };
 
 describe("Read tool nested notes injection", () => {
-    test("appends a system-reminder after the read output, header untouched", async () => {
+    test("appends a system note after the read output, header untouched", async () => {
         await write("a/CLAUDE.md", "nested rules");
         const target = await write("a/file.ts", "line1\nline2\n");
         const value = await readValue(target, makeCtx());
 
         expect(value.split("\n")[0]).toBe(`<read path="${target}" lines="2" range="1-2">`);
         expect(value).toContain("\n1\tline1");
-        expect(value).toContain("<system-reminder>");
+        expect(value).toContain("<system-note");
         expect(value).toContain(join(root, "a/CLAUDE.md"));
         expect(value).toContain("nested rules");
-        expect(value.indexOf("<system-reminder>")).toBeGreaterThan(value.indexOf("\n2\tline2"));
+        expect(value.indexOf("<system-note")).toBeGreaterThan(value.indexOf("\n2\tline2"));
     });
 
     test("injects each nested notes file at most once per session", async () => {
@@ -274,13 +274,13 @@ describe("Read tool nested notes injection", () => {
         await write("CLAUDE.md", "root rules");
         const target = await write("file.ts", "x\n");
         const value = await readValue(target, makeCtx());
-        expect(value).not.toContain("<system-reminder>");
+        expect(value).not.toContain("<system-note");
         expect(value).not.toContain("root rules");
     });
 
     test("reading the nested notes file itself does not echo it back", async () => {
         const notes = await write("a/CLAUDE.md", "nested rules");
         const value = await readValue(notes, makeCtx());
-        expect(value).not.toContain("<system-reminder>");
+        expect(value).not.toContain("<system-note");
     });
 });

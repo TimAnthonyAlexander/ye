@@ -2,6 +2,7 @@ import { getBackgroundManager } from "../tools/bash/background.ts";
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
 import { getMonitorManager } from "../monitors/index.ts";
 import { hasPendingWakeup, wakeupDue } from "./scheduledWakeup.ts";
+import { systemNote } from "./systemNote.ts";
 
 const POLL_INTERVAL_MS = 500;
 
@@ -15,12 +16,16 @@ export type BackgroundKind = "bash" | "subagent" | "monitor" | "wakeup";
 // has it — an earlier version said "check its output" and the model answered by
 // calling TaskOutput.
 export const WAKEUP_REMINDERS: Readonly<Record<BackgroundKind, string>> = {
-    bash: "<system-reminder>A background bash task finished. Its full output is included below — you already have it, so do not call BashOutput to fetch it.</system-reminder>",
-    subagent:
-        "<system-reminder>A background subagent finished. Its summary is included below — you already have it, so do not call TaskOutput to fetch it.</system-reminder>",
-    monitor:
-        "<system-reminder>A monitor stopped. Its outcome and captured output are included below — you already have them, so do not call Monitor to fetch them. Read the OUTCOME word before concluding anything: it describes what the monitor observed, not the state of the thing being watched.</system-reminder>",
-    wakeup: "<system-reminder>The wakeup you scheduled is due. Its reason is included below.</system-reminder>",
+    bash: systemNote(
+        "A background bash task finished. Its full output is included below — you already have it, so do not call BashOutput to fetch it.",
+    ),
+    subagent: systemNote(
+        "A background subagent finished. Its summary is included below — you already have it, so do not call TaskOutput to fetch it.",
+    ),
+    monitor: systemNote(
+        "A monitor stopped. Its outcome and captured output are included below — you already have them, so do not call Monitor to fetch them. Read the OUTCOME word before concluding anything: it describes what the monitor observed, not the state of the thing being watched.",
+    ),
+    wakeup: systemNote("The wakeup you scheduled is due. Its reason is included below."),
 };
 
 const KINDS: readonly BackgroundKind[] = ["bash", "subagent", "monitor", "wakeup"];

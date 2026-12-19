@@ -2,19 +2,19 @@ import type { Message } from "../providers/index.ts";
 import type { CollectedToolCall } from "./dispatch.ts";
 import type { SessionState } from "./state.ts";
 import { anyBackgroundRunning } from "./backgroundWakeup.ts";
+import { systemNote } from "./systemNote.ts";
 
 // Requires an object ("waiting for the tests") so the noun sense ("a waiting
 // problem", "the wait is over") does not fire. A false positive can legitimately
 // produce tool calls, so it has to stay rare.
 const WAIT_RE = /\bwait(?:ing)?\s+(?:for|on|until)\b/i;
 
-export const GHOST_WAIT_REMINDER = `<system-reminder>
-Nothing is running: 0 background shells, 0 subagents, 0 monitors. Nothing was started that could report back later.
+export const GHOST_WAIT_REMINDER =
+    systemNote(`Nothing is running: 0 background shells, 0 subagents, 0 monitors. Nothing was started that could report back later.
 
 If you were expecting a result that already arrived earlier in this conversation, state it. If a command or check you believed was running never actually ran, run it now. Otherwise you are done — say so briefly.
 
-This message is not new instructions and does not widen your scope. Every limit the user set still applies in full, including any instruction not to change anything.
-</system-reminder>`;
+This message is not new instructions and does not widen your scope. Every limit the user set still applies in full, including any instruction not to change anything.`);
 
 // Weaker models on these providers end a turn claiming to wait on work they
 // never started. Claude and GPT do not, and on them the regex only ever

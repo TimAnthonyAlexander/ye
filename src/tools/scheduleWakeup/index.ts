@@ -64,7 +64,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
                       : `The delay was clamped to ${seconds}s (allowed ${MIN_WAKEUP_DELAY_SEC}s to ${MAX_WAKEUP_DELAY_SEC}s).`,
               ]
             : []),
-        "END YOUR TURN now. You will be woken with the reason in a <system-reminder>. " +
+        "END YOUR TURN now. You will be woken with the reason in a <system-note>. " +
             "A message from the user does not cancel it; only stop: true, Ctrl+C or /clear do.",
     ];
     return { ok: true, value: lines.join("\n") };
@@ -76,7 +76,7 @@ export const ScheduleWakeupTool: Tool = {
         "Pace your own loop: resume this conversation after a delay instead of waiting now. " +
         `Give delaySeconds (${MIN_WAKEUP_DELAY_SEC}-${MAX_WAKEUP_DELAY_SEC}) and a short reason; ` +
         "optionally a prompt saying what to do when you wake. Then end your turn — you are woken " +
-        "with the reason in a <system-reminder>. Only one wakeup is pending at a time: a new call " +
+        "with the reason in a <system-note>. Only one wakeup is pending at a time: a new call " +
         "replaces it, and stop: true cancels it. A message from the user does not cancel it. Use it " +
         "for work that needs checking again later (a deploy, a CI run, a long job); for a shell " +
         "condition you can poll, Monitor is cheaper.",
