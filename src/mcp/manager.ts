@@ -1,6 +1,8 @@
+import { statSync } from "node:fs";
 import type { Tool, ToolContext, ToolResult } from "../tools/types.ts";
 import { McpClient, McpClosedError, type McpToolInfo } from "./client.ts";
 import {
+    defaultMcpPaths,
     loadMcpConfig,
     type McpConfigResult,
     type McpServerSpec,
@@ -55,6 +57,30 @@ let entries = new Map<string, Entry>();
 let skipped: readonly McpSkippedServer[] = [];
 let toolsByName = new Map<string, Tool>();
 let exitHookInstalled = false;
+
+type Loader = (root: string) => McpConfigResult;
+type Stamp = () => string;
+let loader: Loader = loadMcpConfig;
+let stamp: Stamp = () => "";
+let lastStamp = "";
+
+// The mtimes of every file a server can be configured in. A change means the
+// user (or the model, through `claude mcp add`) edited one, so the next turn
+// re-reads them instead of waiting for a restart.
+const configStamp = (projectRoot: string): Stamp => {
+    const p = defaultMcpPaths(projectRoot);
+    const files = [p.yeConfig, p.claudeJson, ...p.claudeSettings, p.projectMcpJson];
+    return () =>
+        files
+            .map((f) => {
+                try {
+                    return String(statSync(f).mtimeMs);
+                } catch {
+                    return "-";
+                }
+            })
+            .join(":");
+};
 
 const rebuild = (): void => {
     const next = new Map<string, Tool>();
@@ -130,6 +156,10 @@ const connect = (entry: Entry): Promise<void> => {
         try {
             const init = await client.connect(connectTimeoutMs());
             const infos = await client.listTools(connectTimeoutMs());
+            if (entries.get(entry.spec.name) !== entry) {
+                await client.close().catch(() => undefined);
+                return;
+            }
             entry.client = client;
             entry.state = "connected";
             delete entry.error;
@@ -198,34 +228,83 @@ const killStdioChildren = (): void => {
     }
 };
 
-// Starts every configured server in the background. Tools appear in
-// listTools() as each one connects; waitForMcp() lets a turn wait for the
-// first round.
-export const startMcp = (
-    projectRoot: string,
-    load: (root: string) => McpConfigResult = loadMcpConfig,
-): void => {
-    if (root !== undefined) return;
-    root = projectRoot;
-    const config = load(projectRoot);
+const startEntry = (spec: McpServerSpec): Entry => {
+    const entry: Entry = {
+        spec,
+        state: "connecting",
+        infos: [],
+        tools: [],
+        skippedTools: [],
+        ready: Promise.resolve(),
+    };
+    entries.set(spec.name, entry);
+    entry.ready = connect(entry);
+    return entry;
+};
+
+const stopEntry = (entry: Entry): void => {
+    const client = entry.client;
+    delete entry.client;
+    entry.state = "failed";
+    entry.error = "removed from config";
+    void client?.close().catch(() => undefined);
+};
+
+const sameTransport = (a: McpServerSpec, b: McpServerSpec): boolean =>
+    JSON.stringify(a.transport) === JSON.stringify(b.transport);
+
+// Keeps every server whose transport is unchanged, so a config edit never
+// drops a working connection; starts new and changed ones, stops removed ones.
+const applyConfig = (config: McpConfigResult): readonly string[] => {
     skipped = config.skipped;
-    entries = new Map();
+    const previous = entries;
+    const kept = new Map<string, Entry>();
     for (const spec of config.servers) {
-        const entry: Entry = {
-            spec,
-            state: "connecting",
-            infos: [],
-            tools: [],
-            skippedTools: [],
-            ready: Promise.resolve(),
-        };
-        entries.set(spec.name, entry);
-        entry.ready = connect(entry);
+        const old = previous.get(spec.name);
+        if (old && sameTransport(old.spec, spec)) kept.set(spec.name, old);
+    }
+    for (const [name, old] of previous) if (!kept.has(name)) stopEntry(old);
+    entries = kept;
+    const started: string[] = [];
+    for (const spec of config.servers) {
+        if (kept.has(spec.name)) continue;
+        startEntry(spec);
+        started.push(spec.name);
     }
     if (!exitHookInstalled && entries.size > 0) {
         exitHookInstalled = true;
         process.once("exit", killStdioChildren);
     }
+    rebuild();
+    return started;
+};
+
+// Starts every configured server in the background. Tools appear in
+// listTools() as each one connects; waitForMcp() lets a turn wait for the
+// first round.
+export const startMcp = (
+    projectRoot: string,
+    load: Loader = loadMcpConfig,
+    configChanged: Stamp = configStamp(projectRoot),
+): void => {
+    if (root !== undefined) return;
+    root = projectRoot;
+    loader = load;
+    stamp = configChanged;
+    lastStamp = stamp();
+    entries = new Map();
+    applyConfig(load(projectRoot));
+};
+
+// Picks up servers added, changed or removed since launch, without a restart.
+// Cheap when nothing changed: one stat per config file. Returns the names of
+// the servers it started.
+export const refreshMcp = (): readonly string[] => {
+    if (root === undefined) return [];
+    const now = stamp();
+    if (now === lastStamp) return [];
+    lastStamp = now;
+    return applyConfig(loader(root));
 };
 
 export const mcpTools = (): readonly Tool[] => [...toolsByName.values()];
@@ -300,4 +379,7 @@ export const resetMcpForTests = async (): Promise<void> => {
     root = undefined;
     entries = new Map();
     skipped = [];
+    loader = loadMcpConfig;
+    stamp = () => "";
+    lastStamp = "";
 };

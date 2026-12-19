@@ -1,5 +1,11 @@
 import type { McpSkippedServer } from "../mcp/config.ts";
-import { mcpStatus, reconnectMcp, type McpServerStatus } from "../mcp/index.ts";
+import {
+    mcpStatus,
+    reconnectMcp,
+    refreshMcp,
+    waitForMcp,
+    type McpServerStatus,
+} from "../mcp/index.ts";
 import type { SlashCommand } from "./types.ts";
 
 const USAGE = "/mcp · /mcp reconnect [name]";
@@ -57,6 +63,8 @@ export const McpCommand: SlashCommand = {
             .split(/\s+/)
             .filter((w) => w.length > 0);
         if (words.length === 0) {
+            refreshMcp();
+            await waitForMcp();
             const { servers, skipped } = mcpStatus();
             ctx.addSystemMessage(mcpLines(servers, skipped).join("\n"));
             return { kind: "ok" };

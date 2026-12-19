@@ -7,6 +7,7 @@ import {
     mcpInstructions,
     mcpStatus,
     mcpTools,
+    refreshMcp,
     resetMcpForTests,
     startMcp,
     waitForMcp,
@@ -111,6 +112,64 @@ test("an aborted call returns without waiting for the server", async () => {
     } as ToolContext);
     controller.abort();
     expect(await pending).toEqual({ ok: false, error: "aborted" });
+});
+
+test("refreshMcp starts added servers and stops removed ones without touching the rest", async () => {
+    let config: McpConfigResult = fake("first");
+    let version = 1;
+    startMcp(
+        import.meta.dir,
+        () => config,
+        () => String(version),
+    );
+    await waitForMcp();
+    const firstEcho = getMcpTool("mcp__first__echo");
+    expect(firstEcho).toBeDefined();
+
+    expect(refreshMcp()).toEqual([]);
+
+    config = { servers: [...fake("first").servers, ...fake("second").servers], skipped: [] };
+    version = 2;
+    expect(refreshMcp()).toEqual(["second"]);
+    await waitForMcp();
+    expect(getMcpTool("mcp__second__echo")).toBeDefined();
+    expect(getMcpTool("mcp__first__echo")).toBe(firstEcho!);
+
+    config = fake("second");
+    version = 3;
+    expect(refreshMcp()).toEqual([]);
+    expect(getMcpTool("mcp__first__echo")).toBeUndefined();
+    expect(mcpStatus().servers.map((s) => s.name)).toEqual(["second"]);
+    expect(await getMcpTool("mcp__second__echo")!.execute({ text: "still" }, ctx())).toEqual({
+        ok: true,
+        value: "echo: still",
+    });
+});
+
+test("a server whose command changed is restarted", async () => {
+    let config: McpConfigResult = fake("svc");
+    let version = 1;
+    startMcp(
+        import.meta.dir,
+        () => config,
+        () => String(version),
+    );
+    await waitForMcp();
+    config = {
+        servers: [
+            {
+                name: "svc",
+                source: "ye",
+                transport: { type: "stdio", command: "/nonexistent/mcp-server", args: [], env: {} },
+            },
+        ],
+        skipped: [],
+    };
+    version = 2;
+    expect(refreshMcp()).toEqual(["svc"]);
+    await waitForMcp();
+    expect(mcpStatus().servers[0]?.state).toBe("failed");
+    expect(mcpTools()).toHaveLength(0);
 });
 
 test("a server that cannot start is failed with the reason", async () => {

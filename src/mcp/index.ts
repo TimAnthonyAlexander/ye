@@ -4,6 +4,7 @@ export {
     mcpStatus,
     mcpTools,
     reconnectMcp,
+    refreshMcp,
     shutdownMcp,
     startMcp,
     waitForMcp,

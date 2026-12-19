@@ -5,7 +5,7 @@ import type { Message, Provider, ReasoningDetail, ToolCallRequest } from "../pro
 import type { SessionHandle } from "../storage/index.ts";
 import { assembleToolPool, getTool, type ToolResult, type TurnState } from "../tools/index.ts";
 import { applyArgAliases } from "../tools/argAliases.ts";
-import { waitForMcp } from "../mcp/manager.ts";
+import { refreshMcp, waitForMcp } from "../mcp/manager.ts";
 import { narrowAllowedTools } from "../tools/pool.ts";
 import { normalizePathArg } from "../tools/paths.ts";
 import { resolveToolAlias } from "../tools/toolAliases.ts";
@@ -245,7 +245,10 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
 
     // MCP servers connect in the background from launch. A prompt sent before
     // they finish waits for that first round (each bounded by MCP_TIMEOUT), so
-    // the first turn does not run without the tools the user configured.
+    // the first turn does not run without the tools the user configured. A
+    // server added since launch (`claude mcp add`, a config edit) starts here
+    // and is waited for the same way, so it needs no restart.
+    refreshMcp();
     await waitForMcp(signal);
 
     // A skill invoked on an earlier turn of this chain narrows the tool pool and

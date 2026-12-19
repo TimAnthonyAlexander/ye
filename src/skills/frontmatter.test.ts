@@ -165,6 +165,7 @@ describe("builtin skills", () => {
         const builtins = loadBuiltinSkills();
         expect(builtins.map((s) => s.manifest.name).sort()).toEqual([
             "browser",
+            "computer-use",
             "frontend-design",
             "project-init",
         ]);
