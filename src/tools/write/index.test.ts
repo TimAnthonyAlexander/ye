@@ -198,4 +198,51 @@ describe("WriteTool", () => {
         expect(existsSync(path)).toBe(true);
         expect(await readFile(path, "utf8")).toBe("v2");
     });
+
+    test("W9 overwriting a CRLF file with LF content keeps it CRLF", async () => {
+        const path = join(workDir, "crlf.txt");
+        await writeFile(path, "a\r\nb\r\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await WriteTool.execute({ path, content: "x\ny\nz\n" }, ctx);
+        expect(r.ok).toBe(true);
+        expect(await readFile(path, "utf8")).toBe("x\r\ny\r\nz\r\n");
+        const again = await WriteTool.execute({ path, content: "w\n" }, ctx);
+        expect(again.ok).toBe(true);
+    });
+
+    test("W10 content that carries \\r is written as given", async () => {
+        const path = join(workDir, "to-lf.txt");
+        await writeFile(path, "a\r\nb\r\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        await WriteTool.execute({ path, content: "x\r\ny\n" }, ctx);
+        expect(await readFile(path, "utf8")).toBe("x\r\ny\n");
+    });
+
+    test("W11 an LF file and a new file stay LF", async () => {
+        const path = join(workDir, "lf.txt");
+        await writeFile(path, "a\nb\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        await WriteTool.execute({ path, content: "x\ny\n" }, ctx);
+        expect(await readFile(path, "utf8")).toBe("x\ny\n");
+        const fresh = join(workDir, "fresh.txt");
+        await WriteTool.execute({ path: fresh, content: "x\ny\n" }, ctx);
+        expect(await readFile(fresh, "utf8")).toBe("x\ny\n");
+    });
+
+    test("W12 a BOM survives an overwrite, and the file stays editable", async () => {
+        const path = join(workDir, "bom.txt");
+        await writeFile(path, "\uFEFFold\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await WriteTool.execute({ path, content: "new\n" }, ctx);
+        expect(r.ok).toBe(true);
+        const bytes = new Uint8Array(await readFile(path));
+        expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+        expect(await Bun.file(path).text()).toBe("new\n");
+        const again = await WriteTool.execute({ path, content: "newer\n" }, ctx);
+        expect(again.ok).toBe(true);
+    });
 });

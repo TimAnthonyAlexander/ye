@@ -280,22 +280,24 @@ Reads a file from the local filesystem. Returns a header line (\`<read path="...
 
 Schema:
 - \`path\` (string, required) — absolute, \`~\`-prefixed, or relative to the working directory
-- \`offset\` (integer, optional) — 0-indexed line number to start at
+- \`offset\` (integer, optional) — 0-indexed line number to start at; a negative offset counts from the end (\`-50\` reads the last 50 lines)
 - \`limit\` (integer, optional, default 2000) — number of lines to return
 
 Notes:
 - A relative \`path\` is resolved against the working directory, so \`src/foo.ts\` and the full absolute path name the same file. \`~\` expands to the home directory. Prefer whichever is shorter to write.
+- A path that is not a file comes back with what you most likely meant: a directory is called one (list it with Glob), and a missing file gets up to three "Did you mean" paths (another case, extension or spelling, a misspelled folder, a path written from the wrong root). Read the suggested path instead of searching with Glob first. Suggestions are never read for you.
+- An \`offset\` past the end is an error that names the file's length.
 - Reading a path enables Edit/Write of the same path for the rest of the session. The invariant survives across user prompts: if the user says "Edit it" after you Read in the prior turn, just Edit — no need to Read again. Edit/Write re-hash the file before writing; if it drifted on disk (formatter, another process, external edit) the call is rejected and you'll be asked to Read again.
 - Images: a PNG, JPEG, GIF or WebP file comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription). Elsewhere it is rejected with an error saying so; then you cannot see it, so ask the user to describe it rather than guess. Other binary files (PDF, archive) are always rejected. Images the user pastes arrive with the prompt as \`[Image #N]\` tags, each with its source path.
 - Read is read-only: auto-allows in NORMAL, allowed in PLAN, allowed in AUTO.
 
 ## Edit
 
-Performs an exact string replacement in a file.
+Replaces a string in a file: \`old_string\` as you quote it from Read, with forgiving fallbacks when it does not match exactly.
 
 Schema:
 - \`path\` (string, required) — absolute, \`~\`-prefixed, or relative to the working directory
-- \`old_string\` (string, required) — the exact text to match
+- \`old_string\` (string, required) — the text to match, copied from Read
 - \`new_string\` (string, required) — replacement text
 - \`replace_all\` (boolean, optional, default false)
 
@@ -304,8 +306,12 @@ Notes:
 - Edit FAILS if the file has been modified on disk since your last Read (drift detection — re-Read in that case).
 - Edit FAILS if \`old_string\` is not unique in the file (and \`replace_all\` is false). To force a single replacement, expand \`old_string\` with surrounding context until it's unique.
 - Edit FAILS if \`old_string\` is not found, is empty, or equals \`new_string\`.
+- Edit FAILS on a file that is not valid UTF-8, rather than corrupting the characters it cannot decode.
 - Preserve indentation and whitespace exactly when copying \`old_string\` from a Read result. Do not include the leading line-number prefix.
-- Edit matches \`old_string\` byte-for-byte against the file — no escape processing. A single literal backslash in the file is one byte; if the file contains \`\\Device\`, \`old_string\` must contain one backslash, not two. When Read's output is ambiguous about backslashes or other escape-prone characters and an Edit fails, the error returns JSON-escaped \`yours:\` and \`file:\` windows around the first divergence. Count \`\\\\\` pairs there (each pair is one literal backslash on disk) to spot the mismatch and correct \`old_string\` — do not just re-Read, the rendering will look the same.
+- Matching tries, in order: the exact text; the file's CRLF line endings read as LF; typographic quotes, dashes and odd spaces treated as plain ones; trailing whitespace ignored on each line. Leading indentation is never ignored. Any match but the exact one adds a \`matched:\` line to \`<feedback>\` — check the preview, since the replacement landed on text you did not quote verbatim.
+- Write line breaks as \`\\n\`: in a CRLF file the replacement gets CRLF endings, and a BOM is kept. To change line endings themselves, make \`old_string\` and \`new_string\` differ only in \`\\r\`; that edit matches the exact bytes only.
+- A miss tells you how to fix it without re-Reading: "new_string is already in the file" (the edit was probably applied already — re-Read before trying again), or the closest lines in the file, numbered like Read, which you can copy \`old_string\` from directly.
+- There is no escape processing. A single literal backslash in the file is one byte; if the file contains \`\\Device\`, \`old_string\` must contain one backslash, not two. A miss also returns JSON-escaped \`yours:\` and \`file:\` windows around the first divergence. Count \`\\\\\` pairs there (each pair is one literal backslash on disk) to spot the mismatch and correct \`old_string\` — do not just re-Read, the rendering will look the same.
 - To delete a line cleanly (no leftover blank), include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`.
 - Ambiguity errors include \`line:col\` for the first 3 matches — use them to pick a unique anchor without re-Reading.
 - On success, the response is a header line (\`<edit replacements="N" line="L">\`) followed by a small numbered preview around the change site, plus an optional trailing \`<feedback>\` section listing heuristic warnings. Use the preview to self-verify before further edits.
@@ -323,6 +329,7 @@ Notes:
 - Write FAILS on existing files unless you have Read the path earlier in the session, AND the on-disk content still matches that Read's hash. External drift since the last Read rejects the call.
 - Writing a brand-new file does not require prior Read.
 - After Write, the path counts as Read for further edits in the session.
+- Overwriting keeps the file's BOM and its CRLF line endings, so write line breaks as \`\\n\`. Content that contains \`\\r\` is written exactly as given.
 - Prefer Edit over Write when modifying an existing file.
 - Write is state-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
 
@@ -343,7 +350,7 @@ Notes:
 - Backgrounding with \`&\` in the command string does NOT make a foreground Bash safe — the shell exits but the orphaned process keeps holding pipes open and may still hang the read. Use \`run_in_background: true\` instead.
 - The \`timeout\` arg is for genuinely-slow one-shot commands (large builds, long test suites, big data downloads). On timeout you'll get a clear error suggesting a higher value; if a command timed out at 120000 you might retry at 240000 or 480000. Never raise it just because you're hopeful — bound it to the work.
 - v1 has NO sandbox. The command runs with the user's privileges. Be cautious in AUTO mode.
-- Captures stdout and stderr; both are truncated at 32KB. The result is a \`<bash exit_code="N" duration_ms="M">\` header, then stdout, then a \`<stderr>...</stderr>\` block when stderr is non-empty (or \`(command completed with no output)\` when both are empty), closed by \`</bash>\`. The closing \`</bash>\` tag means the command has finished — a foreground result always has it.
+- Captures stdout and stderr. Each stream past 32,000 chars is cut in the middle: you get its first and last 16,000 chars (so the error at the end of a long log is kept) around a note like \`[lines 672-4360 of 5000 cut (90 KB); full output saved to <path>; …]\`. For the cut part, Grep that file or Read it with offset/limit — do not re-run the command piped through \`head\`/\`tail\`. The result is a \`<bash exit_code="N" duration_ms="M">\` header, then stdout, then a \`<stderr>...</stderr>\` block when stderr is non-empty (or \`(command completed with no output)\` when both are empty), closed by \`</bash>\`. The closing \`</bash>\` tag means the command has finished — a foreground result always has it.
 - **Never edit a file with Bash.** No \`sed -i\`, \`perl -i\`, \`python3\`/\`node\` scripts that write files, heredocs or redirects into project files: use Edit or Write, every time, however mechanical the change. Do not use Bash for \`cat\`, \`head\`, \`tail\`, \`sed\`, \`awk\`, \`echo\`, \`grep\`, or \`find\` either — use Read / Grep / Glob, or output text directly.
 - The shell's working directory is already the project root — never prefix commands with \`cd\` anywhere. Just run the command directly.
 - Quote paths containing spaces.
@@ -995,16 +1002,17 @@ What you are explicitly NOT doing.
 const SMALL_TOOLS_BLOCK = `# Tools
 
 ## Read { path, offset?, limit? }
-Reads a file. \`path\` is absolute or relative to the working directory. Reading a path enables Edit/Write of it. Read-only. Text only: a binary file (image, PDF, archive) is rejected. You cannot see images.
+Reads a file. \`path\` is absolute or relative to the working directory. A negative \`offset\` counts from the end. A missing path comes back with "Did you mean" paths: read one of those instead of searching. Reading a path enables Edit/Write of it. Read-only. Text only: a binary file (image, PDF, archive) is rejected. You cannot see images.
 
 ## Edit { path, old_string, new_string, replace_all? }
-Exact byte-for-byte string replacement. FAILS if path was not Read this session, if file drifted on disk, if \`old_string\` is not unique (and \`!replace_all\`), if it is empty, or if it is not found. Preserve indentation exactly. To delete a line cleanly, include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`. Prompted in NORMAL.
+String replacement. FAILS if path was not Read this session, if file drifted on disk, if \`old_string\` is not unique (and \`!replace_all\`), if it is empty, or if it is not found. Preserve indentation exactly. Without an exact match it retries with typographic quotes/dashes as plain ones, then ignoring trailing whitespace, and says so in \`<feedback>\`. Write line breaks as \`\\n\`; CRLF files stay CRLF. A miss shows the closest numbered lines — copy \`old_string\` from them. To delete a line cleanly, include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`. Prompted in NORMAL.
 
 ## Write { path, content }
-Creates or overwrites a file. FAILS on existing files unless previously Read with no drift. Prefer Edit over Write on existing files. Prompted in NORMAL.
+Creates or overwrites a file. FAILS on existing files unless previously Read with no drift. Overwriting keeps a BOM and CRLF endings. Prefer Edit over Write on existing files. Prompted in NORMAL.
 
 ## Bash { command, timeout?, run_in_background? }
 Runs the command in the user's shell (see Environment). Default timeout 120000ms; max 900000ms. **NEVER run non-terminating commands** — dev servers (\`npm run dev\`, \`vite\`, \`bun --watch\`), watchers, REPLs, \`tail -f\`, \`docker compose up\` (without \`-d\`), \`ssh\`, interactive prompts. They eat the timeout and hang the turn. Tell the user to run those themselves.
+Output past 32,000 chars per stream keeps its first and last 16,000 around a note with the cut lines and the path of the full output: Grep or Read that file rather than re-running the command.
 **Foreground (default):** without \`run_in_background\`, Bash BLOCKS and returns the command's full output in the SAME response — a \`<bash exit_code="…">…</bash>\` block (with \`(command completed with no output)\` inside when it printed nothing). The result is already in hand when the tool returns; read the exit code and act. A foreground command is never "running" afterward — do not wait for a wakeup or guess the outcome; only \`run_in_background: true\` defers with a later wakeup.
 **Background tasks:** set \`run_in_background: true\` for long commands (builds, test suites, installs). The command runs in the background while you continue working. When it finishes you are woken automatically with a \`<system-reminder>\` carrying the output — even if you have ended your turn and gone idle. If you have nothing else to do, END YOUR TURN: ending the turn is how you wait, and the wakeup finds you idle. Whether it has finished is never something you check. Never run \`echo\`, \`sleep\`, or any other no-op command to keep the turn alive while you wait — that is polling in disguise and it delays you. When the work finishes you get its full output automatically, however long it takes and however long you have been idle. Nothing is dropped and nothing needs checking. Stopping is safe: end the turn. \`BashOutput\` is only for reading a running task's partial output when you need it to decide something you can't defer (it errors if the task has produced no output yet); \`KillShell\` stops a task. Backgrounding with \`&\` in the command does not make foreground Bash safe — always use \`run_in_background: true\` instead.
 Never \`cd\` — the working directory is already the project root. Never edit files with Bash (\`sed -i\`, file-writing scripts, heredocs, redirects): use Edit or Write. Use Read/Grep/Glob instead of \`cat\`/\`head\`/\`tail\`/\`sed\`/\`awk\`/\`grep\`/\`find\`. Quote paths with spaces. Chain commands with \`&&\` / \`;\` / \`||\` on a single line. Never \`git push --force\`, \`git reset --hard\`, or \`--no-verify\` without explicit user request. Prompted in NORMAL.

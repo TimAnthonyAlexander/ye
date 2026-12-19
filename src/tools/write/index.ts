@@ -21,15 +21,29 @@ interface WriteValue {
     readonly note?: string;
 }
 
+const BOM = "\uFEFF";
+
+// Read shows a file split on \n and without its BOM, so content written back
+// in that form would quietly convert a CRLF file to LF and drop the BOM. A
+// file overwritten keeps both, as Edit does. Content that already carries \r
+// is written as given: the model is setting the endings itself.
+const keepLineEndings = (original: string, content: string): string => {
+    if (content.includes("\r")) return content;
+    const crlf = original.split("\r\n").length - 1;
+    const lf = original.split("\n").length - 1 - crlf;
+    return crlf > lf ? content.replaceAll("\n", "\r\n") : content;
+};
+
 const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<WriteValue>> => {
     const v = validateArgs<WriteArgs>(rawArgs, WriteTool.schema);
     if (!v.ok) return v;
-    const { content } = v.value;
     const path = toAbsolutePath(v.value.path, ctx.cwd);
 
     const file = Bun.file(path);
     const fileExists = await file.exists();
     let original: string | null = null;
+    let content = v.value.content;
+    let bom = false;
     if (fileExists) {
         const display = prettyPath(path, ctx.cwd);
         const entry = ctx.turnState.readFiles.get(path);
@@ -46,6 +60,9 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
                 error: `${display} has been modified since you last Read it. Re-Read the file before overwriting.`,
             };
         }
+        const head = await file.slice(0, 3).bytes();
+        bom = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
+        content = keepLineEndings(original, content);
     }
 
     await checkpointFile({
@@ -54,7 +71,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
         turnIndex: ctx.turnIndex,
         path,
     });
-    await atomicWrite(path, content, { preserveMode: fileExists });
+    await atomicWrite(path, bom ? BOM + content : content, { preserveMode: fileExists });
     // Once written, this counts as read for subsequent edits in the same turn.
     ctx.turnState.readFiles.set(path, { hash: hashContent(content) });
 
@@ -69,7 +86,8 @@ export const WriteTool: Tool = {
     name: "Write",
     description:
         "Create or overwrite a file. If the file already exists, prior Read in the same session is required. " +
-        "Drift since the last Read (external modification) rejects the call.",
+        "Drift since the last Read (external modification) rejects the call. " +
+        "Overwriting keeps the file's BOM and its CRLF line endings: write line breaks as \\n.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",
