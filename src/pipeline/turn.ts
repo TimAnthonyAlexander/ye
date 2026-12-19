@@ -3,6 +3,7 @@ import { ensureSelectedMemory } from "../memory/index.ts";
 import { decide } from "../permissions/index.ts";
 import type { Message, Provider, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
 import type { SessionHandle } from "../storage/index.ts";
+import { memorySelectedEvent } from "../storage/memoryPick.ts";
 import { assembleToolPool, getTool, type ToolResult, type TurnState } from "../tools/index.ts";
 import { applyArgAliases } from "../tools/argAliases.ts";
 import { refreshMcp, waitForMcp } from "../mcp/manager.ts";
@@ -10,14 +11,19 @@ import { narrowAllowedTools } from "../tools/pool.ts";
 import { normalizePathArg } from "../tools/paths.ts";
 import { resolveToolAlias } from "../tools/toolAliases.ts";
 import { clearSkillScope, getSkillScope } from "../skills/scope.ts";
-import { getBackgroundManager, formatBackgroundNotice } from "../tools/bash/background.ts";
+import {
+    getBackgroundManager,
+    formatBackgroundNotice,
+    ranForMs,
+} from "../tools/bash/background.ts";
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
 import { getMonitorManager, monitorCompletionNotice } from "../monitors/index.ts";
 import { assemble } from "./assemble.ts";
 import { type CollectedToolCall } from "./dispatch.ts";
 import { transcriptable, type Event, type StopReason } from "./events.ts";
 import { changedFilesNote } from "./changedFiles.ts";
-import { injectGitStatus } from "./gitStatus.ts";
+import { gitStatusNote } from "./gitStatus.ts";
+import { addNote } from "./notes.ts";
 import { saveSeenFiles } from "./seenFiles.ts";
 import { systemNote } from "./systemNote.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
@@ -35,7 +41,7 @@ import {
 } from "./stop.ts";
 import { loadSessionUsage } from "../storage/usage.ts";
 import { detectGhostWait } from "./ghostWait.ts";
-import { anyBackgroundRunning } from "./backgroundWakeup.ts";
+import { anyBackgroundPending } from "./backgroundWakeup.ts";
 import {
     applyGoalCheck,
     type GoalOutcome,
@@ -174,6 +180,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                 provider,
                 config,
             });
+            await session.appendEvent(memorySelectedEvent(state.selectedMemory));
         }
     }
 
@@ -181,17 +188,14 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // call, not after it stalls: the ExitPlanMode tool result the model reads
     // back records a *requested* prompt, never the user's answer.
     if (planAcceptedComingIn) {
-        state.history.push({ role: "user", content: PLAN_APPROVED_REMINDER });
+        await addNote(state, session, PLAN_APPROVED_REMINDER);
     }
 
     // Drain completed background bash tasks and inject their output into
     // history so the model sees them at the start of this turn.
     const bgMgr = getBackgroundManager(state.sessionId);
     for (const task of bgMgr.drainCompleted()) {
-        state.history.push({
-            role: "user",
-            content: systemNote(formatBackgroundNotice(task, Date.now() - task.startedAt)),
-        });
+        await addNote(state, session, systemNote(formatBackgroundNotice(task, ranForMs(task))));
     }
 
     // Drain completed background subagents and inject their summaries. State the
@@ -199,7 +203,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // running — so a dead subagent can never leave the model waiting on a ghost.
     const subagentMgr = getBackgroundSubagentManager(state.sessionId);
     for (const task of subagentMgr.drainCompleted()) {
-        const durationMs = Date.now() - task.startedAt;
+        const durationMs = ranForMs(task);
         const stillRunning = subagentMgr.runningCount();
         const runningNote =
             stillRunning === 0
@@ -216,10 +220,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                 `Background subagent ${task.id} (${task.kind}) ${task.status} after ${durationMs}ms — it is now 100% gone and will send NO result. ` +
                 `Do not wait on it. If its task still needs doing, start a fresh subagent. Reason: ${reason}`;
         }
-        state.history.push({
-            role: "user",
-            content: systemNote(`${body}\n${runningNote}`),
-        });
+        await addNote(state, session, systemNote(`${body}\n${runningNote}`));
     }
 
     // Drain finished monitors. The notice carries the outcome verbatim because
@@ -227,26 +228,21 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // condition was never observed true, never that the watched job failed.
     const monitorMgr = getMonitorManager(state.sessionId);
     for (const task of monitorMgr.drainCompleted()) {
-        state.history.push({
-            role: "user",
-            content: systemNote(monitorCompletionNotice(task)),
-        });
+        await addNote(state, session, systemNote(monitorCompletionNotice(task)));
     }
 
     // A ScheduleWakeup timer that came due. Removed only once due, so a turn the
     // user started earlier leaves a pending one for the background race.
     const wakeup = drainDueWakeup(state.sessionId);
     if (wakeup !== undefined) {
-        state.history.push({
-            role: "user",
-            content: systemNote(scheduledWakeupNotice(wakeup)),
-        });
+        await addNote(state, session, systemNote(scheduledWakeupNotice(wakeup)));
     }
 
-    await injectGitStatus(state, config, turnIndex === 0);
+    const gitNote = await gitStatusNote(state, config, turnIndex === 0);
+    if (gitNote !== null) await addNote(state, session, gitNote);
 
     const changed = await changedFilesNote(turnState, state.projectRoot);
-    if (changed !== null) state.history.push({ role: "user", content: changed });
+    if (changed !== null) await addNote(state, session, changed);
 
     // MCP servers connect in the background from launch. A prompt sent before
     // they finish waits for that first round (each bounded by MCP_TIMEOUT), so
@@ -308,10 +304,14 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         ...(skillScope?.disallowedTools ? { disallowedTools: skillScope.disallowedTools } : {}),
     });
     const providerOptions = resolveProviderOptions(config, state, activeModel);
-    const system = messages[0];
-    if (state.parentSessionId === undefined && typeof system?.content === "string") {
+    const leadingSystem: string[] = [];
+    for (const m of messages) {
+        if (m.role !== "system" || typeof m.content !== "string") break;
+        leadingSystem.push(m.content);
+    }
+    if (state.parentSessionId === undefined && leadingSystem.length > 0) {
         state.lastRequest = {
-            systemPrompt: system.content,
+            systemPrompt: leadingSystem,
             tools: tools.map((t) => t.name),
             model: activeModel,
             ...(providerOptions.effort !== undefined ? { effort: providerOptions.effort } : {}),
@@ -407,38 +407,48 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         return normalizePathArg(applyArgAliases(target), state.projectRoot);
     });
 
-    const parallelIds = new Set<string>();
-    for (const call of gatedToolCalls) {
-        if (!isToolReadOnly(call.name)) continue;
-        if (call.name === "AskUserQuestion") continue;
-        const decision = decide({
+    const runsInParallel = (call: (typeof gatedToolCalls)[number]): boolean =>
+        isToolReadOnly(call.name) &&
+        call.name !== "AskUserQuestion" &&
+        decide({
             toolCall: { id: call.id, name: call.name, args: call.args },
             mode: state.mode,
             rules: [...(config.permissions?.rules ?? []), ...state.sessionRules],
             isReadOnly: true,
             heuristicGating: config.permissions?.heuristicGating,
-        });
-        if (decision.kind === "allow") parallelIds.add(call.id);
+        }).kind === "allow";
+
+    // The calls run in the order the model wrote them. Consecutive reads run
+    // in parallel, but a read after a write waits for it: run all at once, an
+    // `Edit, Read` batch read the file as it was before the edit.
+    const segments: { calls: typeof gatedToolCalls; parallel: boolean }[] = [];
+    for (const call of gatedToolCalls) {
+        const parallel = runsInParallel(call);
+        const last = segments[segments.length - 1];
+        if (last !== undefined && last.parallel === parallel) last.calls.push(call);
+        else segments.push({ calls: [call], parallel });
     }
 
-    const toolGen = executeToolCalls({
-        toolCalls: gatedToolCalls,
-        session,
-        state,
-        turnState,
-        config,
-        provider,
-        activeModel,
-        signal,
-        parallelIds,
-    });
-    while (true) {
-        const next = await toolGen.next();
-        if (next.done) break;
-        if (next.value.type === "tool.end") {
-            recordToolWrite(state.sessionId, next.value.name, next.value.result.ok);
+    for (const segment of segments) {
+        const toolGen = executeToolCalls({
+            toolCalls: segment.calls,
+            session,
+            state,
+            turnState,
+            config,
+            provider,
+            activeModel,
+            signal,
+            parallelIds: new Set(segment.parallel ? segment.calls.map((c) => c.id) : []),
+        });
+        while (true) {
+            const next = await toolGen.next();
+            if (next.done) break;
+            if (next.value.type === "tool.end") {
+                recordToolWrite(state.sessionId, next.value.name, next.value.result.ok);
+            }
+            yield next.value;
         }
-        yield next.value;
     }
 
     if (state.goal !== undefined && toolCalls.length > 0) state.goal.workSinceCheck += 1;
@@ -456,7 +466,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // executing. Inject a start-now nudge and keep looping (once — the flag was
     // already cleared at turn top, so a repeat stall ends normally).
     if (shouldNudgePlanStart(planAcceptedComingIn, stopReason)) {
-        state.history.push({ role: "user", content: PLAN_START_REMINDER });
+        await addNote(state, session, PLAN_START_REMINDER);
         stopReason = "continue";
     }
 
@@ -468,7 +478,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         const inARow = (state.outputCutoffsInARow ?? 0) + 1;
         state.outputCutoffsInARow = inARow;
         if (inARow <= MAX_CUTOFF_CONTINUES) {
-            state.history.push({ role: "user", content: OUTPUT_CUTOFF_REMINDER });
+            await addNote(state, session, OUTPUT_CUTOFF_REMINDER);
             const notice: Event = {
                 type: "recovery.retry",
                 attempt: inARow,
@@ -490,6 +500,8 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         if (ghostNudge !== null) {
             state.ghostWaitFiredThisPrompt = true;
             state.ghostWaitSuppressNext = true;
+            // Not recorded: queryLoop takes it back out when the reply to it is
+            // a bare acknowledgement.
             state.history.push({ role: "user", content: ghostNudge });
             stopReason = "continue";
         }
@@ -513,10 +525,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         });
         if (outcome.kind === "failed") {
             const retry = useVerifyContinuation(state.sessionId);
-            state.history.push({
-                role: "user",
-                content: formatVerifyReminder(outcome.failure, !retry),
-            });
+            await addNote(state, session, formatVerifyReminder(outcome.failure, !retry));
             if (retry) stopReason = "continue";
         }
     }
@@ -530,7 +539,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         state.parentSessionId === undefined &&
         goal !== undefined &&
         !goal.paused &&
-        !anyBackgroundRunning(state.sessionId)
+        !anyBackgroundPending(state.sessionId)
     ) {
         let outcome: GoalOutcome | null;
         if (!recordIdleCheck(goal)) {
@@ -557,6 +566,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
             };
             yield update;
             await session.appendEvent(transcriptable(update));
+            if (outcome.note !== undefined) await addNote(state, session, outcome.note);
             if (outcome.continueChain) stopReason = "continue";
         }
     }

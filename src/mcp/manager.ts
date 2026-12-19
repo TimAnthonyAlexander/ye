@@ -82,11 +82,18 @@ const configStamp = (projectRoot: string): Stamp => {
             .join(":");
 };
 
+// Tools go first in every request, so their order is part of the prompt-cache
+// prefix. Servers list in config order, but a server may list its own tools in
+// a different order on each connection (Peekaboo does), which made every new
+// process rewrite the whole cache. Sorted by name, the list is the same each time.
 const rebuild = (): void => {
     const next = new Map<string, Tool>();
     for (const entry of entries.values()) {
         if (entry.state !== "connected" && entry.state !== "disconnected") continue;
-        for (const tool of entry.tools) if (!next.has(tool.name)) next.set(tool.name, tool);
+        const sorted = [...entry.tools].sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        );
+        for (const tool of sorted) if (!next.has(tool.name)) next.set(tool.name, tool);
     }
     toolsByName = next;
 };

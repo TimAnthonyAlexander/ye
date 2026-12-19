@@ -77,7 +77,8 @@ export interface SessionState {
     headless: boolean;
     parentSessionId?: string;
     allowedTools?: readonly string[];
-    systemPromptOverride?: string;
+    // A list is sent as one system block per entry (a fork repeating its parent's).
+    systemPromptOverride?: string | readonly string[];
     // A custom agent's frontmatter `effort`, beating defaultModel.effort for that
     // agent's calls only.
     effortOverride?: ReasoningEffort;

@@ -82,7 +82,7 @@ describe("applyGoalCheck", () => {
         const out = applyGoalCheck(state, { verdict: "not_met", reason: "1 test fails" });
         expect(out.continueChain).toBe(true);
         expect(state.goal?.checks).toBe(1);
-        expect(String(state.history.at(-1)?.content)).toContain("1 test fails");
+        expect(out.note).toContain("1 test fails");
     });
 
     test("met clears the goal and records it", () => {

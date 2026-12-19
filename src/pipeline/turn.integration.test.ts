@@ -178,6 +178,53 @@ describe("runTurn integration", () => {
         expect(assistantMsg!.content).toBe("Hello there!");
     });
 
+    test("IT1b a read after a write in one batch sees the write, and results keep call order", async () => {
+        const file = join(workDir, "order.txt");
+        const provider = new MockProvider([
+            {
+                type: "tool_call",
+                id: "r0",
+                name: "Grep",
+                args: { pattern: "fresh", path: workDir },
+            },
+            {
+                type: "tool_call",
+                id: "w1",
+                name: "Write",
+                args: { path: file, content: "fresh\n" },
+            },
+            { type: "tool_call", id: "r1", name: "Read", args: { path: file } },
+            {
+                type: "tool_call",
+                id: "r2",
+                name: "Grep",
+                args: { pattern: "fresh", path: workDir },
+            },
+            { type: "stop", reason: "tool_use" },
+        ]);
+        const state = makeState(workDir, {
+            mode: "AUTO",
+            history: [{ role: "user", content: "write then read" }],
+        });
+        await collect(
+            runTurn({
+                provider,
+                config: makeConfig(),
+                session: makeSession(),
+                state,
+                turnState: state.turnState,
+                turnIndex: 0,
+                maxTurns: 100,
+                signal: new AbortController().signal,
+            }),
+        );
+        const results = state.history.filter((m) => m.role === "tool");
+        expect(results.map((m) => m.tool_call_id)).toEqual(["r0", "w1", "r1", "r2"]);
+        expect(String(results[0]!.content)).toContain('exit_code="1"');
+        expect(String(results[2]!.content)).toContain("1\tfresh");
+        expect(String(results[3]!.content)).toContain("order.txt:1:fresh");
+    });
+
     test("IT2 read-only tool call: Glob executes and history records the result", async () => {
         // Seed the temp dir with a .ts file so Glob has something to match.
         await writeFile(join(workDir, "sample.ts"), "const x = 1;\n", "utf8");

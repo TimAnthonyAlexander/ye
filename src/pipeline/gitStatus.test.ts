@@ -4,8 +4,18 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../config/index.ts";
-import { injectGitStatus, parseBranchHeader } from "./gitStatus.ts";
+import { gitStatusNote, parseBranchHeader } from "./gitStatus.ts";
 import type { SessionState } from "./state.ts";
+
+// What turn.ts does with the note, minus recording it.
+const injectGitStatus = async (
+    state: SessionState,
+    config: Config,
+    firstTurn: boolean,
+): Promise<void> => {
+    const note = await gitStatusNote(state, config, firstTurn);
+    if (note !== null) state.history.push({ role: "user", content: note });
+};
 
 describe("parseBranchHeader", () => {
     test.each<[string, string | null]>([

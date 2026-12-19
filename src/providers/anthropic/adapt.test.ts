@@ -23,6 +23,24 @@ describe("buildRequestBody — cache_control breakpoints", () => {
         expect(body.system?.[0]?.cache_control).toEqual({ type: "ephemeral" });
     });
 
+    test("main and memory blocks are both marked, within the API's four breakpoints", () => {
+        const body = buildRequestBody(
+            baseInput(
+                [
+                    { role: "system", content: "main prompt" },
+                    { role: "system", content: "# Auto-memory" },
+                    { role: "user", content: "hi" },
+                ],
+                { tools: [{ name: "Read", description: "read", parameters: { type: "object" } }] },
+            ),
+        );
+        expect(body.system?.map((b) => b.cache_control)).toEqual([
+            { type: "ephemeral" },
+            { type: "ephemeral" },
+        ]);
+        expect((JSON.stringify(body).match(/"cache_control"/g) ?? []).length).toBe(4);
+    });
+
     test("last tool in tools array carries cache_control; earlier tools do not", () => {
         const body = buildRequestBody(
             baseInput([{ role: "user", content: "hi" }], {

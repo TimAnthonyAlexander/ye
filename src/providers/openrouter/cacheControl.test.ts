@@ -48,6 +48,17 @@ describe("applyCacheControl", () => {
         expect(partsOf(out[3]?.content)[0]?.text).toBe("FILE BODY");
     });
 
+    test("a memory block after the main prompt is marked too, so the main one is cached alone", () => {
+        const withMemory: Message[] = [
+            convo[0]!,
+            { role: "system", content: "MEMORY" },
+            ...convo.slice(1),
+        ];
+        expect(markedIndexes(applyCacheControl("anthropic/claude-sonnet-4.6", withMemory))).toEqual(
+            [0, 1, 4],
+        );
+    });
+
     test("untouched messages keep their plain string content", () => {
         const out = applyCacheControl("anthropic/claude-sonnet-4.6", convo);
         expect(out[1]?.content).toBe("do a thing");

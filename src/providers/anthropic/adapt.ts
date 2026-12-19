@@ -335,15 +335,17 @@ const ensureUserTail = (messages: AnthropicMessage[]): void => {
     messages.push({ role: "user", content: [{ type: "text", text: CONTINUATION_MARKER }] });
 };
 
-// Single cache marker, on the last block: the whole system body becomes one
-// cacheable prefix — typically the largest static segment of the request.
+// Cache markers on the last two blocks. The main prompt is the largest static
+// segment of the request; auto-memory follows it in a block of its own and
+// differs between sessions, so the main block needs a marker of its own for a
+// new session to read it. With the tools and the tail that makes four, the
+// API's limit.
 const buildSystem = (texts: readonly string[]): AnthropicSystemBlock[] | undefined => {
     const blocks: AnthropicSystemBlock[] = texts
         .filter(hasText)
         .map((text) => ({ type: "text", text }));
-    const last = blocks[blocks.length - 1];
-    if (!last) return undefined;
-    last.cache_control = { type: "ephemeral" };
+    if (blocks.length === 0) return undefined;
+    for (const block of blocks.slice(-2)) block.cache_control = { type: "ephemeral" };
     return blocks;
 };
 

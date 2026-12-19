@@ -48,6 +48,7 @@ import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
 import { cancelScheduledWakeup } from "../pipeline/scheduledWakeup.ts";
 import { restoreSeenFiles } from "../pipeline/seenFiles.ts";
+import { loadPickedMemory } from "../storage/memoryPick.ts";
 import { hasUltrathink } from "../pipeline/ultrathink.ts";
 import { GOAL_CLEARED_EVENT, GOAL_SET_EVENT, goalStatusText, newGoal } from "../pipeline/goal.ts";
 import {
@@ -95,7 +96,7 @@ import { setExitNote } from "../onboarding/exitNote.ts";
 import { needsWelcome, runWelcome, type WelcomeSurface } from "../onboarding/welcome.ts";
 import { WelcomeScreen, welcomeFit, type WelcomeLine } from "./welcome.tsx";
 import {
-    anyBackgroundRunning,
+    anyBackgroundPending,
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
 } from "../pipeline/backgroundWakeup.ts";
@@ -1040,6 +1041,8 @@ export const App = ({
         // every one the model still knows, and shows the git status afresh.
         state.savedSeenFiles = new Map();
         state.lastGitStatusHash = undefined;
+        // A new conversation picks the memory its own first prompt needs.
+        state.selectedMemory = null;
         state.sessionRules = [];
         state.denialTrail = null;
         state.compactedThisTurn = false;
@@ -1154,6 +1157,11 @@ export const App = ({
         state.history = [...(replayed.history as Message[])];
         state.sessionRules = restoredSessionRules(cfgRef.current, replayed.sessionRules);
         await restoreSeenFiles(state, replayed.seenFiles);
+        // The resumed session keeps its own memory pick, and with it the system
+        // prompt its cache was written with; one that never recorded a pick
+        // picks again on its next prompt.
+        state.selectedMemory =
+            replayed.memory === null ? null : await loadPickedMemory(replayed.memory);
         state.lastGitStatusHash = undefined;
         // The goal comes back with its timer and check count reset.
         state.goal = replayed.goal === null ? undefined : newGoal(replayed.goal);
@@ -2290,7 +2298,7 @@ export const App = ({
         const sessionId = stateRef.current?.sessionId;
         if (chainError !== null) reportStatus({ state: "error", msg: chainError });
         else if (failed) reportStatus({ state: "idle" });
-        else if (sessionId !== undefined && anyBackgroundRunning(sessionId)) {
+        else if (sessionId !== undefined && anyBackgroundPending(sessionId)) {
             reportStatus({ state: "working", msg: "Waiting on background work" });
         } else reportStatus({ state: "done", msg: replyStatusLine(transcript.lastReply) });
 
@@ -2378,7 +2386,7 @@ export const App = ({
         addSystemMessage(`(scheduled wakeup cancelled — ${cancelled.reason})`);
         // The race was armed on the wakeup alone; with it gone nothing would
         // ever resolve it, and an armed waiter blocks the next one.
-        if (!anyBackgroundRunning(s.sessionId)) {
+        if (!anyBackgroundPending(s.sessionId)) {
             bgWakeupRef.current?.abort();
             bgWakeupRef.current = null;
             if (!streamingRef.current) reportStatus({ state: "idle" });
@@ -2398,7 +2406,7 @@ export const App = ({
         // The session is about to be replaced; its caller re-arms for the new one.
         if (stoppingChainRef.current) return;
         const sessionId = s.sessionId;
-        if (!anyBackgroundRunning(sessionId)) return;
+        if (!anyBackgroundPending(sessionId)) return;
         const ctrl = new AbortController();
         bgWakeupRef.current = ctrl;
         try {

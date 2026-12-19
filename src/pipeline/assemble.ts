@@ -84,11 +84,14 @@ export interface AssembleInput {
 // gets the notes hierarchy unless its file opts out with `omitClaudeMd`.
 export const assemble = async ({ state, model, providerId }: AssembleInput): Promise<Message[]> => {
     const small = usesSmallPrompt({ providerId, model, contextWindow: state.contextWindow });
-    if (state.systemPromptOverride) {
+    const override = state.systemPromptOverride;
+    if (typeof override !== "string" && override !== undefined) {
+        const blocks: Message[] = override.map((content) => ({ role: "system", content }));
+        return [...blocks, ...state.history];
+    }
+    if (override) {
         const notes = state.includeNotes ? await buildNotesBlock(state.projectRoot, small) : null;
-        const content = notes
-            ? `${state.systemPromptOverride}\n\n${notes}`
-            : state.systemPromptOverride;
+        const content = notes ? `${override}\n\n${notes}` : override;
         return [{ role: "system", content }, ...state.history];
     }
 
@@ -118,12 +121,13 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
     const parts = [systemBody];
     if (notes) parts.push(notes);
     if (mcp) parts.push(mcp);
-    if (memory) parts.push(memory);
 
-    const systemMessage: Message = {
-        role: "system",
-        content: parts.join("\n\n"),
-    };
+    // Memory is picked per session from its first prompt, so it differs between
+    // sessions while everything above it does not. In a block of its own, a new
+    // session reads the rest from the prompt cache instead of rewriting ~70k
+    // tokens because one memory file differs.
+    const system: Message[] = [{ role: "system", content: parts.join("\n\n") }];
+    if (memory) system.push({ role: "system", content: memory });
 
-    return [systemMessage, ...state.history];
+    return [...system, ...state.history];
 };

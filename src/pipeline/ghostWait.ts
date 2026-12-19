@@ -1,7 +1,7 @@
 import type { Message } from "../providers/index.ts";
 import type { CollectedToolCall } from "./dispatch.ts";
 import type { SessionState } from "./state.ts";
-import { anyBackgroundRunning } from "./backgroundWakeup.ts";
+import { anyBackgroundPending } from "./backgroundWakeup.ts";
 import { systemNote } from "./systemNote.ts";
 
 // Requires an object ("waiting for the tests") so the noun sense ("a waiting
@@ -45,7 +45,7 @@ export const detectGhostWait = (
     if (!GHOST_WAIT_PROVIDERS.has(providerId)) return null;
     if (state.mode === "PLAN") return null;
     if (!WAIT_RE.test(modelText)) return null;
-    if (anyBackgroundRunning(state.sessionId)) return null;
+    if (anyBackgroundPending(state.sessionId)) return null;
     if (startedBackgroundCallThisTurn(toolCalls)) return null;
     return GHOST_WAIT_REMINDER;
 };

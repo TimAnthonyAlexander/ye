@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { anyBackgroundRunning, waitForAnyBackgroundCompletion } from "./backgroundWakeup.ts";
+import { anyBackgroundPending, waitForAnyBackgroundCompletion } from "./backgroundWakeup.ts";
 import {
     cancelScheduledWakeup,
     clampWakeupDelay,
@@ -58,9 +58,9 @@ describe("scheduledWakeup", () => {
     });
 
     test("W6 a pending wakeup keeps the background race alive and wins it when due", async () => {
-        expect(anyBackgroundRunning(SESSION)).toBe(false);
+        expect(anyBackgroundPending(SESSION)).toBe(false);
         scheduleWakeup(SESSION, { reason: "now", delaySeconds: 60 }, Date.now() - 61_000);
-        expect(anyBackgroundRunning(SESSION)).toBe(true);
+        expect(anyBackgroundPending(SESSION)).toBe(true);
         const kind = await waitForAnyBackgroundCompletion(SESSION, new AbortController().signal);
         expect(kind).toBe("wakeup");
     });

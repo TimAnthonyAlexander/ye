@@ -32,7 +32,8 @@ export interface SubagentSpec {
 }
 
 export interface ForkBase {
-    readonly systemPrompt: string;
+    // One entry per system block, as sent: the cache compares blocks, not text.
+    readonly systemPrompt: readonly string[];
     // In the order they were sent.
     readonly tools: readonly string[];
     readonly model: string;

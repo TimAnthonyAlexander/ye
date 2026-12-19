@@ -42,11 +42,16 @@ const UNDELIVERED: Readonly<Record<BackgroundKind, (sessionId: string) => boolea
 // after it from ever being reported.
 let scanCursor = 0;
 
-export const anyBackgroundRunning = (sessionId: string): boolean =>
+// Work that will still wake the session: running, or finished with a result
+// not yet delivered. Running alone missed a subagent that finished during the
+// turn after the last drain: nothing waited for it, and a headless run exited
+// with its summary undelivered.
+export const anyBackgroundPending = (sessionId: string): boolean =>
     getBackgroundManager(sessionId).hasRunning() ||
     getBackgroundSubagentManager(sessionId).hasRunning() ||
     getMonitorManager(sessionId).runningCount() > 0 ||
-    hasPendingWakeup(sessionId);
+    hasPendingWakeup(sessionId) ||
+    KINDS.some((kind) => UNDELIVERED[kind](sessionId));
 
 // Resolves as soon as ANY background kind has a result waiting. Awaiting the
 // managers in sequence instead would pin a finished subagent behind an

@@ -59,6 +59,38 @@ describe("assemble with a systemPromptOverride", () => {
     });
 });
 
+describe("auto-memory", () => {
+    test("is a system block of its own, after an unchanged main block", async () => {
+        const { systemPromptOverride: _, parentSessionId: __, ...main } = subagentState(false);
+        const without = await assemble({ state: main, model: "m", providerId: "x" });
+        const withMemory = await assemble({
+            state: {
+                ...main,
+                selectedMemory: [{ path: "/m/a.md", title: "a", content: "remember a" }],
+            },
+            model: "m",
+            providerId: "x",
+        });
+        expect(withMemory[0]).toEqual(without[0]!);
+        expect(withMemory[1]?.role).toBe("system");
+        expect(withMemory[1]?.content).toContain("remember a");
+        expect(without[1]?.role).toBe("user");
+    });
+
+    test("a fork's list of system blocks is sent as that many blocks", async () => {
+        const messages = await assemble({
+            state: { ...subagentState(false), systemPromptOverride: ["main", "memory"] },
+            model: "m",
+            providerId: "x",
+        });
+        expect(messages.slice(0, 3)).toEqual([
+            { role: "system", content: "main" },
+            { role: "system", content: "memory" },
+            { role: "user", content: "go" },
+        ]);
+    });
+});
+
 describe("project notes under the small prompt", () => {
     const longNotes = `# Notes\n\nFirst rule.\n\n## Later\n\n${"x".repeat(SMALL_NOTES_MAX_CHARS)}\n`;
 

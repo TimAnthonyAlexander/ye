@@ -18,7 +18,7 @@ export interface InProcessRun {
     readonly parentSessionId: string;
     readonly contextWindow: number;
     readonly prompt: string;
-    readonly systemPrompt: string;
+    readonly systemPrompt: string | readonly string[];
     readonly allowedTools: readonly string[];
     readonly maxTurns: number;
     // Starting history for kinds that inherit context (fork). Already deep-copied

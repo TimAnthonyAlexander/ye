@@ -24,9 +24,12 @@ import { destroyBackgroundSubagentManager } from "../subagents/background.ts";
 import { destroyMonitorManager } from "../monitors/index.ts";
 import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
+import { buildSkillToolDescription, loadSkillRegistry } from "../skills/index.ts";
+import { setSkillRegistry } from "../tools/skill/index.ts";
+import { loadPickedMemory } from "../storage/memoryPick.ts";
 import { holdAwake, stopKeepAwake } from "../ui/keepAwake.ts";
 import {
-    anyBackgroundRunning,
+    anyBackgroundPending,
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
     type BackgroundKind,
@@ -130,6 +133,15 @@ export const runHeadless = async (
         // keep fallback
     }
 
+    // The app loads skills at mount; a headless run has no mount, and without
+    // this the Skill tool told the model its registry had not loaded yet.
+    try {
+        const registry = await loadSkillRegistry({ projectRoot: proj.root });
+        setSkillRegistry(registry, buildSkillToolDescription(registry));
+    } catch {
+        // no skills beats no run
+    }
+
     const state: SessionState = {
         sessionId: session.sessionId,
         projectId: proj.id,
@@ -155,7 +167,12 @@ export const runHeadless = async (
         ...(cfg.outputStyle !== undefined ? { outputStyle: cfg.outputStyle } : {}),
     };
 
-    if (replayed !== null) await restoreSeenFiles(state, replayed.seenFiles);
+    if (replayed !== null) {
+        await restoreSeenFiles(state, replayed.seenFiles);
+        if (replayed.memory !== null) {
+            state.selectedMemory = await loadPickedMemory(replayed.memory);
+        }
+    }
 
     const signal = new AbortController().signal;
 
@@ -259,7 +276,7 @@ export const runHeadless = async (
         // including the entire output of a backgrounded subagent — would be
         // silently discarded. Keep pumping turns while work is outstanding.
         let wakeups = 0;
-        while (anyBackgroundRunning(state.sessionId) && wakeups < MAX_HEADLESS_WAKEUPS) {
+        while (anyBackgroundPending(state.sessionId) && wakeups < MAX_HEADLESS_WAKEUPS) {
             let kind: BackgroundKind;
             try {
                 kind = await waitForAnyBackgroundCompletion(state.sessionId, signal);

@@ -206,6 +206,8 @@ export interface GoalOutcome {
     readonly reason: string;
     // Keep the chain going (not met) — the caller turns end_turn into continue.
     readonly continueChain: boolean;
+    // What to tell the model before it continues; the caller adds and records it.
+    readonly note?: string;
 }
 
 // The decision after a check, given the goal's bookkeeping. Pure apart from
@@ -226,8 +228,12 @@ export const applyGoalCheck = (
     }
     goal.lastReason = check.reason;
     if (check.verdict === "not_met") {
-        state.history.push({ role: "user", content: notMetNote(goal.condition, check.reason) });
-        return { status: "not_met", reason: check.reason, continueChain: true };
+        return {
+            status: "not_met",
+            reason: check.reason,
+            continueChain: true,
+            note: notMetNote(goal.condition, check.reason),
+        };
     }
     state.lastGoal = {
         condition: goal.condition,

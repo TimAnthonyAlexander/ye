@@ -20,7 +20,7 @@ import {
     _setMonitorTimings,
 } from "../monitors/index.ts";
 import {
-    anyBackgroundRunning,
+    anyBackgroundPending,
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
     type BackgroundKind,
@@ -101,24 +101,35 @@ afterEach(() => {
     _resetMonitorTimings();
 });
 
-describe("anyBackgroundRunning", () => {
+describe("anyBackgroundPending", () => {
     test("false when nothing has been started", () => {
-        expect(anyBackgroundRunning(sessionId)).toBe(false);
+        expect(anyBackgroundPending(sessionId)).toBe(false);
     });
 
     test("true for a running bash task", () => {
         startLongBashTask();
-        expect(anyBackgroundRunning(sessionId)).toBe(true);
+        expect(anyBackgroundPending(sessionId)).toBe(true);
     });
 
     test("true for a running subagent", () => {
         startSubagent();
-        expect(anyBackgroundRunning(sessionId)).toBe(true);
+        expect(anyBackgroundPending(sessionId)).toBe(true);
     });
 
     test("true for a running monitor", () => {
         startMonitor("false");
-        expect(anyBackgroundRunning(sessionId)).toBe(true);
+        expect(anyBackgroundPending(sessionId)).toBe(true);
+    });
+
+    // The regression: a subagent that finished during the turn after the last
+    // drain was neither running nor delivered, and a headless run exited with
+    // its summary lost.
+    test("true for a finished subagent whose summary was not delivered yet", () => {
+        finishSubagent(startSubagent());
+        expect(getBackgroundSubagentManager(sessionId).hasRunning()).toBe(false);
+        expect(anyBackgroundPending(sessionId)).toBe(true);
+        getBackgroundSubagentManager(sessionId).drainCompleted();
+        expect(anyBackgroundPending(sessionId)).toBe(false);
     });
 });
 
@@ -129,7 +140,7 @@ describe("waitForAnyBackgroundCompletion", () => {
     test("a finished subagent wakes up even while a long bash task still runs", async () => {
         startLongBashTask();
         const subagentId = startSubagent();
-        expect(anyBackgroundRunning(sessionId)).toBe(true);
+        expect(anyBackgroundPending(sessionId)).toBe(true);
 
         finishSubagent(subagentId);
 
@@ -225,7 +236,7 @@ describe("monitor teardown", () => {
 
         expect(getMonitorManager(sessionId).runningCount()).toBe(0);
         expect(getMonitorManager(sessionId).list()).toHaveLength(0);
-        expect(anyBackgroundRunning(sessionId)).toBe(false);
+        expect(anyBackgroundPending(sessionId)).toBe(false);
     });
 });
 

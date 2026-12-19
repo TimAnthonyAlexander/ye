@@ -76,7 +76,10 @@ const drain = async (gen: AsyncGenerator<unknown>): Promise<void> => {
 describe("a fork's first request", () => {
     test("starts with exactly what the parent's last request sent", async () => {
         const parent = new RecordingProvider();
-        const parentState = baseState({});
+        // With memory the parent sends two system blocks; the fork repeats both.
+        const parentState = baseState({
+            selectedMemory: [{ path: "/m/a.md", title: "a", content: "remember a" }],
+        });
         await drain(
             queryLoop({
                 provider: parent,
@@ -121,7 +124,8 @@ describe("a fork's first request", () => {
         const fork = forkProvider.inputs[0]!;
 
         expect(fork.model).toBe(sent.model);
-        expect(fork.messages[0]).toEqual(sent.messages[0]!);
+        expect(sent.messages[1]?.role).toBe("system");
+        expect(fork.messages.slice(0, 2)).toEqual(sent.messages.slice(0, 2));
         expect(fork.tools?.map((t) => t.name)).toEqual(sent.tools?.map((t) => t.name));
         expect(fork.tools).toEqual(sent.tools!);
         expect(fork.providerOptions?.["effort"]).toBe(sent.providerOptions?.["effort"]);

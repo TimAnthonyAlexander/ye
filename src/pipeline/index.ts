@@ -5,6 +5,7 @@ import { openSession, type SessionHandle } from "../storage/index.ts";
 import type { MailboxDrain } from "../subagents/mailbox.ts";
 import type { Event, StopReason } from "./events.ts";
 import { dropGhostWaitNudge } from "./ghostWait.ts";
+import { addNote } from "./notes.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
 import { systemNote } from "./systemNote.ts";
@@ -103,9 +104,6 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
     const userMessage: Message = { role: "user", content: input.userPrompt, ...images };
     input.state.history.push(userMessage);
     input.state.promptEffort = input.ultrathink === true ? "xhigh" : undefined;
-    if (input.ultrathink === true) {
-        input.state.history.push({ role: "user", content: ULTRATHINK_NOTE });
-    }
     input.state.ghostWaitFiredThisPrompt = false;
     input.state.ghostWaitSuppressNext = false;
     // A goal the idle guard paused is checked again from the next prompt on.
@@ -128,6 +126,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
         firstTurnGlobalIdx,
         preview: input.userPrompt.slice(0, 80),
     });
+    if (input.ultrathink === true) await addNote(input.state, input.session, ULTRATHINK_NOTE);
 
     const maxTurns = input.maxTurnsOverride ?? mainChainTurnCap(input.config);
     const signal = input.signal ?? new AbortController().signal;
@@ -170,7 +169,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             maxTurns > 1 &&
             turnIndex === maxTurns - 1
         ) {
-            input.state.history.push({ role: "user", content: FINAL_TURN_NOTE });
+            await addNote(input.state, input.session, FINAL_TURN_NOTE);
         }
 
         const turn = runTurn({

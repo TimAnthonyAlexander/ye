@@ -51,12 +51,14 @@ const mark = (m: Message): WireMessage => ({
     content: [{ type: "text", text: m.content as string, cache_control: { type: "ephemeral" } }],
 });
 
-// Two breakpoints, well under OpenRouter's limit of four:
+// Up to three breakpoints, under OpenRouter's limit of four:
 //
-//   1. The last system message. Anthropic's cache prefix runs tools → system →
-//      messages, so this one marker covers the tool schemas too — the largest
-//      static block Ye sends, and the one it re-sends verbatim every turn.
-//   2. The tail. Each turn writes the delta behind it and reads everything
+//   1–2. The last two system messages: the main prompt, and auto-memory after
+//      it, which differs between sessions. Anthropic's cache prefix runs tools
+//      → system → messages, so the first marker covers the tool schemas too —
+//      the largest static block Ye sends, and one a new session can read even
+//      when its memory differs.
+//   3. The tail. Each turn writes the delta behind it and reads everything
 //      before, which is the incremental pattern Anthropic documents and the
 //      one the native provider already uses.
 export const applyCacheControl = (
@@ -66,8 +68,10 @@ export const applyCacheControl = (
     if (!needsExplicitCacheBreakpoints(model)) return messages;
 
     const targets = new Set<number>();
-    const lastSystem = findLastIndex(messages, (m) => isMarkable(m) && m?.role === "system");
-    if (lastSystem >= 0) targets.add(lastSystem);
+    const systems = messages
+        .map((m, i) => (isMarkable(m) && m.role === "system" ? i : -1))
+        .filter((i) => i >= 0);
+    for (const i of systems.slice(-2)) targets.add(i);
     const tail = findLastIndex(messages, isMarkable);
     if (tail >= 0) targets.add(tail);
     if (targets.size === 0) return messages;

@@ -82,28 +82,27 @@ const truncate = (entries: readonly string[], maxLines: number): string => {
 // only on the first turn of a chain and only when it differs from the last one
 // shown. Within a chain it changes through the model's own edits, which it
 // knows about; a "nothing changed" line on every tool call was pure clutter.
-export const injectGitStatus = async (
+// The note to add, or null when there is nothing new to show.
+export const gitStatusNote = async (
     state: SessionState,
     config: Config,
     firstTurn: boolean,
-): Promise<void> => {
+): Promise<string | null> => {
     const enabled = config.gitStatus?.enabled ?? true;
-    if (!enabled) return;
+    if (!enabled) return null;
     const maxLines = config.gitStatus?.maxLines ?? 30;
 
     const snapshot = await readGitSnapshot(state.projectRoot);
-    if (snapshot === null) return;
+    if (snapshot === null) return null;
     state.gitInfo = snapshot.info;
-    if (!firstTurn) return;
+    if (!firstTurn) return null;
 
     const output = truncate(snapshot.entries, maxLines);
     const hash = output === "" ? "" : Bun.hash(output).toString(16);
-    if (hash === state.lastGitStatusHash) return;
+    if (hash === state.lastGitStatusHash) return null;
     state.lastGitStatusHash = hash;
 
-    const content =
-        output === ""
-            ? systemNote("working tree clean (no uncommitted changes)")
-            : systemNote(`git status --porcelain (${maxLines} line limit):\n${output}`);
-    state.history.push({ role: "user", content });
+    return output === ""
+        ? systemNote("working tree clean (no uncommitted changes)")
+        : systemNote(`git status --porcelain (${maxLines} line limit):\n${output}`);
 };

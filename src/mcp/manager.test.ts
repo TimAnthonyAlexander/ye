@@ -45,13 +45,16 @@ test("connects, pages through tools/list, and names tools as Claude Code does", 
     expect(status.servers[0]?.state).toBe("connected");
     expect(status.servers[0]?.serverVersion).toBe("1.2.3");
     expect(status.skipped).toHaveLength(1);
+    // Sorted by name, whatever order the server listed them in: the tool list is
+    // part of the prompt-cache prefix, and Peekaboo lists its own differently
+    // on each connection.
     expect(mcpTools().map((t) => t.name)).toEqual([
+        "mcp__my_server__change",
+        "mcp__my_server__crash",
         "mcp__my_server__echo",
         "mcp__my_server__fail",
-        "mcp__my_server__progress",
-        "mcp__my_server__crash",
-        "mcp__my_server__change",
         "mcp__my_server__hang",
+        "mcp__my_server__progress",
     ]);
     const echo = getMcpTool("mcp__my_server__echo")!;
     expect(echo.annotations.readOnlyHint).toBe(true);

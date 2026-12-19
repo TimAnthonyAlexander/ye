@@ -18,7 +18,7 @@ const parentHistory: readonly Message[] = [
 ];
 
 const forkBase: ForkBase = {
-    systemPrompt: "You are Ye, the parent's whole system prompt",
+    systemPrompt: ["You are Ye, the parent's whole system prompt", "# Auto-memory\n\nremember"],
     tools: ["Read", "Edit", "Bash", "Task", "mcp__tola__get_task"],
     model: "claude-opus-5-5",
     effort: "high",

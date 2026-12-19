@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadPickedMemory } from "./memoryPick.ts";
 import { replaySessionFile } from "./replay.ts";
 
 let workDir: string;
@@ -22,6 +23,60 @@ const writeJsonl = async (events: ReadonlyArray<Record<string, unknown>>): Promi
 };
 
 describe("replaySessionFile", () => {
+    test("the memory pick comes back, read again; a session that never picked has none", async () => {
+        const kept = join(workDir, "kept.md");
+        await writeFile(kept, "remember this", "utf8");
+        const path = await writeJsonl([
+            { type: "user.message", content: "go" },
+            {
+                type: "memory.selected",
+                entries: [
+                    { path: kept, title: "kept" },
+                    { path: join(workDir, "gone.md"), title: "gone" },
+                ],
+            },
+        ]);
+        const out = await replaySessionFile(path);
+        expect(out.memory).toEqual([
+            { path: kept, title: "kept" },
+            { path: join(workDir, "gone.md"), title: "gone" },
+        ]);
+        expect(await loadPickedMemory(out.memory!)).toEqual([
+            { path: kept, title: "kept", content: "remember this" },
+        ]);
+        const never = await writeJsonl([{ type: "user.message", content: "go" }]);
+        expect((await replaySessionFile(never)).memory).toBeNull();
+    });
+
+    test("notes come back where they were added, so history matches what was sent", async () => {
+        const path = await writeJsonl([
+            { type: "user.message", content: "go" },
+            { type: "prompt.start", firstTurnGlobalIdx: 1 },
+            { type: "turn.start", turnIndex: 0 },
+            { type: "note", content: "<system-note>clean</system-note>" },
+            { type: "model.toolCall", id: "a", name: "Bash", args: { command: "sleep 1" } },
+            { type: "tool.start", id: "a", name: "Bash", args: {} },
+            { type: "tool.end", id: "a", name: "Bash", result: { ok: true, value: "started" } },
+            { type: "note", content: "<system-note>verify failed</system-note>" },
+            { type: "turn.end", stopReason: "continue" },
+            { type: "turn.start", turnIndex: 1 },
+            { type: "note", content: "<system-note>bash-1 finished</system-note>" },
+            { type: "model.text", delta: "done" },
+            { type: "turn.end", stopReason: "end_turn" },
+        ]);
+        const out = await replaySessionFile(path);
+        expect(out.history.map((m) => [m.role, m.content])).toEqual([
+            ["user", "go"],
+            ["user", "<system-note>clean</system-note>"],
+            ["assistant", null],
+            ["tool", "started"],
+            ["user", "<system-note>verify failed</system-note>"],
+            ["user", "<system-note>bash-1 finished</system-note>"],
+            ["assistant", "done"],
+        ]);
+        expect(out.prompts[0]?.historyIdx).toBe(0);
+    });
+
     test("a goal still set at the end comes back; a met or cleared one does not", async () => {
         const active = await writeJsonl([
             { type: "goal.set", condition: "first" },

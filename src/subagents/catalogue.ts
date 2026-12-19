@@ -155,7 +155,8 @@ export const unknownKindError = (kind: unknown, projectRoot?: string): string =>
 };
 
 export interface ResolvedAgent {
-    readonly systemPrompt: string;
+    // A fork's is the parent's system blocks as sent; every other kind has one.
+    readonly systemPrompt: string | readonly string[];
     readonly allowedTools: readonly string[];
     readonly maxTurns: number;
     readonly userPrompt: string;
