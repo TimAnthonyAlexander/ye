@@ -45,6 +45,32 @@ describe("findMatches", () => {
         expect(r.out).toBe("say hi\n");
     });
 
+    test("a replacement keeps the curly quotes of the text it replaces", () => {
+        const source = "<p>\u201cHello,\u201d she said. It\u2019s \u2018fine\u2019.</p>\n";
+        const r = edit(
+            source,
+            "<p>\"Hello,\" she said. It's 'fine'.</p>",
+            "<p>\"Hi,\" she said. It's 'great' (really).</p>",
+        );
+        expect(r.tier).toBe("unicode");
+        expect(r.out).toBe(
+            "<p>\u201cHi,\u201d she said. It\u2019s \u2018great\u2019 (really).</p>\n",
+        );
+    });
+
+    test("straight quotes stay straight where the matched text also has straight ones", () => {
+        const source = "const s = '\u2018quoted\u2019';\n";
+        const r = edit(source, "const s = ''quoted'';", "const t = ''quoted'';");
+        expect(r.tier).toBe("unicode");
+        expect(r.out).toBe("const t = ''quoted'';\n");
+    });
+
+    test("an exact match leaves new_string's quotes alone", () => {
+        const r = edit("say \u201chi\u201d\nx\n", "x", '"y"');
+        expect(r.tier).toBe("exact");
+        expect(r.out).toBe('say \u201chi\u201d\n"y"\n');
+    });
+
     test("a no-break space matches a plain one", () => {
         const r = edit("price:\u00a010\n", "price: 10", "price: 12");
         expect(r.tier).toBe("unicode");
@@ -113,14 +139,14 @@ describe("missHint", () => {
             "z",
         );
         expect(hint).toContain("The closest lines in the file:");
-        expect(hint).toContain("     3\texport function load(path) {");
-        expect(hint).toContain("     6\t}");
+        expect(hint).toContain("\n3\texport function load(path) {");
+        expect(hint).toContain("\n6\t}");
         expect(hint).not.toContain("import x");
     });
 
     test("whitespace differences inside lines still vote", () => {
         const hint = missHint("a(1,2)\nfoo( bar )\n", "foo(  bar  )", "z");
-        expect(hint).toContain("     2\tfoo( bar )");
+        expect(hint).toContain("\n2\tfoo( bar )");
     });
 
     test("no hint when under half of old_string's lines are found", () => {

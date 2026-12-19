@@ -16,6 +16,7 @@ import { getMonitorManager, monitorCompletionNotice } from "../monitors/index.ts
 import { assemble } from "./assemble.ts";
 import { type CollectedToolCall } from "./dispatch.ts";
 import { transcriptable, type Event, type StopReason } from "./events.ts";
+import { changedFilesNote } from "./changedFiles.ts";
 import { injectGitStatus } from "./gitStatus.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
@@ -242,6 +243,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // Inject git status as a system-reminder user message before assembly.
     // Skipped when the working tree is unchanged from last turn.
     await injectGitStatus(state, config);
+
+    const changed = await changedFilesNote(turnState, state.projectRoot);
+    if (changed !== null) state.history.push({ role: "user", content: changed });
 
     // MCP servers connect in the background from launch. A prompt sent before
     // they finish waits for that first round (each bounded by MCP_TIMEOUT), so

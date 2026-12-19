@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { resolveFormat } from "../config/detect.ts";
 import { killGroupHard } from "./bash/kill.ts";
-import { hashContent } from "./fs.ts";
+import { recordFile } from "./fs.ts";
 import type { ToolContext } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -123,6 +123,6 @@ export const runFormatter = async (
     // A formatter that rewrites the file stales the hash Edit/Write just
     // recorded. Without this refresh the model's next Edit to the same path is
     // rejected as external drift.
-    ctx.turnState.readFiles.set(path, { hash: hashContent(after) });
+    await recordFile(ctx.turnState, path, after);
     return { content: after, note };
 };

@@ -98,7 +98,8 @@ describe("ReadTool", () => {
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
             const firstLine = r.value.split("\n")[0];
-            expect(firstLine).toBe(`<read path="${path}" lines="4" range="1-4">`);
+            expect(firstLine).toBe(`<read path="${path}" lines="3" range="1-3">`);
+            expect(r.value.split("\n")).toHaveLength(4);
         }
     });
 
@@ -110,9 +111,9 @@ describe("ReadTool", () => {
         if (r.ok && typeof r.value === "string") {
             expect(r.value).not.toContain("\\n");
             const lines = r.value.split("\n");
-            expect(lines[1]).toBe("     1\talpha");
-            expect(lines[2]).toBe("     2\tbeta");
-            expect(lines[3]).toBe("     3\tgamma");
+            expect(lines[1]).toBe("1\talpha");
+            expect(lines[2]).toBe("2\tbeta");
+            expect(lines[3]).toBe("3\tgamma");
         }
     });
 
@@ -174,11 +175,10 @@ describe("ReadTool", () => {
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
             // Strip the header line and the line-number prefixes; what's left
-            // joined by "\n" must equal the original body (minus the implicit
-            // trailing empty line from .split("\n")).
+            // joined by "\n" is the body without its final newline.
             const lines = r.value.split("\n").slice(1);
-            const stripped = lines.map((l) => l.replace(/^\s*\d+\t/, "")).join("\n");
-            expect(stripped).toBe(body);
+            const stripped = lines.map((l) => l.replace(/^\d+\t/, "")).join("\n");
+            expect(`${stripped}\n`).toBe(body);
         }
     });
 
@@ -186,17 +186,100 @@ describe("ReadTool", () => {
         const path = join(workDir, "big.txt");
         const body = Array.from({ length: 20 }, (_, i) => `row-${i + 1}`).join("\n") + "\n";
         await writeFile(path, body, "utf8");
-        const r = await ReadTool.execute({ path, offset: 5, limit: 3 }, makeCtx());
+        const r = await ReadTool.execute({ path, offset: 6, limit: 3 }, makeCtx());
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
             const firstLine = r.value.split("\n")[0];
-            expect(firstLine).toBe(`<read path="${path}" lines="21" range="6-8">`);
-            expect(r.value).toContain("     6\trow-6");
-            expect(r.value).toContain("     7\trow-7");
-            expect(r.value).toContain("     8\trow-8");
+            expect(firstLine).toBe(`<read path="${path}" lines="20" range="6-8">`);
+            expect(r.value).toContain("\n6\trow-6");
+            expect(r.value).toContain("\n7\trow-7");
+            expect(r.value).toContain("\n8\trow-8");
             expect(r.value).not.toContain("row-5");
             expect(r.value).not.toContain("row-9");
         }
+    });
+
+    test("R11b offset 0 and 1 both start at line 1", async () => {
+        const path = join(workDir, "one.txt");
+        await writeFile(path, "first\nsecond\n", "utf8");
+        for (const offset of [0, 1]) {
+            const r = await ReadTool.execute({ path, offset, limit: 1 }, makeCtx());
+            expect(r.ok).toBe(true);
+            if (r.ok && typeof r.value === "string") {
+                expect(r.value).toBe(`<read path="${path}" lines="2" range="1-1">\n1\tfirst`);
+            }
+        }
+    });
+
+    test("R11c a result over the size limit is refused with a paging hint", async () => {
+        const path = join(workDir, "huge.txt");
+        await writeFile(path, `${"x".repeat(150)}\n`.repeat(2000), "utf8");
+        const ctx = makeCtx();
+        const r = await ReadTool.execute({ path }, ctx);
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("lines 1-2000 are 295 KB, over Read's 195 KB limit");
+            expect(r.error).toContain("offset and limit");
+        }
+        expect(ctx.turnState.readFiles.has(path)).toBe(false);
+        const page = await ReadTool.execute({ path, limit: 500 }, ctx);
+        expect(page.ok).toBe(true);
+    });
+
+    test("R11d one huge line is refused with a Grep hint, not a paging one", async () => {
+        const path = join(workDir, "min.js");
+        await writeFile(path, `a\n${"y".repeat(250_000)}\n`, "utf8");
+        const r = await ReadTool.execute({ path }, makeCtx());
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+            expect(r.error).toContain("Line 2 alone is 244 KB");
+            expect(r.error).toContain("Grep");
+        }
+    });
+
+    test("R11e a repeat Read of unchanged lines points back at the result still in history", async () => {
+        const path = join(workDir, "same.txt");
+        await writeFile(path, "one\ntwo\n", "utf8");
+        const ctx = makeCtx();
+        const first = await ReadTool.execute({ path }, ctx);
+        expect(first.ok).toBe(true);
+        if (!first.ok) return;
+        const history = [
+            { role: "tool" as const, tool_call_id: "t1", content: String(first.value) },
+        ];
+
+        const again = await ReadTool.execute({ path }, { ...ctx, history });
+        expect(again.ok).toBe(true);
+        if (again.ok) {
+            expect(String(again.value)).toStartWith(
+                `<read path="${path}" lines="2" range="1-2" unchanged="true">`,
+            );
+        }
+
+        const otherRange = await ReadTool.execute({ path, limit: 1 }, { ...ctx, history });
+        if (otherRange.ok) expect(String(otherRange.value)).toContain("1\tone");
+    });
+
+    test("R11f no stub once the earlier result left history or the file changed", async () => {
+        const path = join(workDir, "gone.txt");
+        await writeFile(path, "one\n", "utf8");
+        const ctx = makeCtx();
+        const first = await ReadTool.execute({ path }, ctx);
+        if (!first.ok) throw new Error("read failed");
+        const snipped = [{ role: "tool" as const, tool_call_id: "t1", content: "[snipped]" }];
+        const afterSnip = await ReadTool.execute({ path }, { ...ctx, history: snipped });
+        if (afterSnip.ok) expect(String(afterSnip.value)).toContain("1\tone");
+
+        const history = [
+            {
+                role: "tool" as const,
+                tool_call_id: "t2",
+                content: String(afterSnip.ok && afterSnip.value),
+            },
+        ];
+        await writeFile(path, "changed\n", "utf8");
+        const afterChange = await ReadTool.execute({ path }, { ...ctx, history });
+        if (afterChange.ok) expect(String(afterChange.value)).toContain("1\tchanged");
     });
 
     test("R12 records hash so subsequent Edit succeeds", async () => {
@@ -279,7 +362,7 @@ describe("ReadTool", () => {
         if (r.ok && typeof r.value === "string") {
             const lines = r.value.split("\n");
             expect(lines[0]).toBe(`<read path="${path}" lines="1" range="1-1">`);
-            expect(lines[1]).toBe("     1\t");
+            expect(lines[1]).toBe("1\t");
         }
     });
 });
@@ -293,9 +376,9 @@ describe("ReadTool — negative offsets", () => {
         const r = await ReadTool.execute({ path, offset: -3 }, makeCtx());
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
-            expect(r.value.split("\n")[0]).toBe(`<read path="${path}" lines="11" range="8-11">`);
-            expect(r.value).toContain("     8\trow-8");
-            expect(r.value).toContain("    10\trow-10");
+            expect(r.value.split("\n")[0]).toBe(`<read path="${path}" lines="10" range="8-10">`);
+            expect(r.value).toContain("\n8\trow-8");
+            expect(r.value).toContain("\n10\trow-10");
             expect(r.value).not.toContain("row-7");
         }
     });
@@ -306,7 +389,7 @@ describe("ReadTool — negative offsets", () => {
         const r = await ReadTool.execute({ path, offset: -500, limit: 2 }, makeCtx());
         expect(r.ok).toBe(true);
         if (r.ok && typeof r.value === "string") {
-            expect(r.value).toContain("     1\trow-1");
+            expect(r.value).toContain("\n1\trow-1");
             expect(r.value).not.toContain("row-3");
         }
     });

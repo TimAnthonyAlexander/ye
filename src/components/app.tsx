@@ -1236,6 +1236,9 @@ export const App = ({
 
         // Truncate in-memory state to before the chosen prompt's user message.
         state.history = state.history.slice(0, target.historyIdx);
+        // The files were restored and the reads that saw them are gone, so a
+        // later turn must neither diff them as changed nor edit them unread.
+        state.turnState.readFiles.clear();
         state.sessionRules = [];
         state.denialTrail = null;
         state.compactedThisTurn = false;

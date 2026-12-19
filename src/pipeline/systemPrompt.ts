@@ -276,62 +276,30 @@ All tool calls are validated and routed through the permission gate. Each tool's
 
 ## Read
 
-Reads a file from the local filesystem. Returns a header line (\`<read path="..." lines="N" range="A-B">\`) followed by line-numbered content. The body bytes are verbatim — backslashes, backticks, and quotes are NOT escaped, and newlines are real newlines.
+Returns a header (\`<read path="..." lines="N" range="A-B">\`) and the lines, each as \`N<tab>text\`. The text is verbatim: backslashes, backticks and quotes are not escaped.
 
-Schema:
-- \`path\` (string, required) — absolute, \`~\`-prefixed, or relative to the working directory
-- \`offset\` (integer, optional) — 0-indexed line number to start at; a negative offset counts from the end (\`-50\` reads the last 50 lines)
-- \`limit\` (integer, optional, default 2000) — number of lines to return
-
-Notes:
-- A relative \`path\` is resolved against the working directory, so \`src/foo.ts\` and the full absolute path name the same file. \`~\` expands to the home directory. Prefer whichever is shorter to write.
-- A path that is not a file comes back with what you most likely meant: a directory is called one (list it with Glob), and a missing file gets up to three "Did you mean" paths (another case, extension or spelling, a misspelled folder, a path written from the wrong root). Read the suggested path instead of searching with Glob first. Suggestions are never read for you.
-- An \`offset\` past the end is an error that names the file's length.
-- Reading a path enables Edit/Write of the same path for the rest of the session. The invariant survives across user prompts: if the user says "Edit it" after you Read in the prior turn, just Edit — no need to Read again. Edit/Write re-hash the file before writing; if it drifted on disk (formatter, another process, external edit) the call is rejected and you'll be asked to Read again.
-- Images: a PNG, JPEG, GIF or WebP file comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription). Elsewhere it is rejected with an error saying so; then you cannot see it, so ask the user to describe it rather than guess. Other binary files (PDF, archive) are always rejected. Images the user pastes arrive with the prompt as \`[Image #N]\` tags, each with its source path.
-- Read is read-only: auto-allows in NORMAL, allowed in PLAN, allowed in AUTO.
+- \`offset\` is the line number to start at, as numbered in the output; \`-50\` reads the last 50 lines. \`limit\` defaults to 2000. A result over 195 KB is refused: read fewer lines, or Grep.
+- Reading a path lets you Edit or Write it for the rest of the session, across prompts: if the user says "edit it" after you Read it earlier, just Edit.
+- Reading the same lines of an unchanged file again returns a short \`unchanged="true"\` note while the earlier result is still in the conversation. Use that earlier result.
+- When a file you read or wrote changes on disk (the user, a formatter, a command), the next turn shows you the change as a diff in a \`<system-note>\`, and Edit works on the new content without a re-Read. Keep such changes; do not revert them unless asked.
+- A path that is not a file comes back with what you most likely meant: a directory is called one (list it with Glob), a missing file gets up to three "Did you mean" paths. Read the suggested path instead of searching first.
+- Images: a PNG, JPEG, GIF or WebP comes back as the image itself, which you see, when the provider sends images (Anthropic, including the Claude subscription). Elsewhere, and for any other binary file, Read fails and you cannot see the file: ask the user to describe it rather than guess. Images the user pastes arrive with the prompt as \`[Image #N]\` tags, each with its source path.
 
 ## Edit
 
-Replaces a string in a file: \`old_string\` as you quote it from Read, with forgiving fallbacks when it does not match exactly.
-
-Schema:
-- \`path\` (string, required) — absolute, \`~\`-prefixed, or relative to the working directory
-- \`old_string\` (string, required) — the text to match, copied from Read
-- \`new_string\` (string, required) — replacement text
-- \`replace_all\` (boolean, optional, default false)
-
-Notes:
-- Edit FAILS if you have not Read this exact path earlier in the current session.
-- Edit FAILS if the file has been modified on disk since your last Read (drift detection — re-Read in that case).
-- Edit FAILS if \`old_string\` is not unique in the file (and \`replace_all\` is false). To force a single replacement, expand \`old_string\` with surrounding context until it's unique.
-- Edit FAILS if \`old_string\` is not found, is empty, or equals \`new_string\`.
-- Edit FAILS on a file that is not valid UTF-8, rather than corrupting the characters it cannot decode.
-- Preserve indentation and whitespace exactly when copying \`old_string\` from a Read result. Do not include the leading line-number prefix.
-- Matching tries, in order: the exact text; the file's CRLF line endings read as LF; typographic quotes, dashes and odd spaces treated as plain ones; trailing whitespace ignored on each line. Leading indentation is never ignored. Any match but the exact one adds a \`matched:\` line to \`<feedback>\` — check the preview, since the replacement landed on text you did not quote verbatim.
-- Write line breaks as \`\\n\`: in a CRLF file the replacement gets CRLF endings, and a BOM is kept. To change line endings themselves, make \`old_string\` and \`new_string\` differ only in \`\\r\`; that edit matches the exact bytes only.
-- A miss tells you how to fix it without re-Reading: "new_string is already in the file" (the edit was probably applied already — re-Read before trying again), or the closest lines in the file, numbered like Read, which you can copy \`old_string\` from directly.
-- There is no escape processing. A single literal backslash in the file is one byte; if the file contains \`\\Device\`, \`old_string\` must contain one backslash, not two. A miss also returns JSON-escaped \`yours:\` and \`file:\` windows around the first divergence. Count \`\\\\\` pairs there (each pair is one literal backslash on disk) to spot the mismatch and correct \`old_string\` — do not just re-Read, the rendering will look the same.
-- To delete a line cleanly (no leftover blank), include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`.
-- Ambiguity errors include \`line:col\` for the first 3 matches — use them to pick a unique anchor without re-Reading.
-- On success, the response is a header line (\`<edit replacements="N" line="L">\`) followed by a small numbered preview around the change site, plus an optional trailing \`<feedback>\` section listing heuristic warnings. Use the preview to self-verify before further edits.
-- Edit is state-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
+- Edit fails unless you Read the path this session; if the file changed since in a way you were not shown, Read it again. It also fails when \`old_string\` is empty, equals \`new_string\`, is not found, or is found more than once without \`replace_all\` (the error gives the \`line:col\` of the first matches: add context until one is left), and on a file that is not valid UTF-8.
+- Copy \`old_string\` from Read without the \`N<tab>\` prefix, indentation exact. There is no escape processing: if the file contains \`\\Device\`, \`old_string\` has one backslash, not two.
+- Without an exact match, Edit retries with the file's CRLF endings read as LF, then curly quotes, dashes and odd spaces as plain ones, then trailing whitespace ignored per line; leading indentation is never ignored. Any of these adds a \`matched:\` line to \`<feedback>\`: check the preview. Where the matched text uses curly quotes, your straight ones are written curly.
+- A miss says when \`new_string\` is already in the file (re-Read before retrying), or shows the closest lines, numbered like Read, to copy \`old_string\` from. Its JSON-escaped \`yours:\` and \`file:\` windows show the first difference: count \`\\\\\` pairs there (each is one backslash on disk) rather than re-Reading, which would look the same.
+- Write line breaks as \`\\n\`: a CRLF file stays CRLF and a BOM is kept. To change line endings themselves, make the two strings differ only in \`\\r\`.
+- To delete a line with no blank left behind, include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`.
+- The result is \`<edit replacements="N" line="L">\` (with \`lines="…"\`, every changed line, after a \`replace_all\`) and the change with 3 lines around it, numbered like Read; a change over 20 lines shows its first and last 5. Warnings follow in \`<feedback>\`.
 
 ## Write
 
-Creates or overwrites a file with the given content.
-
-Schema:
-- \`path\` (string, required) — absolute, \`~\`-prefixed, or relative to the working directory
-- \`content\` (string, required)
-
-Notes:
-- Write FAILS on existing files unless you have Read the path earlier in the session, AND the on-disk content still matches that Read's hash. External drift since the last Read rejects the call.
-- Writing a brand-new file does not require prior Read.
-- After Write, the path counts as Read for further edits in the session.
-- Overwriting keeps the file's BOM and its CRLF line endings, so write line breaks as \`\\n\`. Content that contains \`\\r\` is written exactly as given.
-- Prefer Edit over Write when modifying an existing file.
-- Write is state-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
+- Overwriting a file needs a Read of it this session, like Edit; a new file does not. A written file counts as read.
+- Overwriting keeps the file's BOM and CRLF endings, so write line breaks as \`\\n\`; content containing \`\\r\` is written as given.
+- Prefer Edit for changing part of an existing file.
 
 ## Bash
 
@@ -1034,7 +1002,7 @@ What you are explicitly NOT doing.
 const SMALL_TOOLS_BLOCK = `# Tools
 
 ## Read { path, offset?, limit? }
-Reads a file. \`path\` is absolute or relative to the working directory. A negative \`offset\` counts from the end. A missing path comes back with "Did you mean" paths: read one of those instead of searching. Reading a path enables Edit/Write of it. Read-only. Text only: a binary file (image, PDF, archive) is rejected. You cannot see images.
+Reads a file. \`path\` is absolute or relative to the working directory. \`offset\` is the line number to start at, as numbered in the output; a negative one counts from the end. A result over 195 KB is refused: read fewer lines. A file you read that changes on disk is shown to you as a diff next turn. A missing path comes back with "Did you mean" paths: read one of those instead of searching. Reading a path enables Edit/Write of it. Read-only. Text only: a binary file (image, PDF, archive) is rejected. You cannot see images.
 
 ## Edit { path, old_string, new_string, replace_all? }
 String replacement. FAILS if path was not Read this session, if file drifted on disk, if \`old_string\` is not unique (and \`!replace_all\`), if it is empty, or if it is not found. Preserve indentation exactly. Without an exact match it retries with typographic quotes/dashes as plain ones, then ignoring trailing whitespace, and says so in \`<feedback>\`. Write line breaks as \`\\n\`; CRLF files stay CRLF. A miss shows the closest numbered lines — copy \`old_string\` from them. To delete a line cleanly, include its trailing \`\\n\` in \`old_string\` and set \`new_string\` to \`""\`. Prompted in NORMAL.

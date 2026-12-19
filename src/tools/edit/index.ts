@@ -1,13 +1,20 @@
 import { checkpointFile } from "../../storage/index.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { runFormatter } from "../format.ts";
-import { atomicWrite, hashContent } from "../fs.ts";
+import { atomicWrite, hashContent, recordFile } from "../fs.ts";
 import { notFoundMessage } from "../pathHints.ts";
 import { toAbsolutePath } from "../paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
 import { evaluate as evaluateHeuristics } from "./heuristics.ts";
-import { applyMatches, findMatches, lineColOf, missHint, type MatchTier } from "./match.ts";
+import {
+    applyMatches,
+    findMatches,
+    lineColOf,
+    missHint,
+    type Match,
+    type MatchTier,
+} from "./match.ts";
 
 interface EditArgs {
     readonly path: string;
@@ -17,6 +24,9 @@ interface EditArgs {
 }
 
 const PREVIEW_RADIUS = 3;
+const MAX_PREVIEW_SPAN = 20;
+const PREVIEW_SPAN_ENDS = 5;
+const MAX_LISTED_LINES = 30;
 const MAX_OCCURRENCE_LOCATIONS = 3;
 const MIN_PREFIX_FOR_DIAGNOSTIC = 10;
 const DIVERGENCE_WINDOW = 24;
@@ -87,6 +97,11 @@ const TIER_NOTES: Readonly<Record<MatchTier, string | null>> = {
         "matched: old_string matched only after trailing whitespace was ignored on each line; check the result",
 };
 
+const CURLY_NOTE =
+    "quotes: the matched text uses curly quotes, so new_string's straight quotes were written as curly ones";
+
+const curlyCount = (text: string): number => text.split(/[\u2018\u2019\u201c\u201d]/).length - 1;
+
 const BOM = "\uFEFF";
 
 // Bun's text() drops a BOM and turns invalid UTF-8 into U+FFFD, either of
@@ -101,30 +116,66 @@ const readUtf8 = async (path: string): Promise<{ text: string; bom: boolean } | 
     }
 };
 
-// Render ~PREVIEW_RADIUS lines before and after the change site, with
-// 1-indexed line numbers in the same `<padded>\t<content>` format as Read.
+// Render ~PREVIEW_RADIUS lines before and after the change site, numbered like
+// Read. A long replacement shows only its ends: the model just wrote the middle,
+// and echoing it back doubled the cost of every large edit.
 const buildPreview = (
     updated: string,
     siteLineIdx: number,
     newStringLineSpan: number,
 ): { line: number; preview: string } => {
     const lines = updated.split("\n");
+    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
     const startLine = Math.max(0, siteLineIdx - PREVIEW_RADIUS);
     const endLine = Math.min(lines.length, siteLineIdx + newStringLineSpan + PREVIEW_RADIUS);
-    const preview = lines
-        .slice(startLine, endLine)
-        .map((l, i) => `${String(startLine + i + 1).padStart(6, " ")}\t${l}`)
-        .join("\n");
+    const numbered = (from: number, to: number): string[] =>
+        lines.slice(from, to).map((l, i) => `${from + i + 1}\t${l}`);
+    if (newStringLineSpan <= MAX_PREVIEW_SPAN) {
+        return { line: siteLineIdx + 1, preview: numbered(startLine, endLine).join("\n") };
+    }
+    const headEnd = siteLineIdx + PREVIEW_SPAN_ENDS;
+    const tailStart = siteLineIdx + newStringLineSpan - PREVIEW_SPAN_ENDS;
+    const preview = [
+        ...numbered(startLine, headEnd),
+        `… ${tailStart - headEnd} more lines of new_string`,
+        ...numbered(tailStart, endLine),
+    ].join("\n");
     return { line: siteLineIdx + 1, preview };
 };
+
+// Lines each replacement of a replace_all starts on, in the edited file.
+const replacedLines = (
+    original: string,
+    matches: readonly Match[],
+    replacementFor: (match: Match) => string,
+): readonly number[] => {
+    const breaks = (text: string): number => text.split("\n").length - 1;
+    let line = 1;
+    let counted = 0;
+    let shift = 0;
+    return matches.map((m) => {
+        line += breaks(original.slice(counted, m.start));
+        counted = m.start;
+        const at = line + shift;
+        shift += breaks(replacementFor(m)) - breaks(original.slice(m.start, m.end));
+        return at;
+    });
+};
+
+const formatLines = (lines: readonly number[]): string =>
+    lines.length > MAX_LISTED_LINES
+        ? `${lines.slice(0, MAX_LISTED_LINES).join(",")},…`
+        : lines.join(",");
 
 const formatEditResult = (
     replacements: number,
     line: number,
     preview: string,
     feedback: readonly string[],
+    sites: readonly number[] | null,
 ): string => {
-    const header = `<edit replacements="${replacements}" line="${line}">`;
+    const listed = sites === null ? "" : ` lines="${formatLines(sites)}"`;
+    const header = `<edit replacements="${replacements}" line="${line}"${listed}>`;
     const sections = [header, preview];
     if (feedback.length > 0) {
         const items = feedback.map((m) => `- ${m}`).join("\n");
@@ -216,7 +267,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         path,
     });
     await atomicWrite(path, decoded.bom ? BOM + updated : updated, { preserveMode: true });
-    ctx.turnState.readFiles.set(path, { hash: hashContent(updated) });
+    await recordFile(ctx.turnState, path, updated);
 
     const { content: formatted, note } = await runFormatter(path, updated, ctx);
 
@@ -226,7 +277,9 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const formattedIdx = formatted === null ? -1 : formatted.indexOf(written);
     const siteIdx = formattedIdx === -1 ? first.start : formattedIdx;
     const siteLineIdx = previewSource.slice(0, siteIdx).split("\n").length - 1;
-    const newStringLineSpan = written.split("\n").length;
+    // A replacement ending in a newline ends at the start of the next line,
+    // which is not part of it.
+    const newStringLineSpan = Math.max(1, written.replace(/\r?\n$/, "").split("\n").length);
     const { line, preview } = buildPreview(previewSource, siteLineIdx, newStringLineSpan);
 
     const feedback = evaluateHeuristics({
@@ -239,13 +292,22 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const tierNote = TIER_NOTES[tier];
     const notes = [
         ...(tierNote === null ? [] : [tierNote]),
+        ...(curlyCount(written) > curlyCount(new_string) ? [CURLY_NOTE] : []),
         ...feedback,
         ...(note === null ? [] : [note]),
     ];
 
     return {
         ok: true,
-        value: formatEditResult(replace_all ? total : 1, line, preview, notes),
+        value: formatEditResult(
+            replace_all ? total : 1,
+            line,
+            preview,
+            notes,
+            replace_all && total > 1 && formatted === null
+                ? replacedLines(original, matches, replacementFor)
+                : null,
+        ),
     };
 };
 

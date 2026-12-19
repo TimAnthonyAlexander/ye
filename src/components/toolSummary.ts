@@ -122,8 +122,11 @@ const objectValue = (value: unknown): Record<string, unknown> | null => {
 const readSize = (text: string): ResultSize | null => {
     const image = /^<read path="[^"]*" image="image\/(\w+)" size="(\d+x\d+)"/.exec(text);
     if (image) return { text: `${image[1]} image ${image[2]}`, tone: "muted" };
-    const m = /^<read path="[^"]*" lines="(\d+)" range="(\d+)-(\d+)">/.exec(text);
+    const m = /^<read path="[^"]*" lines="(\d+)" range="(\d+)-(\d+)"( unchanged="true")?>/.exec(
+        text,
+    );
     if (!m) return null;
+    if (m[4] !== undefined) return { text: "unchanged", tone: "muted" };
     const total = Number(m[1]);
     const shown = Number(m[2]) === 0 ? 0 : Number(m[3]) - Number(m[2]) + 1;
     return {

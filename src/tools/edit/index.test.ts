@@ -62,7 +62,9 @@ interface ParsedEdit {
 
 const parseEditValue = (value: unknown): ParsedEdit => {
     if (typeof value !== "string") throw new Error(`expected string, got ${typeof value}`);
-    const m = value.match(/^<edit replacements="(\d+)" line="(\d+)">\n([\s\S]*)$/);
+    const m = value.match(
+        /^<edit replacements="(\d+)" line="(\d+)"(?: lines="[\d,…]+")?>\n([\s\S]*)$/,
+    );
     if (!m) throw new Error(`unexpected edit value shape:\n${value}`);
     const replacements = Number(m[1]);
     const line = Number(m[2]);
@@ -212,7 +214,7 @@ describe("EditTool", () => {
         expect(r.ok).toBe(false);
         if (!r.ok) {
             expect(r.error).toContain("The closest lines in the file:");
-            expect(r.error).toContain("     2\tconst b = compute(a);");
+            expect(r.error).toContain("\n2\tconst b = compute(a);");
         }
     });
 
@@ -300,6 +302,70 @@ describe("EditTool", () => {
         );
         expect(second.ok).toBe(false);
         if (!second.ok) expect(second.error).toContain("old_string not found");
+    });
+
+    test("E10b replace_all lists the line of every replacement in the edited file", async () => {
+        const path = join(workDir, "sites.txt");
+        await writeFile(path, "a\nfoo\nb\nfoo\nc\nfoo\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await EditTool.execute(
+            { path, old_string: "foo", new_string: "x\ny", replace_all: true },
+            ctx,
+        );
+        expect(r.ok).toBe(true);
+        if (r.ok)
+            expect(String(r.value)).toStartWith('<edit replacements="3" line="2" lines="2,5,8">');
+        expect(await readFile(path, "utf8")).toBe("a\nx\ny\nb\nx\ny\nc\nx\ny\n");
+    });
+
+    test("E10c a long replacement previews only its ends", async () => {
+        const path = join(workDir, "long.txt");
+        await writeFile(path, "before\nOLD\nafter\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const body = Array.from({ length: 40 }, (_, i) => `new-${i + 1}`).join("\n");
+        const r = await EditTool.execute({ path, old_string: "OLD", new_string: body }, ctx);
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            const { preview } = parseEditValue(r.value);
+            expect(preview.split("\n")).toEqual([
+                "1\tbefore",
+                "2\tnew-1",
+                "3\tnew-2",
+                "4\tnew-3",
+                "5\tnew-4",
+                "6\tnew-5",
+                "… 30 more lines of new_string",
+                "37\tnew-36",
+                "38\tnew-37",
+                "39\tnew-38",
+                "40\tnew-39",
+                "41\tnew-40",
+                "42\tafter",
+            ]);
+        }
+    });
+
+    test("E10d a replacement ending in a newline previews its own last lines, not a blank one", async () => {
+        const path = join(workDir, "tail.txt");
+        await writeFile(path, "before\nOLD\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const body = Array.from({ length: 25 }, (_, i) => `row-${i + 1}\n`).join("");
+        const r = await EditTool.execute({ path, old_string: "OLD\n", new_string: body }, ctx);
+        expect(r.ok).toBe(true);
+        if (r.ok) {
+            const lines = parseEditValue(r.value).preview.split("\n");
+            expect(lines).toContain("… 15 more lines of new_string");
+            expect(lines.slice(-5)).toEqual([
+                "22\trow-21",
+                "23\trow-22",
+                "24\trow-23",
+                "25\trow-24",
+                "26\trow-25",
+            ]);
+        }
     });
 
     test("E11 calls checkpointFile before mutation (snapshot exists with original content)", async () => {

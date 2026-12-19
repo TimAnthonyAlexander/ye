@@ -72,6 +72,35 @@ const endingOf = (region: string, file: string): string => {
     return crlf > lf ? CRLF : "\n";
 };
 
+const OPENS_AFTER = /[\s([{<>\u2013\u2014]/;
+
+// Double quotes alternate, opening first. A single quote is also an
+// apostrophe, so it opens only where a word cannot be going on.
+const curlDouble = (text: string): string => {
+    let open = true;
+    return text.replace(/"/g, () => {
+        const q = open ? "\u201c" : "\u201d";
+        open = !open;
+        return q;
+    });
+};
+
+const curlSingle = (text: string): string =>
+    text.replace(/'/g, (_, i: number) =>
+        i === 0 || OPENS_AFTER.test(text[i - 1]!) ? "\u2018" : "\u2019",
+    );
+
+// When old_string matched only because curly quotes were read as straight
+// ones, the model's straight quotes in new_string would quietly change the
+// file's typography. Only a region that uses curly quotes of a kind and no
+// straight ones is converted: in code, straight quotes are delimiters.
+const keepCurlyQuotes = (replacement: string, region: string): string => {
+    let out = replacement;
+    if (/[\u201c\u201d]/.test(region) && !region.includes('"')) out = curlDouble(out);
+    if (/[\u2018\u2019]/.test(region) && !region.includes("'")) out = curlSingle(out);
+    return out;
+};
+
 export const findMatches = (source: string, oldString: string, newString: string): MatchResult => {
     const exact = occurrences(source, oldString);
     if (exact.length > 0 || oldString.replaceAll("\r", "") === newString.replaceAll("\r", "")) {
@@ -97,8 +126,10 @@ export const findMatches = (source: string, oldString: string, newString: string
         tier = "trailing-whitespace";
         found = lineOccurrences(view, search);
     }
+    const quoted = (m: Match, text: string): string =>
+        tier === "line-endings" ? text : keepCurlyQuotes(text, source.slice(m.start, m.end));
     if (!hasCrlf) {
-        return { tier, matches: found, replacementFor: () => replacement };
+        return { tier, matches: found, replacementFor: (m) => quoted(m, replacement) };
     }
 
     // A view offset sits after every \r removed before it.
@@ -127,7 +158,8 @@ export const findMatches = (source: string, oldString: string, newString: string
         matches,
         replacementFor: (m) => {
             const ending = endingOf(source.slice(m.start, m.end), source);
-            return ending === "\n" ? replacement : replacement.replaceAll("\n", ending);
+            const text = quoted(m, replacement);
+            return ending === "\n" ? text : text.replaceAll("\n", ending);
         },
     };
 };
@@ -210,7 +242,7 @@ export const missHint = (source: string, oldString: string, newString: string): 
     const to = Math.min(matched[matched.length - 1]! + 1, from + HINT_LINES);
     const shown = lines.slice(from, to).map((line, i) => {
         const text = line.length > HINT_LINE_CHARS ? `${line.slice(0, HINT_LINE_CHARS)}…` : line;
-        return `${String(from + i + 1).padStart(6, " ")}\t${text}`;
+        return `${from + i + 1}\t${text}`;
     });
     return ["The closest lines in the file:", ...shown].join("\n");
 };

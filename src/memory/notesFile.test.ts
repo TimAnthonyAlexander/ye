@@ -244,12 +244,12 @@ describe("Read tool nested notes injection", () => {
         const target = await write("a/file.ts", "line1\nline2\n");
         const value = await readValue(target, makeCtx());
 
-        expect(value.split("\n")[0]).toBe(`<read path="${target}" lines="3" range="1-3">`);
-        expect(value).toContain("     1\tline1");
+        expect(value.split("\n")[0]).toBe(`<read path="${target}" lines="2" range="1-2">`);
+        expect(value).toContain("\n1\tline1");
         expect(value).toContain("<system-reminder>");
         expect(value).toContain(join(root, "a/CLAUDE.md"));
         expect(value).toContain("nested rules");
-        expect(value.indexOf("<system-reminder>")).toBeGreaterThan(value.indexOf("     2\tline2"));
+        expect(value.indexOf("<system-reminder>")).toBeGreaterThan(value.indexOf("\n2\tline2"));
     });
 
     test("injects each nested notes file at most once per session", async () => {

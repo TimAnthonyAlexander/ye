@@ -6,7 +6,7 @@ import { collectNestedNotes } from "../../memory/index.ts";
 import { peekMonitorManager } from "../../monitors/index.ts";
 import { peekBackgroundManager } from "../bash/background.ts";
 import { prettyPath } from "../../ui/path.ts";
-import { hashContent } from "../fs.ts";
+import { hashContent, recordFile } from "../fs.ts";
 import { notFoundMessage } from "../pathHints.ts";
 import { toAbsolutePath } from "../paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
@@ -19,6 +19,33 @@ interface ReadArgs {
 }
 
 const DEFAULT_LIMIT = 2000;
+
+// About 50k tokens. Claude Code cut oversized results to fit and reverted it:
+// the capped content cost far more than a short refusal that makes the model
+// page or Grep. 2000 lines of ordinary code stay well under this.
+const MAX_OUTPUT_CHARS = 200_000;
+
+const kb = (chars: number): string => `${Math.round(chars / 1024)} KB`;
+
+const tooLargeMessage = (
+    display: string,
+    lines: readonly string[],
+    start: number,
+    range: string,
+    total: number,
+): string => {
+    let longest = 0;
+    lines.forEach((line, i) => {
+        if (line.length > (lines[longest]?.length ?? 0)) longest = i;
+    });
+    const longLine = lines[longest]?.length ?? 0;
+    const size = lines.reduce((sum, line) => sum + line.length + 1, 0);
+    const over = `cannot read ${display}: lines ${range} are ${kb(size)}, over Read's ${kb(MAX_OUTPUT_CHARS)} limit for one result.`;
+    if (longLine > MAX_OUTPUT_CHARS / 2) {
+        return `${over} Line ${start + longest + 1} alone is ${kb(longLine)} (generated or minified?), so paging will not help: Grep for what you need instead.`;
+    }
+    return `${over} The file has ${total} lines: read fewer at a time with offset and limit, or Grep for what you need.`;
+};
 
 // A lossy UTF-8 decode of a PNG is still a string, so nothing upstream of here
 // notices. One 388KB screenshot decoded to 386k chars of U+FFFD and cost ~96k
@@ -114,7 +141,7 @@ const execute = async (
 ): Promise<ToolResult<string | ImageToolValue>> => {
     const v = validateArgs<ReadArgs>(rawArgs, ReadTool.schema);
     if (!v.ok) return v;
-    const { offset = 0, limit = DEFAULT_LIMIT } = v.value;
+    const { offset = 1, limit = DEFAULT_LIMIT } = v.value;
     const path = toAbsolutePath(v.value.path, ctx.cwd);
 
     const file = Bun.file(path);
@@ -138,30 +165,50 @@ const execute = async (
         };
     }
 
+    const display = prettyPath(path, ctx.cwd);
+    if (limit < 1) return { ok: false, error: "limit must be at least 1" };
     const allLines = text.split("\n");
-    const start = offset < 0 ? Math.max(0, lineCount(allLines) + offset) : offset;
-    const sliced = allLines.slice(start, start + limit);
+    const total = lineCount(allLines);
+    const start = offset < 0 ? Math.max(0, total + offset) : Math.max(0, offset - 1);
+    const sliced = allLines.slice(start, Math.min(total, start + limit));
     if (sliced.length === 0) {
         return {
             ok: false,
-            error: `offset ${offset} is past the end of ${prettyPath(path, ctx.cwd)}, which has ${lineCount(allLines)} lines. A negative offset reads from the end: -50 is the last 50 lines.`,
+            error: `offset ${offset} is past the end of ${display}, which has ${total} lines. A negative offset reads from the end: -50 is the last 50 lines.`,
         };
     }
-    const numbered = sliced
-        .map((line, i) => `${String(start + i + 1).padStart(6, " ")}\t${line}`)
-        .join("\n");
+    const range = `${start + 1}-${start + sliced.length}`;
+    const numbered = sliced.map((line, i) => `${start + i + 1}\t${line}`).join("\n");
+    if (numbered.length > MAX_OUTPUT_CHARS) {
+        return { ok: false, error: tooLargeMessage(display, sliced, start, range, total) };
+    }
 
-    ctx.turnState.readFiles.set(path, { hash: hashContent(text) });
+    const header = `<read path="${path}" lines="${total}" range="${range}">`;
+    const hash = hashContent(text);
+    const before = ctx.turnState.readFiles.get(path);
+    if (
+        before?.shown !== undefined &&
+        before.hash === hash &&
+        before.shown.offset === offset &&
+        before.shown.limit === limit &&
+        (ctx.history ?? []).some((m) => m.role === "tool" && m.content === before.shown?.result)
+    ) {
+        return {
+            ok: true,
+            value: `<read path="${path}" lines="${total}" range="${range}" unchanged="true">\nThe file is unchanged since your last Read of these lines, and that result is still in the conversation above. Refer to it instead of reading again.`,
+        };
+    }
 
-    const header = `<read path="${path}" lines="${allLines.length}" range="${start + 1}-${start + sliced.length}">`;
     const notes = await nestedNotesReminder(path, ctx);
-    return { ok: true, value: `${header}\n${numbered}${notes}` };
+    const value = `${header}\n${numbered}${notes}`;
+    await recordFile(ctx.turnState, path, text, { offset, limit, result: value });
+    return { ok: true, value };
 };
 
 export const ReadTool: Tool = {
     name: "Read",
     description:
-        "Read a file from disk. Text comes back with line numbers. A PNG, JPEG, GIF or WebP image comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription); elsewhere it is rejected with an error saying so. Other binary files (PDFs, archives) are rejected. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that; a negative offset counts from the end (offset -50 reads the last 50 lines). A missing path comes back with the likeliest intended paths. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
+        "Read a file from disk. Text comes back with line numbers. A PNG, JPEG, GIF or WebP image comes back as the image itself, which you see, when the active provider sends images (Anthropic, including the Claude subscription); elsewhere it is rejected with an error saying so. Other binary files (PDFs, archives) are rejected. With no offset/limit, returns the first 2000 lines — enough for most files in a single call. Use offset/limit only for files larger than that. offset is the line number to start at, as numbered in the output; a negative offset counts from the end (offset -50 reads the last 50 lines). A result over 195 KB is refused with the file's size, so read fewer lines or Grep. A missing path comes back with the likeliest intended paths. `path` may be absolute, `~`-prefixed, or relative to the working directory.",
     annotations: { readOnlyHint: true },
     schema: {
         type: "object",

@@ -1,4 +1,5 @@
 import { chmod, realpath, rename, stat } from "node:fs/promises";
+import type { ReadShown, TurnState } from "./types.ts";
 
 interface AtomicWriteOptions {
     // Copy the existing file's permission bits onto the new content.
@@ -29,3 +30,24 @@ export const atomicWrite = async (
 // Stable string fingerprint of a file's contents. Used by the turn-local
 // read-before-edit invariant to detect drift between Read and Edit/Write.
 export const hashContent = (content: string): string => Bun.hash(content).toString();
+
+// Past this a file keeps only its hash: a diff of it would be too long to show.
+const MAX_TRACKED_CHARS = 1_000_000;
+
+// Records what the model now knows a file to contain, after a Read, Edit, Write
+// or formatter run. The stat lets the start of a turn skip unchanged files
+// without reading them.
+export const recordFile = async (
+    turnState: TurnState,
+    path: string,
+    content: string,
+    shown?: ReadShown,
+): Promise<void> => {
+    const s = await stat(path).catch(() => null);
+    turnState.readFiles.set(path, {
+        hash: hashContent(content),
+        ...(content.length <= MAX_TRACKED_CHARS ? { content } : {}),
+        ...(s === null ? {} : { mtimeMs: s.mtimeMs, size: s.size }),
+        ...(shown === undefined ? {} : { shown }),
+    });
+};

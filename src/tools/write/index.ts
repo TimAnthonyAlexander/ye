@@ -2,7 +2,7 @@ import { countLineChanges } from "../../diff/lineOps.ts";
 import { checkpointFile } from "../../storage/index.ts";
 import { prettyPath } from "../../ui/path.ts";
 import { runFormatter } from "../format.ts";
-import { atomicWrite, hashContent } from "../fs.ts";
+import { atomicWrite, hashContent, recordFile } from "../fs.ts";
 import { toAbsolutePath } from "../paths.ts";
 import type { Tool, ToolContext, ToolResult } from "../types.ts";
 import { validateArgs } from "../validate.ts";
@@ -73,7 +73,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<W
     });
     await atomicWrite(path, bom ? BOM + content : content, { preserveMode: fileExists });
     // Once written, this counts as read for subsequent edits in the same turn.
-    ctx.turnState.readFiles.set(path, { hash: hashContent(content) });
+    await recordFile(ctx.turnState, path, content);
 
     const { content: formatted, note } = await runFormatter(path, content, ctx);
     const written = formatted ?? content;

@@ -11,10 +11,24 @@ export interface TodoItem {
     readonly status: "pending" | "in_progress" | "completed";
 }
 
-// Per-file fingerprint captured on Read. Edit/Write compare the live file
-// against this to detect drift (formatter ran, another process wrote, etc.).
+// The last Read result shown for a file's current content, so an identical
+// Read can point back at it instead of repeating it.
+export interface ReadShown {
+    readonly offset: number;
+    readonly limit: number;
+    readonly result: string;
+}
+
+// What the model last saw of a file, from Read, Edit, Write or a formatter.
+// Edit/Write compare the live file against the hash to detect drift, and the
+// start of each turn diffs a changed file against the content.
 export interface ReadEntry {
     readonly hash: string;
+    // Absent for files over 1M chars and for @-mentioned files.
+    readonly content?: string;
+    readonly mtimeMs?: number;
+    readonly size?: number;
+    readonly shown?: ReadShown;
 }
 
 // Turn-local mutable state shared with tools. The pipeline owns this object
@@ -58,6 +72,9 @@ export interface ToolContext {
     // can undo a turn's mutations.
     readonly turnIndex: number;
     readonly turnState: TurnState;
+    // The conversation so far. Read checks that an earlier result is still in
+    // it, since shapers replace old results, before pointing back at it.
+    readonly history?: readonly Message[];
     // Active provider + config for the current turn. Tools that need to make
     // their own LLM calls (WebFetch's summariser) or read tool-scoped config
     // (WebFetch/WebSearch domain lists) read these. Set by the pipeline on
