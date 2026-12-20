@@ -90,7 +90,7 @@ import {
     sessionRulesPersisted,
 } from "../permissions/index.ts";
 import { createSessionState, queryLoop, type SessionState } from "../pipeline/index.ts";
-import { resetShapingFlags } from "../pipeline/state.ts";
+import { resetConversation, resetShapingFlags } from "../pipeline/state.ts";
 import { callModel } from "../commands/callModel.ts";
 import { setExitNote } from "../onboarding/exitNote.ts";
 import { needsWelcome, runWelcome, type WelcomeSurface } from "../onboarding/welcome.ts";
@@ -1036,22 +1036,8 @@ export const App = ({
             cancelScheduledWakeup(oldSession.sessionId);
             await oldSession.close().catch(() => {});
         }
-        state.history = [];
-        // The new transcript has recorded no files yet: the next turn writes
-        // every one the model still knows, and shows the git status afresh.
-        state.savedSeenFiles = new Map();
-        state.lastGitStatusHash = undefined;
-        // A new conversation picks the memory its own first prompt needs.
-        state.selectedMemory = null;
-        state.sessionRules = [];
-        state.denialTrail = null;
-        state.compactedThisTurn = false;
-        state.ghostWaitFiredThisPrompt = false;
-        state.sessionEffort = undefined;
-        state.goal = undefined;
-        state.lastGoal = undefined;
+        resetConversation(state);
         setGoalSince(null);
-        resetShapingFlags(state);
         setItems([]);
         setError(null);
         setUsedTokens(0);

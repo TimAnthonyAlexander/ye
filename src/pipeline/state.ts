@@ -142,6 +142,26 @@ export const resetShapingFlags = (state: SessionState): void => {
     state.shapingFlags.autoCompact = false;
 };
 
+// What /clear forgets: everything the model learned in the old conversation,
+// including which files it has read, or it could edit files it never saw.
+export const resetConversation = (state: SessionState): void => {
+    state.history = [];
+    state.turnState = newTurnState();
+    // The new transcript has recorded no files and shown no git status yet.
+    state.savedSeenFiles = new Map();
+    state.lastGitStatusHash = undefined;
+    // A new conversation picks the memory its own first prompt needs.
+    state.selectedMemory = null;
+    state.sessionRules = [];
+    state.denialTrail = null;
+    state.compactedThisTurn = false;
+    state.ghostWaitFiredThisPrompt = false;
+    state.sessionEffort = undefined;
+    state.goal = undefined;
+    state.lastGoal = undefined;
+    resetShapingFlags(state);
+};
+
 export const resetDenialTrail = (state: SessionState): void => {
     state.denialTrail = null;
 };

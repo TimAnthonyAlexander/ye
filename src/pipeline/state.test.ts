@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import type { SessionHandle } from "../storage/index.ts";
+import { saveSeenFiles } from "./seenFiles.ts";
 import {
     newShapingFlags,
     newTurnState,
     recordDenial,
+    resetConversation,
     resetDenialTrail,
     type SessionState,
 } from "./state.ts";
@@ -67,5 +70,31 @@ describe("recordDenial / resetDenialTrail", () => {
         expect(s.sessionId).toBe("s");
         expect(s.mode).toBe("PLAN");
         expect(s.history).toEqual([]);
+    });
+});
+
+describe("resetConversation", () => {
+    test("forgets the files the old conversation read, so the new one cannot edit them unread", async () => {
+        const s = makeState({
+            history: [{ role: "user", content: "hi" }],
+            savedSeenFiles: new Map([["/tmp/a.ts", "h1"]]),
+            lastGitStatusHash: "g",
+        });
+        s.turnState.readFiles.set("/tmp/a.ts", { hash: "h1" });
+        s.turnState.todos = [{ content: "x", status: "pending" }];
+
+        resetConversation(s);
+
+        expect(s.history).toEqual([]);
+        expect(s.turnState.readFiles.size).toBe(0);
+        expect(s.turnState.todos).toEqual([]);
+        expect(s.lastGitStatusHash).toBeUndefined();
+
+        const events: unknown[] = [];
+        const session = {
+            appendEvent: async (e: unknown) => void events.push(e),
+        } as unknown as SessionHandle;
+        await saveSeenFiles(s, session);
+        expect(events).toEqual([]);
     });
 });
