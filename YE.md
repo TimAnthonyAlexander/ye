@@ -4,9 +4,11 @@
 
 Work on Ye can be tracked in Tola, project `YE` (https://tola.team/projects/YE). For each new task the user gives, ask once whether to track it there. If the user says no, do not ask again for that task. Before creating a task, search the YE project (`search_tasks`) for an existing one and use that instead of creating a duplicate.
 
+The plan lives in `docs/ROADMAP.md`: phases in order, each a Tola epic (YE-204 … YE-210) with its tasks as children. Work through it phase by phase; when a task is done, comment on it with what changed and how it was tested, move it to Done, and keep the roadmap file in step with the board.
+
 ## Repo layout
 
-`src/` and `scripts/` are the product. Three other tracked trees are not: `docs/` (nine reference docs — OVERVIEW, PIPELINE, PROVIDERS, PERMISSIONS, SUBAGENTS, TOOLS, SKILLS, STORAGE, REASONING_STORING), `img/` (screenshots the README links), and `web/` — a Vite + React 19 + MUI landing site with its own `package.json`, `bun.lock` and `tsconfig.json`. `web/` is a second, entirely separate dependency tree; nothing in `src/` imports from it, and `bun run check` neither typechecks nor tests it (`tsconfig.json` includes `src/**` only). Its files are still format-checked, since `format:check` is `prettier --check .` and `.prettierignore` does not exclude `web/`.
+`src/` and `scripts/` are the product. Three other tracked trees are not: `docs/` (nine reference docs — OVERVIEW, PIPELINE, PROVIDERS, PERMISSIONS, SUBAGENTS, TOOLS, SKILLS, STORAGE, REASONING_STORING — plus ROADMAP, the working plan), `img/` (screenshots the README links), and `web/` — a Vite + React 19 + MUI landing site with its own `package.json`, `bun.lock` and `tsconfig.json`. `web/` is a second, entirely separate dependency tree; nothing in `src/` imports from it, and `bun run check` neither typechecks nor tests it (`tsconfig.json` includes `src/**` only). Its files are still format-checked, since `format:check` is `prettier --check .` and `.prettierignore` does not exclude `web/`.
 
 `.ye/` is checked in: the repo dogfoods its own loaders. `.ye/skills/release/SKILL.md` is the authoritative release procedure (bump version → commit → push → `bun run release`).
 
