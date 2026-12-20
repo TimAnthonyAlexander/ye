@@ -1,12 +1,12 @@
 import type { Config } from "../config/index.ts";
 import { resolveApiKey } from "../providers/apiKey.ts";
+import { withAccountUsage } from "./accountUsage.ts";
 import type { Fetcher } from "./install.ts";
 
 // GET /usage on dario: every seat's measured 5h / 7d utilisation, as dario
 // read it off the rate-limit headers of responses it served (and, for a
-// ChatGPT seat, its own background reads). Nothing goes upstream for it. Ye
-// renders these numbers as dario's and adds none of its own — a client-side
-// billing verdict is exactly the kind of claim that goes stale.
+// ChatGPT seat, its own background reads). A Claude seat dario has not used
+// for a while gets Anthropic's own reading instead (accountUsage.ts).
 export type SeatProvider = "claude" | "codex";
 
 export interface SeatWindow {
@@ -194,8 +194,9 @@ export const readPlanUsage = async (
     const read = async (): Promise<PlanUsage | null> => {
         const result = await fetchUsageResult(proxyUrl, opts);
         if (result.ok) {
-            cached = { at: now, url: proxyUrl, usage: result.usage };
-            return result.usage;
+            const usage = await withAccountUsage(result.usage, proxyUrl, opts);
+            cached = { at: now, url: proxyUrl, usage };
+            return usage;
         }
         return cached !== null && cached.url === proxyUrl ? cached.usage : null;
     };
