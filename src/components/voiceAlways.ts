@@ -17,6 +17,8 @@ export type AlwaysStatus =
       }
     | { readonly kind: "speaking" }
     | { readonly kind: "testing"; readonly summary: WakeTestSummary }
+    // Another Ye window is listening hands-free; this one waits.
+    | { readonly kind: "elsewhere" }
     | { readonly kind: "failed"; readonly text: string };
 
 interface VoiceAlwaysOptions {
@@ -165,6 +167,15 @@ export const useVoiceAlways = (options: VoiceAlwaysOptions): VoiceAlways => {
             failed: (err) => {
                 stopTicking();
                 setStatus({ kind: "failed", text: `Voice: ${err.message}` });
+            },
+            elsewhere: (pid) => {
+                if (pid !== null) {
+                    stopTicking();
+                    current.cancelCapture();
+                    setStatus({ kind: "elsewhere" });
+                } else {
+                    setStatus((s) => (s.kind === "elsewhere" ? waiting : s));
+                }
             },
         });
         return () => {

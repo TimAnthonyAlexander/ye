@@ -9,6 +9,7 @@ import {
     type VoiceModel,
 } from "./catalogue.ts";
 import { engineEnv, threadCount } from "./install.ts";
+import { claimMic, otherHolder, ownsMic, releaseMic } from "./micLock.ts";
 import type { Frame } from "./frames.ts";
 import { WarmStream, type StreamListener } from "./stream.ts";
 
@@ -273,12 +274,43 @@ class WarmMic {
 
 let warm: WarmMic | WarmStream | null = null;
 
+// Another Ye process can take the microphone (a Space hold there), and this
+// one must then let go at once. Checked twice a second while it holds it.
+const LOCK_CHECK_MS = 500;
+let lockTimer: ReturnType<typeof setInterval> | null = null;
+
+const watchLock = (): void => {
+    if (lockTimer !== null) return;
+    lockTimer = setInterval(() => {
+        if (warm === null || warm.dead) {
+            warm = null;
+            releaseMic();
+            stopWatching();
+            return;
+        }
+        if (ownsMic()) return;
+        const lost = warm;
+        warm = null;
+        stopWatching();
+        lost.close();
+    }, LOCK_CHECK_MS);
+    lockTimer.unref?.();
+};
+
+const stopWatching = (): void => {
+    if (lockTimer !== null) clearInterval(lockTimer);
+    lockTimer = null;
+};
+
 export interface WakeListener {
     frame(frame: Frame): void;
     interrupted(seen: number): void;
     idle(): boolean;
     // Gave up: the program died three times without hearing anything.
     failed(err: Error): void;
+    // Another Ye window has the microphone (its pid), or this one has it again
+    // (null).
+    elsewhere(pid: number | null): void;
 }
 
 interface WakeArm {
@@ -293,6 +325,7 @@ interface WakeArm {
 
 const MAX_WAKE_FAILURES = 3;
 const WAKE_RETRY_MS = 1000;
+const BUSY_RETRY_MS = 2000;
 
 let wake: WakeArm | null = null;
 
@@ -303,8 +336,15 @@ const attach = (arm: WakeArm): void => {
     // Another model's program has the microphone; re-arming with that model
     // follows from the setup change that started it.
     if (warm !== null && (warm.key !== arm.key || !(warm instanceof WarmStream))) return;
+    if (!claimMic("wake")) {
+        arm.listener.elsewhere(otherHolder()?.pid ?? 0);
+        arm.timer = setTimeout(() => attach(arm), BUSY_RETRY_MS);
+        return;
+    }
+    arm.listener.elsewhere(null);
     const stream = warm ?? new WarmStream(arm.key, arm.command);
     warm = stream;
+    watchLock();
     const attached: StreamListener = {
         frame: (frame) => {
             arm.failures = 0;
@@ -340,6 +380,9 @@ const disarm = (arm: WakeArm): void => {
     arm.stream = null;
     arm.attached = null;
     if (wake === arm) wake = null;
+    // Still kept for Space holds, but no longer listening: another window's
+    // hands-free may have it.
+    if (wake === null && ownsMic()) claimMic("hold");
 };
 
 // Hears everything said while no Space hold records, on the streaming program
@@ -372,8 +415,18 @@ export const recordVoice = (
         warm.close();
         warm = null;
     }
+    // A hold always takes the microphone; with hands-free on, this window then
+    // listens for the wake phrase and the other one waits.
+    claimMic(wake !== null ? "wake" : "hold");
     warm ??= command.streaming ? new WarmStream(key, command) : new WarmMic(key, command);
-    return warm.record(onText);
+    watchLock();
+    const recording = warm.record(onText);
+    // A wake arm waiting on another window takes over the program just made.
+    if (wake !== null && wake.stream === null && wake.timer !== null) {
+        clearTimeout(wake.timer);
+        attach(wake);
+    }
+    return recording;
 };
 
 // Lets go of the microphone: dictation was switched off.
@@ -381,4 +434,6 @@ export const closeVoice = (): void => {
     if (wake !== null) disarm(wake);
     warm?.close();
     warm = null;
+    stopWatching();
+    releaseMic();
 };

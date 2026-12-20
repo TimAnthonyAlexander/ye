@@ -1012,6 +1012,12 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAl
                 </>
             );
         }
+        case "elsewhere":
+            return (
+                <Text dimColor wrap="truncate">
+                    hands-free is listening in another Ye window · hold Space here to take it over
+                </Text>
+            );
         case "failed":
             return <Text color={theme.danger}>{status.text}</Text>;
     }
