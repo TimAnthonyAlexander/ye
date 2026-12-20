@@ -387,6 +387,8 @@ All optional unless noted. Validated in `src/config/validate.ts`; unknown top-le
 - `mcpServers` — kept as-is by `validate.ts`; see MCP below.
 - `autoDetect` — root-level boolean, default true. Kill switch for the runtime detection below.
 
+Two environment variables let an app run Ye as its own worker (Hey Timothy, `~/heytimothy`, ships Ye and runs `ye -p` for its builds). `YE_HOME` replaces `~/.ye` as the folder Ye keeps everything in (`config/paths.ts` `CONFIG_DIR`; every path derives from it, user markdown commands included), so the app's Ye never reads or writes the user's own config, sessions or memory. `YE_NO_CLAUDE_MCP=1` makes `loadMcpConfig` take only Ye's own `mcpServers`, skipping Claude Code's user, project and local layers: an unattended run must not start the user's Playwright on their real Chrome or Peekaboo on their screen. Skills and agents from `~/.claude` still load; they are only text.
+
 ## Auto-detection (`src/config/detect.ts`)
 
 `verify`, `format` and `lsp` need values (which command, which server), not flags, so a fresh config leaves all three dark. They are detected from the project root at runtime instead. **Nothing is ever written back to `~/.ye/config.json`** — a persisted detection goes stale and then lies about the project.

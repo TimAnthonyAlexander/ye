@@ -117,3 +117,23 @@ test("the Claude project entry is found by cwd before the repo root", () => {
     expect(loadMcpConfig(ROOT, paths, {}, `${ROOT}/sub`).servers.map((s) => s.name)).toEqual(["s"]);
     expect(loadMcpConfig(ROOT, paths, {}, "/elsewhere").servers.map((s) => s.name)).toEqual(["r"]);
 });
+
+test("YE_NO_CLAUDE_MCP=1 starts only the servers in Ye's own config", () => {
+    write(paths.claudeJson, {
+        mcpServers: { playwright: { command: "npx" } },
+        projects: {
+            [ROOT]: {
+                mcpServers: { local: { command: "local" } },
+                enableAllProjectMcpServers: true,
+            },
+        },
+    });
+    write(paths.projectMcpJson, { mcpServers: { repo: { command: "repo" } } });
+    write(paths.yeConfig, { mcpServers: { own: { command: "own" } } });
+    const names = (env: Record<string, string>) =>
+        loadMcpConfig(ROOT, paths, env, ROOT)
+            .servers.map((s) => s.name)
+            .sort();
+    expect(names({})).toEqual(["local", "own", "playwright", "repo"]);
+    expect(names({ YE_NO_CLAUDE_MCP: "1" })).toEqual(["own"]);
+});

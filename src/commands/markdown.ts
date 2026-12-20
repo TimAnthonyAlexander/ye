@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { CONFIG_DIR } from "../config/paths.ts";
 import { substituteArgs } from "../skills/argv.ts";
 import { parseFrontmatter } from "../skills/parse.ts";
 import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./types.ts";
@@ -26,7 +26,7 @@ const MAX_DEPTH = 8;
 
 export const PROJECT_COMMANDS_DIR = join(".ye", "commands");
 
-export const userCommandsDir = (): string => join(homedir(), ".ye", "commands");
+export const userCommandsDir = (): string => join(CONFIG_DIR, "commands");
 
 export const parseMarkdownCommandFile = (text: string): MarkdownCommandFile => {
     const stripped = text.replace(/^\uFEFF/, "");

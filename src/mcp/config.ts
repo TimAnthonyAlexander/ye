@@ -188,12 +188,18 @@ export const loadMcpConfig = (
     const settings = paths.claudeSettings.map(readJson);
     const mcpJson = readJson(paths.projectMcpJson);
 
-    const layers: Array<readonly [McpSource, unknown]> = [
+    const allLayers: Array<readonly [McpSource, unknown]> = [
         ["claude-user", isRecord(claude) ? claude["mcpServers"] : undefined],
         ["ye", isRecord(ye) ? ye["mcpServers"] : undefined],
         ["claude-project", isRecord(mcpJson) ? mcpJson["mcpServers"] : undefined],
         ["claude-local", claudeProject?.["mcpServers"]],
     ];
+    // A Ye run unattended by an app (Hey Timothy) must not start the user's own servers:
+    // Playwright on their real Chrome, Peekaboo on their screen. It gets Ye's config only.
+    const layers =
+        env["YE_NO_CLAUDE_MCP"] === "1"
+            ? allLayers.filter(([source]) => source === "ye")
+            : allLayers;
 
     const approval = projectApproval(claudeProject, settings);
     const claudeDisabled = new Set(stringArray(claudeProject?.["disabledMcpServers"]));
