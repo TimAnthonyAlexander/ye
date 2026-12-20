@@ -59,16 +59,27 @@ describe("findMatches", () => {
         expect(r.out).toBe('title("\u201cSave\u201d");\n');
     });
 
-    test("straight quotes replacing curly ones are written curly", () => {
-        const source = "<p>\u201cHello,\u201d she said. It\u2019s \u2018fine\u2019.</p>\n";
+    test("new text is written with new_string's own quotes", () => {
         const r = edit(
-            source,
-            "<p>\"Hello,\" she said. It's 'fine'.</p>",
-            "<p>\"Hi,\" she said. It's 'great' (really).</p>",
+            "// Show \u201cSaved\u201d toast\n",
+            '// Show "Saved" toast',
+            'notify("Saved");',
         );
-        expect(r.out).toBe(
-            "<p>\u201cHi,\u201d she said. It\u2019s \u2018great\u2019 (really).</p>\n",
-        );
+        expect(r.tier).toBe("quotes");
+        expect(r.out).toBe('notify("Saved");\n');
+        const s = edit("# Don\u2019t retry\n", "# Don't retry", "retry = 'never'");
+        expect(s.out).toBe("retry = 'never'\n");
+    });
+
+    test("an exact match adding lines to a CRLF file writes CRLF", () => {
+        const r = edit("one\r\ntwo\r\n", "two", "two\nthree");
+        expect(r.tier).toBe("exact");
+        expect(r.out).toBe("one\r\ntwo\r\nthree\r\n");
+    });
+
+    test("lines new_string leaves unchanged keep their own endings", () => {
+        const r = edit("H: x\r\n\r\nbody\nmore\n", "H: x\n\nbody\nmore", "H: y\n\nbody\nmore");
+        expect(r.out).toBe("H: y\r\n\r\nbody\nmore\n");
     });
 
     test("a code line added after curly-quoted text keeps its straight quotes", () => {

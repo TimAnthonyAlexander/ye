@@ -15,9 +15,6 @@ export interface MatchResult {
 
 const CRLF = "\r\n";
 
-const CURLY_DOUBLE = /[\u201c\u201d]/;
-const CURLY_SINGLE = /[\u2018\u2019]/;
-
 // Only curly quotes are read as straight ones, as Claude Code does. Each is
 // one UTF-16 unit for one, so a match keeps old_string's length and offsets.
 const straightQuotes = (text: string): string =>
@@ -46,41 +43,19 @@ const endingOf = (region: string, file: string): string => {
     return crlf > lf ? CRLF : "\n";
 };
 
-const opensAfter = (prev: string | undefined): boolean =>
-    prev === undefined || /[\s([{\u2013\u2014]/.test(prev);
-
-// Claude Code's rule: a quote opens after whitespace or opening punctuation,
-// and a single quote between two letters is an apostrophe.
-const curl = (text: string, before: string | undefined, kind: "double" | "single"): string => {
-    const straight = kind === "double" ? '"' : "'";
-    let out = "";
-    for (let i = 0; i < text.length; i++) {
-        const c = text[i]!;
-        if (c !== straight) {
-            out += c;
-            continue;
-        }
-        const prev = i === 0 ? before : text[i - 1];
-        const next = text[i + 1];
-        const apostrophe =
-            kind === "single" &&
-            prev !== undefined &&
-            /\p{L}/u.test(prev) &&
-            next !== undefined &&
-            /\p{L}/u.test(next);
-        const open = !apostrophe && opensAfter(prev);
-        out += kind === "double" ? (open ? "\u201c" : "\u201d") : open ? "\u2018" : "\u2019";
-    }
-    return out;
+// The raw index of view index k, where the view is raw with CRLF read as LF.
+const rawIndex = (raw: string, k: number): number => {
+    let i = 0;
+    for (let v = 0; v < k; v++) i += raw[i] === "\r" && raw[i + 1] === "\n" ? 2 : 1;
+    return i;
 };
 
-// The region is the matched text, equal to search once curly quotes read as
-// straight. Where new_string keeps old_string's start and end, the file's own
-// characters stay. Between them goes new_string as written, its straight
-// quotes curled only where the text it replaces used curly ones of that kind
-// and no straight ones: a new line of code keeps its delimiters.
-const rewrite = (region: string, search: string, replacement: string): string => {
-    if (region === search) return replacement;
+// The region is the matched text, equal to search on the LF view once curly
+// quotes read as straight. Where new_string keeps old_string's start and end,
+// the region's own bytes stay, quotes and line endings alike. Only the text
+// between them is new_string's, written with the line ending of what it
+// replaces.
+const rewrite = (raw: string, source: string, search: string, replacement: string): string => {
     let p = 0;
     while (p < search.length && p < replacement.length && search[p] === replacement[p]) p++;
     let s = 0;
@@ -91,24 +66,36 @@ const rewrite = (region: string, search: string, replacement: string): string =>
     ) {
         s++;
     }
-    const replaced = region.slice(p, region.length - s);
-    let middle = replacement.slice(p, replacement.length - s);
-    const before = p > 0 ? region[p - 1] : undefined;
-    if (CURLY_DOUBLE.test(replaced) && !replaced.includes('"')) {
-        middle = curl(middle, before, "double");
-    }
-    if (CURLY_SINGLE.test(replaced) && !replaced.includes("'")) {
-        middle = curl(middle, before, "single");
-    }
-    return region.slice(0, p) + middle + region.slice(region.length - s);
+    const head = rawIndex(raw, p);
+    const tail = rawIndex(raw, search.length - s);
+    const middle = replacement.slice(p, replacement.length - s);
+    const ending = endingOf(raw.slice(head, tail), source);
+    return (
+        raw.slice(0, head) +
+        (ending === "\n" ? middle : middle.replaceAll("\n", ending)) +
+        raw.slice(tail)
+    );
 };
 
 export const findMatches = (source: string, oldString: string, newString: string): MatchResult => {
     const exact = occurrences(source, oldString);
-    if (exact.length > 0 || oldString.replaceAll("\r", "") === newString.replaceAll("\r", "")) {
+    if (oldString.replaceAll("\r", "") === newString.replaceAll("\r", "")) {
         // An edit that only changes \r asks for exact bytes, so it gets no
         // forgiving tier that would quietly undo the ending it wants.
         return { tier: "exact", matches: exact, replacementFor: () => newString };
+    }
+    if (exact.length > 0) {
+        // Strings with a \r set their endings themselves. Otherwise new lines
+        // take the ending of the text they replace, so a CRLF file stays CRLF.
+        const literal =
+            !source.includes(CRLF) || oldString.includes("\r") || newString.includes("\r");
+        return {
+            tier: "exact",
+            matches: exact,
+            replacementFor: literal
+                ? () => newString
+                : (m) => rewrite(source.slice(m.start, m.end), source, oldString, newString),
+        };
     }
 
     // Read shows the file split on \n, so the model quotes CRLF lines with LF.
@@ -128,7 +115,8 @@ export const findMatches = (source: string, oldString: string, newString: string
         return {
             tier,
             matches: found,
-            replacementFor: (m) => rewrite(source.slice(m.start, m.end), search, replacement),
+            replacementFor: (m) =>
+                rewrite(source.slice(m.start, m.end), source, search, replacement),
         };
     }
 
@@ -156,12 +144,7 @@ export const findMatches = (source: string, oldString: string, newString: string
     return {
         tier,
         matches,
-        replacementFor: (m) => {
-            const region = source.slice(m.start, m.end);
-            const ending = endingOf(region, source);
-            const text = rewrite(region.replaceAll(CRLF, "\n"), search, replacement);
-            return ending === "\n" ? text : text.replaceAll("\n", ending);
-        },
+        replacementFor: (m) => rewrite(source.slice(m.start, m.end), source, search, replacement),
     };
 };
 

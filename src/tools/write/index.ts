@@ -35,15 +35,18 @@ const writeResult = (fields: {
 
 const BOM = "\uFEFF";
 
-// Read shows a file split on \n and without its BOM, so content written back
-// in that form would quietly convert a CRLF file to LF and drop the BOM. A
-// file overwritten keeps both, as Edit does. Content that already carries \r
-// is written as given: the model is setting the endings itself.
-const keepLineEndings = (original: string, content: string): string => {
-    if (content.includes("\r")) return content;
-    const crlf = original.split("\r\n").length - 1;
-    const lf = original.split("\n").length - 1 - crlf;
-    return crlf > lf ? content.replaceAll("\n", "\r\n") : content;
+const mostlyCrlf = (text: string): boolean => {
+    const crlf = text.split("\r\n").length - 1;
+    return crlf > text.split("\n").length - 1 - crlf;
+};
+
+const isUtf8 = (bytes: Uint8Array): boolean => {
+    try {
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        return true;
+    } catch {
+        return false;
+    }
 };
 
 const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<string>> => {
@@ -54,8 +57,9 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     const file = Bun.file(path);
     const fileExists = await file.exists();
     let original: string | null = null;
-    let content = v.value.content;
+    const content = v.value.content;
     let bom = false;
+    let note: string | null = null;
     if (fileExists) {
         const display = prettyPath(path, ctx.cwd);
         const entry = ctx.turnState.readFiles.get(path);
@@ -72,9 +76,19 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
                 error: `${display} has been modified since you last Read it. Re-Read the file before overwriting.`,
             };
         }
-        const head = await file.slice(0, 3).bytes();
-        bom = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
-        content = keepLineEndings(original, content);
+        const bytes = await file.bytes();
+        if (content.includes("\uFFFD") && !isUtf8(bytes)) {
+            return {
+                ok: false,
+                error: `${display} is not valid UTF-8: Read showed its other bytes as \uFFFD, and writing them back would replace them for good. Leave the file as it is, or ask the user how to convert it.`,
+            };
+        }
+        // Read shows no BOM, so it is kept unless the content brings its own.
+        bom =
+            bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf && !content.startsWith(BOM);
+        if (mostlyCrlf(original) && !content.includes("\r") && content.includes("\n")) {
+            note = "The file had CRLF line endings; it is now written with LF, as given.";
+        }
     }
 
     await checkpointFile({
@@ -85,9 +99,11 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
     });
     await atomicWrite(path, bom ? BOM + content : content, { preserveMode: fileExists });
     // Once written, this counts as read for subsequent edits in the same turn.
-    await recordFile(ctx.turnState, path, content);
+    await recordFile(ctx.turnState, path, content.startsWith(BOM) ? content.slice(1) : content);
 
-    const { content: formatted, note } = await runFormatter(path, content, ctx);
+    const formatter = await runFormatter(path, content, ctx);
+    const formatted = formatter.content;
+    note = formatter.note ?? note;
     const written = formatted ?? content;
     const bytes = Buffer.byteLength(written, "utf8");
     const counts = original === null ? {} : countLineChanges(original, written);
@@ -110,7 +126,7 @@ export const WriteTool: Tool = {
     description:
         "Create or overwrite a file. If the file already exists, prior Read in the same session is required. " +
         "Drift since the last Read (external modification) rejects the call. " +
-        "Overwriting keeps the file's BOM and its CRLF line endings: write line breaks as \\n. " +
+        "Content is written exactly as given, line endings included; overwriting keeps the file's BOM. " +
         "One reply holds about 32,000 tokens including your thinking, and a call cut off at that limit is lost whole. " +
         "Write a file over about 30 KB in parts: Write the first part, then append the rest with Edit calls.",
     annotations: { readOnlyHint: false },

@@ -45,6 +45,13 @@ const fakeBinary = async (name: string): Promise<void> => {
     process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
 };
 
+const localBin = async (name: string): Promise<void> => {
+    const bin = join(root, "node_modules", ".bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(join(bin, name), 0o755);
+};
+
 // Fixtures written into the user's real ~/.ye/lsp dirs — the constants are the
 // thing under test, so pointing them elsewhere would test nothing.
 const installed: string[] = [];
@@ -189,12 +196,18 @@ describe("format detection", () => {
 
     test("AD14 a prettier config file turns formatting on", async () => {
         await write(".prettierrc.json", "{}");
+        await localBin("prettier");
         const format = resolveFormat(configWith(), root);
         expect(format.value.enabled).toBe(true);
         const globs = Object.keys(format.value.formatters ?? {});
         expect(globs).toHaveLength(1);
         expect(format.value.formatters?.[globs[0] ?? ""]).toBe("bunx prettier --write $FILE");
         expect(format.origins[globs[0] ?? ""]).toBe("detected");
+    });
+
+    test("AD14b a prettier config without prettier installed formats nothing", async () => {
+        await write(".prettierrc.json", "{}");
+        expect(resolveFormat(configWith(), root).value).toEqual({ enabled: false });
     });
 
     test("AD15 .prettierignore alone is not a commitment to prettier", async () => {
@@ -204,12 +217,15 @@ describe("format detection", () => {
 
     test("AD16 a prettier key in package.json counts", async () => {
         await packageJson({ prettier: { tabWidth: 4 } });
+        await localBin("prettier");
         expect(resolveFormat(configWith(), root).value.enabled).toBe(true);
     });
 
     test("AD17 biome formats when prettier is absent, and go always gets gofmt", async () => {
         await write("biome.jsonc", "{}");
         await write("go.mod", "module fixture\n");
+        await localBin("biome");
+        await fakeBinary("gofmt");
         const formatters = resolveFormat(configWith(), root).value.formatters ?? {};
         expect(Object.values(formatters)).toContain("bunx biome format --write $FILE");
         expect(formatters["*.go"]).toBe("gofmt -w $FILE");
@@ -217,6 +233,7 @@ describe("format detection", () => {
 
     test("AD18 the detected glob matches basenames through Bun.Glob", async () => {
         await write(".prettierrc", "{}");
+        await localBin("prettier");
         const glob = Object.keys(resolveFormat(configWith(), root).value.formatters ?? {})[0] ?? "";
         expect(new Bun.Glob(glob).match("a.ts")).toBe(true);
         expect(new Bun.Glob(glob).match("a.tsx")).toBe(true);

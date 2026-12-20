@@ -208,16 +208,31 @@ describe("WriteTool", () => {
         expect(await readFile(path, "utf8")).toBe("v2");
     });
 
-    test("W9 overwriting a CRLF file with LF content keeps it CRLF", async () => {
+    test("W9 LF content over a CRLF file is written as given, with a note", async () => {
         const path = join(workDir, "crlf.txt");
         await writeFile(path, "a\r\nb\r\n", "utf8");
         const ctx = makeCtx();
         await readInto(ctx, path);
         const r = await WriteTool.execute({ path, content: "x\ny\nz\n" }, ctx);
         expect(r.ok).toBe(true);
-        expect(await readFile(path, "utf8")).toBe("x\r\ny\r\nz\r\n");
+        expect(r.ok && r.value).toContain("now written with LF");
+        expect(await readFile(path, "utf8")).toBe("x\ny\nz\n");
         const again = await WriteTool.execute({ path, content: "w\n" }, ctx);
         expect(again.ok).toBe(true);
+    });
+
+    test("W9b a non-UTF-8 file is not rewritten with replacement characters", async () => {
+        const path = join(workDir, "latin1.txt");
+        const bytes = Buffer.concat([
+            Buffer.from("x".repeat(200)),
+            Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]),
+        ]);
+        await writeFile(path, bytes);
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        const r = await WriteTool.execute({ path, content: `${"x".repeat(200)}caf\uFFFD!\n` }, ctx);
+        expect(r.ok).toBe(false);
+        expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     });
 
     test("W10 content that carries \\r is written as given", async () => {
@@ -253,5 +268,15 @@ describe("WriteTool", () => {
         expect(await Bun.file(path).text()).toBe("new\n");
         const again = await WriteTool.execute({ path, content: "newer\n" }, ctx);
         expect(again.ok).toBe(true);
+    });
+
+    test("W13 content bringing its own BOM gets no second one", async () => {
+        const path = join(workDir, "bom2.txt");
+        await writeFile(path, "\uFEFFold\n", "utf8");
+        const ctx = makeCtx();
+        await readInto(ctx, path);
+        await WriteTool.execute({ path, content: "\uFEFFnew\n" }, ctx);
+        const bytes = [...new Uint8Array(await readFile(path))];
+        expect(bytes.slice(0, 4)).toEqual([0xef, 0xbb, 0xbf, 0x6e]);
     });
 });

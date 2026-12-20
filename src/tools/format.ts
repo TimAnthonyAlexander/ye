@@ -76,7 +76,7 @@ const excerpt = (text: string): string => {
 
 const failureNote = (timedOut: boolean, exitCode: number, stderr: string): string | null => {
     if (timedOut) {
-        return `formatter timed out after ${timeoutMs}ms; the file is written but left unformatted`;
+        return `formatter timed out after ${timeoutMs}ms and was stopped; it may have changed the file part way, so Read it before editing it again`;
     }
     if (exitCode === 0) return null;
     const detail = excerpt(stderr);
@@ -131,6 +131,9 @@ export const runFormatter = async (
     clearTimeout(timer);
 
     const note = failureNote(timedOut, exitCode, stderr);
+    // A formatter stopped mid-write may have left anything; the stale record
+    // makes the next Edit refuse until the file is read again.
+    if (timedOut) return { content: null, note };
 
     const file = Bun.file(path);
     if (!(await file.exists())) return { content: null, note };

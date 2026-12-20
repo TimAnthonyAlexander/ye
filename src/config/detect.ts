@@ -179,13 +179,21 @@ const detect = (root: string): Detection => {
     const formatters: Record<string, string> = {};
     // Only a project that has COMMITTED to a formatter gets one. A formatter
     // whose style disagrees with the repo rewrites whole files on every edit
-    // and buries the real change in the diff.
+    // and buries the real change in the diff. It must also be installed in the
+    // project: bunx and npx fetch the latest release when it is not, and
+    // another major version reformats every file it touches.
+    const installed = (bin: string): boolean =>
+        isExecutableFile(join(root, "node_modules", ".bin", bin));
     if (hasPrefixed(PRETTIER_CONFIGS) || pkg?.["prettier"] !== undefined) {
-        formatters[PRETTIER_GLOB] = `${EXEC[pm]} prettier --write $FILE`;
-    } else if (biome) {
+        if (installed("prettier")) {
+            formatters[PRETTIER_GLOB] = `${EXEC[pm]} prettier --write $FILE`;
+        }
+    } else if (biome && installed("biome")) {
         formatters[BIOME_GLOB] = `${EXEC[pm]} biome format --write $FILE`;
     }
-    if (has("go.mod")) formatters["*.go"] = "gofmt -w $FILE";
+    if (has("go.mod") && Bun.which("gofmt", { PATH: process.env.PATH ?? "" }) !== null) {
+        formatters["*.go"] = "gofmt -w $FILE";
+    }
 
     return {
         ...(typecheck !== undefined ? { typecheck } : {}),
