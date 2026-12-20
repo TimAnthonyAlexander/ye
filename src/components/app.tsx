@@ -2210,10 +2210,10 @@ export const App = ({
                         break;
                     }
                     case "turn.end": {
-                        // Clear streaming between turns so the generic Thinking
-                        // spinner doesn't render during inter-turn gaps (especially
-                        // during ghost-wait suppression, which can take 15-30s).
-                        streamingRef.current = false;
+                        // Hide the spinner between turns (ghost-wait suppression
+                        // can hold one for 15-30s), but keep streamingRef set: it
+                        // is what makes a message sent now queue, and clearing it
+                        // here started a second chain on the same history.
                         setStreaming(false);
                         if (evt.error || evt.stopReason === "user_cancel") {
                             if (evt.error) {
