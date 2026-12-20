@@ -59,6 +59,32 @@ describe("streamFromProvider stall handling", () => {
         expect(result.error?.kind).toBe("stream_error");
     });
 
+    test("tool-argument chunks keep a long tool call from reading as a stall", async () => {
+        const provider = {
+            id: "fake",
+            async *stream(): AsyncGenerator<ProviderEvent> {
+                yield { type: "tool_call.starting", id: "t1", name: "Write" } as ProviderEvent;
+                for (let i = 0; i < 5; i++) {
+                    await Bun.sleep(20);
+                    yield { type: "tool_call.delta", id: "t1" } as ProviderEvent;
+                }
+                yield {
+                    type: "tool_call",
+                    id: "t1",
+                    name: "Write",
+                    args: { path: "a", content: "b" },
+                } as ProviderEvent;
+                yield { type: "stop", reason: "tool_use" } as ProviderEvent;
+            },
+        } as unknown as Provider;
+        const { events, result } = await drain(
+            streamFromProvider(provider, input(), undefined, 50),
+        );
+        expect(result.stopReason).toBe("tool_use");
+        expect(result.toolCalls).toHaveLength(1);
+        expect(events.map((e) => e.type)).toEqual(["model.toolCall.starting", "model.toolCall"]);
+    });
+
     test("a normal stream is unaffected by the stall guard", async () => {
         const provider = {
             id: "fake",

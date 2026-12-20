@@ -171,7 +171,9 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
         yield { type: "text.delta", text: message.content };
     }
 
-    if (Array.isArray(message.tool_calls)) {
+    // A call cut off at the output limit has partial arguments; turn.ts tells
+    // the model it was cut off instead.
+    if (Array.isArray(message.tool_calls) && stopReason !== "max_tokens") {
         for (const tc of message.tool_calls) {
             if (!tc.id || !tc.function?.name) continue;
             const argText = tc.function.arguments ?? "";
@@ -234,6 +236,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 if (tc.function?.name) acc.name = tc.function.name;
                 if (typeof tc.function?.arguments === "string") {
                     acc.args += tc.function.arguments;
+                    yield { type: "tool_call.delta", id: acc.id ?? `pending_${idx}` };
                 }
                 toolCalls.set(idx, acc);
             }

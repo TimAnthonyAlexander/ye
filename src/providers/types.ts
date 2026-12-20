@@ -162,6 +162,9 @@ export type ProviderEvent =
           readonly id: string;
           readonly name: string;
       }
+    // A chunk of a tool call's arguments arrived. Carries no data: it only
+    // shows the stream is alive while a large call (a big Write) is written.
+    | { readonly type: "tool_call.delta"; readonly id: string }
     | {
           readonly type: "tool_call";
           readonly id: string;

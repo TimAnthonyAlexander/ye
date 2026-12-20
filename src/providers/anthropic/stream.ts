@@ -221,6 +221,11 @@ export async function* parseBatch(
     }
 
     const stopReason = mapStopReason(json.stop_reason);
+    // A tool call cut off at the output limit carries partial input; running it
+    // reads to the model as a typo ("missing required arg"), not as a reply too
+    // long, so it retries the same call. Dropped, as parseStream does, the turn
+    // ends cut off and turn.ts tells the model why.
+    const cutOff = stopReason === "max_tokens";
 
     // Tool calls the declining model made before a fallback never ran on the
     // model that answered; the API wants them omitted from history too.
@@ -238,7 +243,13 @@ export async function* parseBatch(
         }
         if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
             yield { type: "text.delta", text: block.text };
-        } else if (block.type === "tool_use" && block.id && block.name && i > lastFallback) {
+        } else if (
+            block.type === "tool_use" &&
+            block.id &&
+            block.name &&
+            i > lastFallback &&
+            !cutOff
+        ) {
             yield { type: "tool_call", id: block.id, name: block.name, args: block.input ?? {} };
         } else if (block.type === "fallback") {
             const evt = fallbackEvent(block);
@@ -349,7 +360,10 @@ export async function* parseStream(
                     if (acc?.kind === "thinking") acc.signature = d.signature;
                 } else if (d.type === "input_json_delta" && typeof d.partial_json === "string") {
                     const acc = toolBlocks.get(idx);
-                    if (acc) acc.args += d.partial_json;
+                    if (acc) {
+                        acc.args += d.partial_json;
+                        yield { type: "tool_call.delta", id: acc.id };
+                    }
                 }
                 // citations_delta is ignored.
                 break;

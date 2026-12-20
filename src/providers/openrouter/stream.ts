@@ -403,7 +403,9 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
         if (citEvt) yield citEvt;
     }
 
-    if (Array.isArray(message.tool_calls)) {
+    // A call cut off at the output limit has partial arguments; parseStream
+    // never emits one either, and turn.ts tells the model it was cut off.
+    if (Array.isArray(message.tool_calls) && stopReason !== "max_tokens") {
         for (const tc of message.tool_calls) {
             if (!tc.id || !tc.function?.name) continue;
             const argText = tc.function.arguments ?? "";
@@ -501,6 +503,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 }
                 if (typeof tc.function?.arguments === "string") {
                     acc.args += tc.function.arguments;
+                    yield { type: "tool_call.delta", id: acc.id ?? `pending_${idx}` };
                 }
                 toolCalls.set(idx, acc);
             }

@@ -77,6 +77,64 @@ describe("Anthropic parseStream — refusals", () => {
     });
 });
 
+describe("Anthropic — a reply cut off at the output limit", () => {
+    test("batch drops a tool call whose input was cut off", async () => {
+        const res = new Response(
+            JSON.stringify({
+                content: [
+                    { type: "text", text: "Writing the page" },
+                    { type: "tool_use", id: "t1", name: "Write", input: { path: "a.html" } },
+                ],
+                stop_reason: "max_tokens",
+                usage: { input_tokens: 10, output_tokens: 32000 },
+            }),
+        );
+        const events = await collect(parseBatch(res));
+        expect(events.filter((e) => e.type === "tool_call")).toHaveLength(0);
+        expect(stopOf(events).reason).toBe("max_tokens");
+    });
+
+    test("batch still runs tool calls of a finished reply", async () => {
+        const res = new Response(
+            JSON.stringify({
+                content: [{ type: "tool_use", id: "t1", name: "Read", input: { path: "a" } }],
+                stop_reason: "tool_use",
+            }),
+        );
+        const events = await collect(parseBatch(res));
+        expect(events.filter((e) => e.type === "tool_call")).toHaveLength(1);
+    });
+
+    test("each argument chunk of a streamed tool call shows the stream is alive", async () => {
+        const events = await collect(
+            parseStream(
+                sseResponse([
+                    {
+                        type: "content_block_start",
+                        index: 0,
+                        content_block: { type: "tool_use", id: "t1", name: "Write" },
+                    },
+                    {
+                        type: "content_block_delta",
+                        index: 0,
+                        delta: { type: "input_json_delta", partial_json: '{"path":"a",' },
+                    },
+                    {
+                        type: "content_block_delta",
+                        index: 0,
+                        delta: { type: "input_json_delta", partial_json: '"content":"b"}' },
+                    },
+                    { type: "message_delta", delta: { stop_reason: "tool_use" } },
+                ]),
+            ),
+        );
+        expect(events.filter((e) => e.type === "tool_call.delta")).toHaveLength(2);
+        expect(events.filter((e) => e.type === "tool_call")).toEqual([
+            { type: "tool_call", id: "t1", name: "Write", args: { path: "a", content: "b" } },
+        ]);
+    });
+});
+
 describe("Anthropic parseStream — server-side fallback", () => {
     test("a fallback block is emitted and drops tool calls made before it", async () => {
         const events = await collect(

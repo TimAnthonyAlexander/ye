@@ -90,6 +90,7 @@ describe("dario wire compatibility", () => {
         expect(events.map((e) => e.type)).toEqual([
             "text.delta",
             "tool_call.starting",
+            "tool_call.delta",
             "tool_call",
             "usage",
             "stop",

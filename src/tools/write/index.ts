@@ -110,7 +110,9 @@ export const WriteTool: Tool = {
     description:
         "Create or overwrite a file. If the file already exists, prior Read in the same session is required. " +
         "Drift since the last Read (external modification) rejects the call. " +
-        "Overwriting keeps the file's BOM and its CRLF line endings: write line breaks as \\n.",
+        "Overwriting keeps the file's BOM and its CRLF line endings: write line breaks as \\n. " +
+        "One reply holds about 32,000 tokens including your thinking, and a call cut off at that limit is lost whole. " +
+        "Write a file over about 30 KB in parts: Write the first part, then append the rest with Edit calls.",
     annotations: { readOnlyHint: false },
     schema: {
         type: "object",

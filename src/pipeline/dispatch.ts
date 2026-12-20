@@ -126,6 +126,9 @@ export async function* streamFromProvider(
                 case "tool_call.starting":
                     yield { type: "model.toolCall.starting", id: evt.id, name: evt.name };
                     break;
+                // Nothing to show; receiving it already reset the stall timer.
+                case "tool_call.delta":
+                    break;
                 case "tool_call":
                     toolCalls.push({ id: evt.id, name: evt.name, args: evt.args });
                     yield { type: "model.toolCall", id: evt.id, name: evt.name, args: evt.args };

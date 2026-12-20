@@ -25,6 +25,7 @@ const reasoningDetailsOf = (item: ReasoningItem, index: number): ReasoningDetail
 };
 
 interface DoneItem extends ReasoningItem {
+    readonly status?: string;
     readonly call_id?: string;
     readonly name?: string;
     readonly arguments?: string;
@@ -136,7 +137,9 @@ export async function* parseBatch(response: Response): AsyncGenerator<ProviderEv
                         }
                     }
                 }
-            } else if (item.type === "function_call") {
+            } else if (item.type === "function_call" && item.status !== "incomplete") {
+                // An incomplete call was cut off at the output limit with
+                // partial arguments; turn.ts tells the model instead.
                 let args: unknown;
                 try {
                     args = JSON.parse(item.arguments || "{}");
@@ -209,6 +212,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 const item = done.item;
                 if (item?.type === "function_call" && item.id && !emitted.has(item.id)) {
                     emitted.add(item.id);
+                    if (item.status === "incomplete") break;
                     const acc = toolCalls.get(item.id);
                     yield toolCallEvent(
                         item.call_id ?? acc?.call_id ?? item.id,
@@ -225,6 +229,7 @@ export async function* parseStream(response: Response): AsyncGenerator<ProviderE
                 const acc = toolCalls.get((event as any).item_id);
                 if (acc && event.delta) {
                     acc.args += event.delta;
+                    yield { type: "tool_call.delta", id: acc.call_id };
                 }
                 break;
 
