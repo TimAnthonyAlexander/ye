@@ -61,13 +61,12 @@ const write = (use: MicUse, exclusive: boolean): boolean => {
 };
 
 // A Space hold always gets the microphone: the user is pressing a key in this
-// window. Hands-free gets it only from nobody or from a window that holds it
-// for dictation alone, never from another window listening hands-free.
+// window. Hands-free gets it only when no other live process holds it.
 export const claimMic = (use: MicUse): boolean => {
     for (let attempt = 0; attempt < 3; attempt++) {
         const holder = read();
         if (holder !== null && holder.pid !== process.pid && alive(holder.pid)) {
-            if (use === "wake" && holder.use === "wake") return false;
+            if (use === "wake") return false;
             return write(use, false);
         }
         if (holder !== null) return write(use, false);

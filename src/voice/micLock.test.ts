@@ -35,9 +35,9 @@ test("a Space hold takes it from anyone, and the other window sees it lost it", 
     expect(ownsMic()).toBe(true);
 });
 
-test("hands-free takes it from a window holding it for dictation only", () => {
+test("hands-free waits while another window records a Space hold", () => {
     heldBy(other.pid, "hold");
-    expect(claimMic("wake")).toBe(true);
+    expect(claimMic("wake")).toBe(false);
 });
 
 test("a lock left by a dead process or an unreadable one is nobody's", () => {

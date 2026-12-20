@@ -288,7 +288,7 @@ const watchLock = (): void => {
             stopWatching();
             return;
         }
-        if (ownsMic()) return;
+        if (ownsMic() || otherHolder() === null) return;
         const lost = warm;
         warm = null;
         stopWatching();
@@ -426,7 +426,19 @@ export const recordVoice = (
         clearTimeout(wake.timer);
         attach(wake);
     }
-    return recording;
+    // Without hands-free here, the microphone goes back once the hold ends,
+    // so another window's hands-free can listen again.
+    const handBack = (): void => {
+        if (wake === null) releaseMic();
+    };
+    return {
+        listening: recording.listening,
+        stop: () => recording.stop().finally(handBack),
+        cancel: () => {
+            recording.cancel();
+            handBack();
+        },
+    };
 };
 
 // Lets go of the microphone: dictation was switched off.
