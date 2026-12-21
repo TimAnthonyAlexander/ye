@@ -103,6 +103,20 @@ describe("SubagentMailbox", () => {
             expect(seen).toEqual(["a\nb"]);
         });
 
+        test("merges each run of one sender and keeps who sent it", () => {
+            const delivered: MailboxMessage[] = [];
+            const mailbox = new SubagentMailbox({ onDelivered: (m) => delivered.push(m) });
+            mailbox.enqueue("a", "user");
+            mailbox.enqueue("b", "user");
+            mailbox.enqueue("c");
+            const out = mailbox.drain();
+            expect(out.map((m) => [m.from, m.text])).toEqual([
+                ["user", "a\nb"],
+                ["parent", "c"],
+            ]);
+            expect(delivered).toEqual([...out]);
+        });
+
         test("a message queued after a drain is picked up by the next one", () => {
             const mailbox = new SubagentMailbox();
             mailbox.enqueue("early");

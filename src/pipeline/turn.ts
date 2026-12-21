@@ -216,6 +216,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     // liveness explicitly — whether it finished or died, and how many are still
     // running — so a dead subagent can never leave the model waiting on a ghost.
     const subagentMgr = getBackgroundSubagentManager(state.sessionId);
+    for (const note of subagentMgr.drainUserNotes()) {
+        await addNote(state, session, systemNote(note));
+    }
     for (const task of subagentMgr.drainCompleted()) {
         const durationMs = ranForMs(task);
         const stillRunning = subagentMgr.runningCount();
@@ -227,7 +230,11 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         if (task.status === "completed") {
             body =
                 `Background subagent ${task.id} (${task.kind}) completed after ${durationMs}ms and is no longer running. ` +
-                `For a follow-up that builds on its work, SendMessage to ${task.id} resumes it.\n${task.summary}`;
+                `It can be resumed with SendMessage if more work on it is needed.\n${task.summary}`;
+        } else if (task.stoppedByUser) {
+            body =
+                `The user stopped background subagent ${task.id} (${task.kind}) themselves after ${durationMs}ms; it will send no result. ` +
+                `Don't restart it or redo its task unless the user asks.`;
         } else {
             const reason = task.error || "no details";
             body =

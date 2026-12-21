@@ -2,9 +2,13 @@ import type { ImageRef } from "../images/types.ts";
 
 export type MailboxStatus = "queued" | "delivered" | "rejected";
 
+// The user typing in the agent's view, or the parent agent's SendMessage.
+export type MailboxSender = "user" | "parent";
+
 export interface MailboxMessage {
     readonly id: string;
     readonly text: string;
+    readonly from: MailboxSender;
     readonly images?: readonly ImageRef[];
     readonly queuedAt: number;
     status: MailboxStatus;
@@ -40,7 +44,7 @@ export class SubagentMailbox implements MailboxDrain {
         this.onDelivered = options.onDelivered;
     }
 
-    enqueue(text: string): EnqueueResult {
+    enqueue(text: string, from: MailboxSender = "parent"): EnqueueResult {
         const trimmed = text.trim();
         if (trimmed.length === 0) return { ok: false, error: "message is empty" };
         if (this.closedReason.length > 0) {
@@ -49,6 +53,7 @@ export class SubagentMailbox implements MailboxDrain {
         const message: MailboxMessage = {
             id: `steer-${++seq}`,
             text: trimmed,
+            from,
             queuedAt: Date.now(),
             status: "queued",
             rejection: "",
@@ -57,30 +62,30 @@ export class SubagentMailbox implements MailboxDrain {
         return { ok: true, message };
     }
 
-    // Everything queued goes out as one message, the way it was shown while it
-    // waited.
+    // Everything queued goes out as one message per run of one sender, the way
+    // it was shown while it waited; a message never names the wrong sender.
     drain(): readonly MailboxMessage[] {
-        const out: MailboxMessage[] = [];
+        const runs: MailboxMessage[][] = [];
         for (const message of this.log) {
             if (message.status !== "queued") continue;
             message.status = "delivered";
-            out.push(message);
+            const last = runs[runs.length - 1];
+            if (last !== undefined && last[0]!.from === message.from) last.push(message);
+            else runs.push([message]);
         }
-        const first = out[0];
-        if (first === undefined) return [];
-        const images = out.flatMap((m) => m.images ?? []);
-        const merged: MailboxMessage =
-            out.length === 1
-                ? first
-                : {
-                      ...first,
-                      text: out.map((m) => m.text).join("\n"),
-                      ...(images.length > 0 ? { images } : {}),
-                  };
+        const merged = runs.map((run): MailboxMessage => {
+            if (run.length === 1) return run[0]!;
+            const images = run.flatMap((m) => m.images ?? []);
+            return {
+                ...run[0]!,
+                text: run.map((m) => m.text).join("\n"),
+                ...(images.length > 0 ? { images } : {}),
+            };
+        });
         // Notify only after every message has flipped, so a callback that reads
         // the mailbox back sees one consistent state rather than a half-drain.
-        this.onDelivered?.(merged);
-        return [merged];
+        for (const message of merged) this.onDelivered?.(message);
+        return merged;
     }
 
     hasQueued(): boolean {

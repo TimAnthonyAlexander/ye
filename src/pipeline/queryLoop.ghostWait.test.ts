@@ -211,6 +211,7 @@ describe("queryLoop ghost-wait suppression", () => {
                     {
                         id: "q1",
                         text: "is it timezone related?",
+                        from: "user",
                         queuedAt: 0,
                         status: "delivered",
                         rejection: "",

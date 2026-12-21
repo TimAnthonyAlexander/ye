@@ -736,15 +736,20 @@ export const App = ({
         const s = stateRef.current;
         const provider = providerRef.current;
         if (!s || !provider) return "no active session";
-        const result = getBackgroundSubagentManager(s.sessionId).message(taskId, text, {
-            parentProjectId: s.projectId,
-            parentProjectRoot: s.projectRoot,
-            parentSessionId: s.sessionId,
-            contextWindow: s.contextWindow,
-            config: cfgRef.current,
-            provider,
-            signal: new AbortController().signal,
-        });
+        const result = getBackgroundSubagentManager(s.sessionId).message(
+            taskId,
+            text,
+            {
+                parentProjectId: s.projectId,
+                parentProjectRoot: s.projectRoot,
+                parentSessionId: s.sessionId,
+                contextWindow: s.contextWindow,
+                config: cfgRef.current,
+                provider,
+                signal: new AbortController().signal,
+            },
+            "user",
+        );
         if (!result.ok) return result.error;
         if (result.kind === "resumed") {
             refreshBgCount();
@@ -762,7 +767,7 @@ export const App = ({
     const killSubagent = (taskId: string): void => {
         const s = stateRef.current;
         if (!s) return;
-        getBackgroundSubagentManager(s.sessionId).kill(taskId);
+        getBackgroundSubagentManager(s.sessionId).kill(taskId, "user");
         refreshBgCount();
     };
 
@@ -968,6 +973,7 @@ export const App = ({
                 {
                     id: typed[0]!.id,
                     text: merged.expanded,
+                    from: "user",
                     images: merged.images,
                     queuedAt: Date.now(),
                     status: "delivered",

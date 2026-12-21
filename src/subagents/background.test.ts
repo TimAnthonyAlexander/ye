@@ -576,6 +576,111 @@ describe("message", () => {
         expect(task.summary).toBe("first result");
     });
 
+    test("M4c the parent learns what the user did, and nothing about its own SendMessage", () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const id = mgr.start({ kind: "general", prompt: "shakedown" }, ctx);
+        const task = mgr.poll(id)!;
+
+        mgr.message(id, "from the parent", ctx);
+        task.mailbox.drain();
+        expect(mgr.drainUserNotes()).toEqual([]);
+
+        // Noted when the agent reads it, not when queued: ↑ can take it back.
+        mgr.message(id, "the simpsons started playing", ctx, "user");
+        expect(mgr.drainUserNotes()).toEqual([]);
+        task.mailbox.drain();
+        const [sent] = mgr.drainUserNotes();
+        expect(sent).toContain(`The user sent ${id} this directly: «the simpsons started playing»`);
+        expect(mgr.drainUserNotes()).toEqual([]);
+
+        task.status = "completed";
+        task.delivered = true;
+        task.transcriptPath = "/tmp/none.jsonl";
+        mgr.message(id, "keep going", ctx, "user");
+        const [resumed] = mgr.drainUserNotes();
+        expect(resumed).toContain(`The user resumed ${id} themselves with: «keep going»`);
+        expect(resumed).toContain("Don't message, resume or stop it unless the user asks.");
+
+        mgr.kill(id, "user");
+        expect(task.stoppedByUser).toBe(true);
+        const other = mgr.start({ kind: "explore", prompt: "x" }, ctx);
+        mgr.kill(other);
+        expect(mgr.poll(other)!.stoppedByUser).toBe(false);
+    });
+
+    test("M4d the parent's next turn reads the user's actions as notes", async () => {
+        const mgr = getBackgroundSubagentManager(sid);
+        const steered = mgr.start({ kind: "general", prompt: "shakedown" }, ctx);
+        mgr.message(steered, "the simpsons started playing", ctx, "user");
+        mgr.poll(steered)!.mailbox.drain();
+        const stopped = mgr.start({ kind: "explore", prompt: "look" }, ctx);
+        mgr.kill(stopped, "user");
+
+        const { queryLoop } = await import("../pipeline/index.ts");
+        const { newShapingFlags, newTurnState } = await import("../pipeline/state.ts");
+        const state = {
+            sessionId: sid,
+            projectId: "p",
+            projectRoot: await mkdtemp(join(tmpdir(), "ye-parent-")),
+            mode: "AUTO",
+            contextWindow: 128_000,
+            history: [],
+            sessionRules: [],
+            denialTrail: null,
+            compactedThisTurn: false,
+            shapingFlags: newShapingFlags(),
+            globalTurnIndex: 0,
+            selectedMemory: [],
+            turnState: newTurnState(),
+            headless: true,
+            ghostWaitFiredThisPrompt: false,
+            ghostWaitSuppressNext: false,
+        } as any;
+        const provider = {
+            id: "mock",
+            capabilities: { promptCache: false, toolUse: true, vision: false },
+            async *stream() {
+                yield { type: "text.delta", text: "ok" };
+                yield { type: "stop", reason: "end_turn" };
+            },
+            getContextSize: async () => 128_000,
+        } as any;
+        for await (const _ of queryLoop({
+            provider,
+            config: {
+                defaultProvider: "mock",
+                providers: { mock: { baseUrl: "https://x.test", apiKeyEnv: "K" } },
+                defaultModel: { provider: "mock", model: "m" },
+                compact: { threshold: 0.8, defaultMaxTokens: 16_384, minReplyTokens: 1024 },
+                maxTurns: { master: 0, subagent: 25 },
+                permissions: { defaultMode: "AUTO", rules: [], heuristicGating: false },
+                verify: { enabled: false },
+                gitStatus: { enabled: false },
+            },
+            state,
+            session: {
+                sessionId: sid,
+                path: "/tmp/x",
+                appendEvent: async () => {},
+                close: async () => {},
+            },
+            userPrompt: "how is it going",
+        })) {
+            // events are not under test
+        }
+        const notes = state.history
+            .filter((m: any) => m.role === "user")
+            .map((m: any) => m.content as string)
+            .join("\n");
+        expect(notes).toContain(`The user sent ${steered} this directly`);
+        expect(notes).toContain(
+            `The user stopped background subagent ${stopped} (explore) themselves`,
+        );
+        expect(notes).toContain("Don't restart it or redo its task unless the user asks.");
+        expect(notes).not.toContain("100% gone");
+        await rm(state.projectRoot, { recursive: true, force: true });
+    });
+
     test("M5 a kind names a task only while it is unique", () => {
         const mgr = getBackgroundSubagentManager(sid);
         const first = mgr.start({ kind: "explore", prompt: "a" }, ctx);

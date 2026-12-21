@@ -1,7 +1,7 @@
 import { resolveAgent, type ResolvedAgent } from "./catalogue.ts";
 import { subagentBudgetFor, type SpawnContext } from "./index.ts";
 import { runInProcess } from "./isolate/inProcess.ts";
-import { SubagentMailbox } from "./mailbox.ts";
+import { SubagentMailbox, type MailboxSender } from "./mailbox.ts";
 import type { SubagentKind, SubagentResult, SubagentSpec } from "./types.ts";
 import { newChatItemId } from "../components/chatItems.ts";
 import { retryLimits } from "../components/notices.ts";
@@ -84,6 +84,8 @@ export interface BackgroundSubagentTask {
     readonly mailbox: SubagentMailbox;
     // Kept so a resume runs the same agent: prompt, tools, model, turn ceiling.
     readonly resolved: ResolvedAgent;
+    // Stopped from the agent list rather than by the parent's KillAgent.
+    stoppedByUser: boolean;
 }
 
 type TerminalStatus = "completed" | "failed" | "killed";
@@ -97,6 +99,9 @@ const CLOSE_REASON: Readonly<Record<TerminalStatus, string>> = {
 class BackgroundSubagentManager {
     private readonly tasks = new Map<string, BackgroundSubagentTask>();
     private readonly builders = new Map<string, TranscriptBuilder>();
+    // What the user did to an agent from its own view, for the parent's next
+    // turn: without it the parent still thinks a resumed agent is finished.
+    private userNotes: string[] = [];
     private counter = 0;
     private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -111,6 +116,11 @@ class BackgroundSubagentManager {
             onDelivered: (message) => {
                 builder.finish();
                 builder.append(userItem(message.text));
+                if (message.from === "user") {
+                    this.userNotes.push(
+                        `The user sent ${id} this directly: «${quote(message.text)}». Don't repeat it or message the agent about it unless the user asks.`,
+                    );
+                }
                 notifyChanged();
             },
         });
@@ -134,6 +144,7 @@ class BackgroundSubagentManager {
             transcript,
             mailbox,
             resolved,
+            stoppedByUser: false,
         };
         this.tasks.set(id, task);
         this.ensureSweep();
@@ -234,14 +245,19 @@ class BackgroundSubagentManager {
     // transcript composer. A running agent reads it at the top of its next turn;
     // a completed one is resumed from its sidechain under the same id, so its new
     // result drains like any other.
-    message(ref: string, text: string, ctx: SpawnContext): MessageResult {
+    message(
+        ref: string,
+        text: string,
+        ctx: SpawnContext,
+        from: MailboxSender = "parent",
+    ): MessageResult {
         const found = this.find(ref);
         if (typeof found === "string") return { ok: false, error: found };
         const task = found;
         if (text.trim().length === 0) return { ok: false, error: "message is empty" };
         switch (task.status) {
             case "running": {
-                const queued = task.mailbox.enqueue(text);
+                const queued = task.mailbox.enqueue(text, from);
                 if (!queued.ok) return queued;
                 notifyChanged();
                 return { ok: true, kind: "queued", task };
@@ -256,9 +272,22 @@ class BackgroundSubagentManager {
                     ok: false,
                     error: `${task.id} was stopped and cannot be resumed. Start a fresh subagent.`,
                 };
-            case "completed":
-                return this.resume(task, text.trim(), ctx);
+            case "completed": {
+                const resumed = this.resume(task, text.trim(), ctx);
+                if (resumed.ok && from === "user") {
+                    this.userNotes.push(
+                        `The user resumed ${task.id} themselves with: «${quote(text.trim())}». It is running again; its result will reach you when it finishes. Don't message, resume or stop it unless the user asks.`,
+                    );
+                }
+                return resumed;
+            }
         }
+    }
+
+    drainUserNotes(): string[] {
+        const notes = this.userNotes;
+        this.userNotes = [];
+        return notes;
     }
 
     unqueue(ref: string): string | null {
@@ -320,9 +349,10 @@ class BackgroundSubagentManager {
         return this.tasks.get(id);
     }
 
-    kill(id: string): boolean {
+    kill(id: string, by: MailboxSender = "parent"): boolean {
         const task = this.tasks.get(id);
         if (!task || task.status !== "running") return false;
+        task.stoppedByUser = by === "user";
         this.settle(task, "killed");
         task.abortController?.abort();
         return true;
@@ -435,9 +465,14 @@ class BackgroundSubagentManager {
         }
         this.tasks.clear();
         this.builders.clear();
+        this.userNotes = [];
         notifyChanged();
     }
 }
+
+const QUOTE_MAX = 1000;
+const quote = (text: string): string =>
+    text.length > QUOTE_MAX ? `${text.slice(0, QUOTE_MAX)}…` : text;
 
 const userItem = (content: string) =>
     ({ kind: "message", id: newChatItemId(), role: "user", content, mode: "AUTO" }) as const;
