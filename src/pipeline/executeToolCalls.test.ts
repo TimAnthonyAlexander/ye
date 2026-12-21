@@ -304,7 +304,7 @@ describe("parallel execution", () => {
         if (!result.ok) expect(result.error).toContain("unknown tool");
     });
 
-    test("fatal error thrown after all parallel tools complete", async () => {
+    test("a tool that throws fails its own call; the others still finish", async () => {
         const good = mkTool({
             name: "good",
             execute: async () => {
@@ -327,28 +327,34 @@ describe("parallel execution", () => {
             parallelIds: ["g1", "b1"],
         });
 
-        let thrown: unknown = null;
-        try {
-            await collect(executeToolCalls(deps));
-        } catch (e) {
-            thrown = e;
-        }
+        const { events } = await collect(executeToolCalls(deps));
 
-        expect(thrown).toBeDefined();
-        expect((thrown as Error).message).toBe("BOOM");
+        const ends = events.filter((e) => e.type === "tool.end") as { result: ToolResult }[];
+        expect(ends.map((e) => e.result)).toEqual([
+            { ok: true, value: "ok" },
+            { ok: false, error: "BOOM" },
+        ]);
+    });
 
-        // Both tools should have produced end events via the parallel path.
-        // The good tool's end event is yielded in the sequential loop from
-        // parallelResults, but the bad tool's fatal error is thrown before
-        // the sequential loop processes it.
-        // Actually, the throw happens at line 170, before the sequential
-        // loop. So neither tool.end is yielded from sequential loop.
-        // The parallel block does NOT yield tool.end for any tool.
-        // Let me re-read the code...
-        // In the parallel block, "done" results are pushed into parallelResults
-        // but not yielded as events. They're yielded later in sequential loop.
-        // But if there's a fatal error, it throws at line 170 and the
-        // sequential loop never runs. So no tool.end events for either.
+    test("a sequential tool that throws fails its own call, and the model sees the error", async () => {
+        const writer = mkTool({
+            name: "writer",
+            execute: async () => {
+                throw new Error("ENOENT: no such file or directory");
+            },
+        });
+        toolMap.set("writer", writer);
+        const deps = baseDeps({ toolCalls: [mkCall("w1", "writer")], parallelIds: [] });
+
+        const { events } = await collect(executeToolCalls(deps));
+
+        const end = events.find((e) => e.type === "tool.end") as { result: ToolResult };
+        expect(end.result).toEqual({ ok: false, error: "ENOENT: no such file or directory" });
+        expect(deps.state.history.at(-1)).toMatchObject({
+            role: "tool",
+            tool_call_id: "w1",
+            content: "Error: ENOENT: no such file or directory",
+        });
     });
 
     test("empty parallelIds skips parallel block entirely", async () => {
@@ -784,30 +790,6 @@ describe("normal execution", () => {
 
         expect(deps.state.history.length).toBe(1);
         expect(deps.state.history[0]).toMatchObject({ role: "tool", tool_call_id: "n1" });
-    });
-
-    test("tool throws exception — propagated as error", async () => {
-        const t = mkTool({
-            name: "thrower",
-            execute: async () => {
-                throw new Error("runtime failure");
-            },
-        });
-        toolMap.set("thrower", t);
-
-        const deps = baseDeps({
-            toolCalls: [mkCall("t1", "thrower")],
-        });
-
-        let thrown: unknown = null;
-        try {
-            await collect(executeToolCalls(deps));
-        } catch (e) {
-            thrown = e;
-        }
-
-        expect(thrown).toBeDefined();
-        expect((thrown as Error).message).toBe("runtime failure");
     });
 
     test("PostToolUse hook fires for successful tool with args.path", async () => {

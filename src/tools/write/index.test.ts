@@ -86,6 +86,13 @@ describe("WriteTool", () => {
         expect(ctx.turnState.readFiles.has(join(workDir, "rel.txt"))).toBe(true);
     });
 
+    test("W1b creates the folders a new file needs", async () => {
+        const path = join(workDir, "ht-talk", "nested", "settings.json");
+        const r = await WriteTool.execute({ path, content: "{}\n" }, makeCtx());
+        expect(r.ok).toBe(true);
+        expect(await Bun.file(path).text()).toBe("{}\n");
+    });
+
     test("W2 rejects overwrite without prior Read", async () => {
         const path = join(workDir, "existing.txt");
         await writeFile(path, "old", "utf8");

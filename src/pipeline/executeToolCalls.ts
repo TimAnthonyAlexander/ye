@@ -33,6 +33,13 @@ import { transcriptable, type Event, type ToolRefusal } from "./events.ts";
 import { renderToolResult } from "./turn.ts";
 import { recordDenial, resetDenialTrail, type SessionState } from "./state.ts";
 
+// A tool that throws fails its own call, not the turn: re-thrown, one bad write
+// ended a whole subagent, and the model never saw the error to fix it.
+const thrownResult = (error: unknown): ToolResult => ({
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+});
+
 const isToolReadOnly = (toolName: string): boolean => {
     const t = getTool(toolName);
     return Boolean(t?.annotations.readOnlyHint);
@@ -122,8 +129,7 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                   readonly id: string;
                   readonly result: ToolResult;
                   readonly refusal?: ToolRefusal;
-              }
-            | { readonly kind: "fatal"; readonly error: unknown };
+              };
 
         const queue: ParallelEvent[] = [];
         let wakeup = deferred<void>();
@@ -191,14 +197,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                     queue.push({ kind: "done", id: call.id, result });
                     wakeup.resolve();
                 } catch (error) {
-                    queue.push({ kind: "fatal", error });
+                    queue.push({ kind: "done", id: call.id, result: thrownResult(error) });
                     wakeup.resolve();
                 }
             })();
         }
 
         let completed = 0;
-        let firstError: unknown = null;
         while (completed < pending) {
             await wakeup.promise;
             wakeup = deferred<void>();
@@ -206,17 +211,13 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
                 const ev = queue.shift()!;
                 if (ev.kind === "progress") {
                     yield { type: "tool.progress", id: ev.id, lines: ev.lines };
-                } else if (ev.kind === "done") {
+                } else {
                     parallelResults.set(ev.id, ev.result);
                     if (ev.refusal !== undefined) parallelRefusals.set(ev.id, ev.refusal);
-                    completed += 1;
-                } else {
-                    if (firstError === null) firstError = ev.error;
                     completed += 1;
                 }
             }
         }
-        if (firstError !== null) throw firstError;
     }
 
     for (const call of toolCalls) {
@@ -525,8 +526,9 @@ export async function* executeToolCalls(deps: ExecuteToolCallsDeps): AsyncGenera
             if (executed) break;
         }
 
-        if (hadError) throw toolError;
-        const result = toolResultRaw as unknown as ToolResult;
+        const result = hadError
+            ? thrownResult(toolError)
+            : (toolResultRaw as unknown as ToolResult);
 
         // AskUserQuestion: surface the question to the UI, replace the tool's
         // payload-shaped result with the user's answer string before pushing it

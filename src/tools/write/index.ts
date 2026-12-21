@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { countLineChanges } from "../../diff/lineOps.ts";
 import { checkpointFile } from "../../storage/index.ts";
 import { prettyPath } from "../../ui/path.ts";
@@ -97,6 +99,7 @@ const execute = async (rawArgs: unknown, ctx: ToolContext): Promise<ToolResult<s
         turnIndex: ctx.turnIndex,
         path,
     });
+    if (!fileExists) await mkdir(dirname(path), { recursive: true });
     await atomicWrite(path, bom ? BOM + content : content, { preserveMode: fileExists });
     // Once written, this counts as read for subsequent edits in the same turn.
     await recordFile(ctx.turnState, path, content.startsWith(BOM) ? content.slice(1) : content);
