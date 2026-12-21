@@ -753,6 +753,12 @@ export const App = ({
         return "";
     };
 
+    const unqueueSteers = (taskId: string): string | null => {
+        const s = stateRef.current;
+        if (!s) return null;
+        return getBackgroundSubagentManager(s.sessionId).unqueue(taskId);
+    };
+
     const killSubagent = (taskId: string): void => {
         const s = stateRef.current;
         if (!s) return;
@@ -3005,9 +3011,9 @@ export const App = ({
                                   },
                               }
                             : {})}
-                        // The queue on screen is the open agent's; ↑ must
-                        // not pull the main chat's into its input.
-                        {...(viewed ? {} : { onUnqueue: popQueuedForEdit })}
+                        // ↑ pulls the queue on screen: the open agent's
+                        // mailbox, or the main chat's.
+                        onUnqueue={viewed ? () => unqueueSteers(viewed.id) : popQueuedForEdit}
                         suggestion={viewed ? null : suggestion.text}
                         onSuggestionAccept={() => dispatchSuggestion({ type: "accept" })}
                         onSuggestionDismiss={() => dispatchSuggestion({ type: "dismiss" })}

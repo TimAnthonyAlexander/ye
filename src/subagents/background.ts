@@ -261,6 +261,14 @@ class BackgroundSubagentManager {
         }
     }
 
+    unqueue(ref: string): string | null {
+        const found = this.find(ref);
+        if (typeof found === "string") return null;
+        const text = found.mailbox.unqueue();
+        if (text !== null) notifyChanged();
+        return text;
+    }
+
     private resume(task: BackgroundSubagentTask, text: string, ctx: SpawnContext): MessageResult {
         // Resuming wipes `summary`; before the parent has drained it, that
         // would silently lose the first run's result.

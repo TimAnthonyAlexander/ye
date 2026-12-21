@@ -87,6 +87,15 @@ export class SubagentMailbox implements MailboxDrain {
         return this.log.some((message) => message.status === "queued");
     }
 
+    // ↑ on an empty composer takes everything still queued back out for editing,
+    // as the main chat's queue does; it leaves no trace, since it was never read.
+    unqueue(): string | null {
+        const queued = this.queued();
+        if (queued.length === 0) return null;
+        for (const message of queued) this.log.splice(this.log.indexOf(message), 1);
+        return queued.map((message) => message.text).join("\n");
+    }
+
     rejectQueued(reason: string): void {
         for (const message of this.log) {
             if (message.status !== "queued") continue;

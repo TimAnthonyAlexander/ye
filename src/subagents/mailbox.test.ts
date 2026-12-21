@@ -2,6 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { SubagentMailbox, type MailboxMessage } from "./mailbox.ts";
 
 describe("SubagentMailbox", () => {
+    describe("unqueue", () => {
+        test("takes every queued message out, one per line, and leaves delivered ones", () => {
+            const mailbox = new SubagentMailbox();
+            mailbox.enqueue("first");
+            mailbox.drain();
+            mailbox.enqueue("second");
+            mailbox.enqueue("third");
+            expect(mailbox.unqueue()).toBe("second\nthird");
+            expect(mailbox.queued()).toHaveLength(0);
+            expect(mailbox.hasQueued()).toBe(false);
+            expect(mailbox.messages().map((m) => m.text)).toEqual(["first"]);
+            expect(mailbox.drain()).toEqual([]);
+        });
+
+        test("returns null with nothing queued", () => {
+            expect(new SubagentMailbox().unqueue()).toBeNull();
+        });
+    });
+
     describe("enqueue", () => {
         test("queues a message and reports it back", () => {
             const mailbox = new SubagentMailbox();
