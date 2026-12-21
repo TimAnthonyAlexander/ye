@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { render } from "ink";
 import { ChatInput } from "./input.tsx";
 import { modelFor } from "../voice/catalogue.ts";
 import type { VoiceSetup } from "../voice/index.ts";
+import { _setMicLockDir } from "../voice/micLock.ts";
 import { parseReplacements } from "../voice/replace.ts";
 import { closeVoice } from "../voice/session.ts";
 import { wakeSettings } from "../voice/wake.ts";
+
+// The real lock belongs to the Ye windows running on this machine: reading it
+// made these tests wait on their microphone, and claiming it took it from them.
+_setMicLockDir(mkdtempSync(join(tmpdir(), "ye-voicehold-lock-")));
 
 class FakeStdout extends EventEmitter {
     readonly isTTY = false;

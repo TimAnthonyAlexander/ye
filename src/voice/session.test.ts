@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { _setMicLockDir } from "./micLock.ts";
 import { closeVoice, logText, recordVoice, type SessionCommand } from "./session.ts";
+
+// A recording takes the lock; the real one would take the microphone from the
+// Ye windows running on this machine.
+_setMicLockDir(mkdtempSync(join(tmpdir(), "ye-session-lock-")));
 
 const fake = (env: Record<string, string> = {}): SessionCommand => ({
     cmd: [process.execPath, join(import.meta.dir, "fixtures", "fakeMic.ts")],
