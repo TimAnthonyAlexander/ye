@@ -8,6 +8,7 @@ import { dropGhostWaitNudge } from "./ghostWait.ts";
 import { addNote } from "./notes.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
+import { steerNote } from "./steerNote.ts";
 import { systemNote } from "./systemNote.ts";
 import { ULTRATHINK_NOTE } from "./ultrathink.ts";
 
@@ -160,6 +161,11 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
                 firstTurnGlobalIdx: input.state.globalTurnIndex + 1,
                 preview: steer.text.slice(0, 80),
             });
+        }
+        // The main chat's typed messages come through a mailbox too; only a
+        // subagent reads one as a remark beside its task.
+        if (steers.length > 0 && input.state.parentSessionId !== undefined) {
+            await addNote(input.state, input.session, steerNote(steers.map((s) => s.from)));
         }
 
         // A subagent that hits its ceiling mid-investigation would otherwise hand

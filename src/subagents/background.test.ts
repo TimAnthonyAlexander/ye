@@ -2,8 +2,12 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 // Mock runInProcess so it never resolves — tasks stay "running" until we
 // explicitly kill them. This keeps tests deterministic and fast.
+const runInputs: { prompt: string }[] = [];
 mock.module("./isolate/inProcess.ts", () => ({
-    runInProcess: async (): Promise<never> => new Promise(() => {}),
+    runInProcess: async (input: { prompt: string }): Promise<never> => {
+        runInputs.push(input);
+        return new Promise(() => {});
+    },
 }));
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -545,6 +549,14 @@ describe("message", () => {
             role: "user",
             content: "now fix it",
         });
+        // The agent is told its earlier task still stands; the bubble shows the
+        // message alone.
+        const before = runInputs.length;
+        for (let i = 0; i < 100 && runInputs.length === before; i++) await Bun.sleep(5);
+        const prompt = runInputs.at(-1)!.prompt;
+        expect(prompt.startsWith("now fix it\n\n<system-note")).toBe(true);
+        expect(prompt).toContain("The message above from the parent agent resumes you");
+        expect(prompt).toContain("Your earlier task still stands unless the message changes it");
         await rm(dir, { recursive: true, force: true });
     });
 
@@ -655,7 +667,7 @@ describe("message", () => {
                 maxTurns: { master: 0, subagent: 25 },
                 permissions: { defaultMode: "AUTO", rules: [], heuristicGating: false },
                 verify: { enabled: false },
-                gitStatus: { enabled: false },
+                gitStatus: { enabled: false, maxLines: 30 },
             },
             state,
             session: {

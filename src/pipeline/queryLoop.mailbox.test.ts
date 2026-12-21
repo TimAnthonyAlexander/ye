@@ -124,10 +124,19 @@ const run = async (
     return { state, events };
 };
 
+const isNote = (text: string): boolean => text.startsWith("\n\n<system-note");
+
 const userTexts = (state: SessionState): readonly string[] =>
     state.history
         .filter((m) => m.role === "user" && typeof m.content === "string")
-        .map((m) => m.content as string);
+        .map((m) => m.content as string)
+        .filter((text) => !isNote(text));
+
+const notes = (state: SessionState): readonly string[] =>
+    state.history
+        .filter((m) => m.role === "user" && typeof m.content === "string")
+        .map((m) => m.content as string)
+        .filter(isNote);
 
 let workDir: string;
 
@@ -161,8 +170,9 @@ describe("queryLoop steering mailbox", () => {
         });
 
         const roles = state.history.map((m) => m.role);
-        expect(roles).toEqual(["user", "assistant", "tool", "user", "assistant"]);
+        expect(roles).toEqual(["user", "assistant", "tool", "user", "user", "assistant"]);
         expect(state.history[3]!.content).toBe("stop globbing");
+        expect(state.history[4]!.content).toContain("It does not replace your task");
     });
 
     test("a steer that arrives as the chain ends revives it for another turn", async () => {
@@ -242,9 +252,8 @@ describe("queryLoop steering mailbox", () => {
         );
 
         expect(events.filter((e) => e.type === "turn.start")).toHaveLength(2);
-        const texts = userTexts(state);
-        expect(texts.slice(0, 2)).toEqual(["start working", "just in time"]);
-        expect(texts[2]).toContain("This is your last turn");
+        expect(userTexts(state)).toEqual(["start working", "just in time"]);
+        expect(notes(state).at(-1)).toContain("This is your last turn");
         expect(mailbox.rejected()).toHaveLength(0);
     });
 
@@ -268,11 +277,40 @@ describe("queryLoop steering mailbox", () => {
         );
 
         expect(events.filter((e) => e.type === "turn.start")).toHaveLength(1);
-        const texts = userTexts(state);
-        expect(texts).toHaveLength(2);
-        expect(texts[0]).toBe("start working");
-        expect(texts[1]).toContain("The user stopped your last turn");
+        expect(userTexts(state)).toEqual(["start working"]);
+        expect(notes(state).at(-1)).toContain("The user stopped your last turn");
         expect(mailbox.queued().map((m) => m.text)).toEqual(["thanks that worked"]);
+    });
+
+    test("a delivered message is followed by a note naming its sender", async () => {
+        const mailbox = new SubagentMailbox();
+        mailbox.enqueue("the simpsons started playing", "user");
+        const { state } = await run(workDir, new ScriptedProvider([TEXT_TURN]), mailbox, 5);
+
+        expect(state.history[1]!.content).toBe("the simpsons started playing");
+        const note = state.history[2]!.content as string;
+        expect(note).toContain("The message above from the user came in while you are working");
+        expect(note).toContain("never pause, stop or undo things in reaction to a remark");
+        expect(note).toContain("Ending your turn ends your whole task");
+    });
+
+    test("the main chat's messages get no note", async () => {
+        const mailbox = new SubagentMailbox();
+        mailbox.enqueue("also do the docs", "user");
+        const state = makeState(workDir);
+        delete (state as { parentSessionId?: string }).parentSessionId;
+        for await (const _ of queryLoop({
+            provider: new ScriptedProvider([TEXT_TURN]),
+            config: { ...makeConfig(), verify: { enabled: false } },
+            state,
+            session: makeSession(),
+            userPrompt: "start working",
+            mailbox,
+        })) {
+            // events are not under test
+        }
+        expect(userTexts(state)).toEqual(["start working", "also do the docs"]);
+        expect(notes(state).some((n) => n.includes("does not replace your task"))).toBe(false);
     });
 
     test("an untouched mailbox leaves the loop exactly as it was", async () => {

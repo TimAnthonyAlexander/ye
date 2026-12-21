@@ -11,6 +11,7 @@ import {
     TranscriptStore,
 } from "../components/transcriptBuilder.ts";
 import type { Event } from "../pipeline/events.ts";
+import { resumeNote } from "../pipeline/steerNote.ts";
 import type { Message } from "../providers/index.ts";
 import { replaySessionFile } from "../storage/index.ts";
 
@@ -273,7 +274,7 @@ class BackgroundSubagentManager {
                     error: `${task.id} was stopped and cannot be resumed. Start a fresh subagent.`,
                 };
             case "completed": {
-                const resumed = this.resume(task, text.trim(), ctx);
+                const resumed = this.resume(task, text.trim(), ctx, from);
                 if (resumed.ok && from === "user") {
                     this.userNotes.push(
                         `The user resumed ${task.id} themselves with: «${quote(text.trim())}». It is running again; its result will reach you when it finishes. Don't message, resume or stop it unless the user asks.`,
@@ -298,7 +299,12 @@ class BackgroundSubagentManager {
         return text;
     }
 
-    private resume(task: BackgroundSubagentTask, text: string, ctx: SpawnContext): MessageResult {
+    private resume(
+        task: BackgroundSubagentTask,
+        text: string,
+        ctx: SpawnContext,
+        from: MailboxSender,
+    ): MessageResult {
         // Resuming wipes `summary`; before the parent has drained it, that
         // would silently lose the first run's result.
         if (!task.delivered) {
@@ -320,7 +326,7 @@ class BackgroundSubagentManager {
         this.builders.get(task.id)?.append(userItem(text));
         this.ensureSweep();
         this.run(task, ctx, {
-            prompt: text,
+            prompt: `${text}${resumeNote(from)}`,
             replayPath: task.transcriptPath,
             maxTurns: task.resolved.maxTurns,
         });
