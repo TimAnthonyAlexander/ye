@@ -28,6 +28,7 @@ export const ExportCommand: SlashCommand = {
     name: "export",
     description: "Write the conversation transcript to a plain text file.",
     usage: "/export [path]",
+    waitsForReply: true,
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const history = ctx.getHistory();
         if (history.length === 0) {

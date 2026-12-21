@@ -6,6 +6,7 @@ import {
     setExtraCommands,
     setMarkdownCommands,
     startsTurn,
+    waitsForChain,
 } from "./index.ts";
 import type { SlashCommand } from "./types.ts";
 
@@ -30,6 +31,18 @@ describe("startsTurn", () => {
         expect(starts("/init")).toBe(true);
         expect(starts("/status")).toBe(false);
         expect(starts("/nope")).toBe(false);
+    });
+});
+
+describe("waitsForChain", () => {
+    const waits = (input: string): boolean => waitsForChain(parseSlash(input)!);
+
+    it("holds /copy and /export behind the reply being written, with the turn starters", () => {
+        expect(waits("/copy")).toBe(true);
+        expect(waits("/export out.txt")).toBe(true);
+        expect(waits("/init")).toBe(true);
+        expect(waits("/status")).toBe(false);
+        expect(waits("/clear")).toBe(false);
     });
 });
 

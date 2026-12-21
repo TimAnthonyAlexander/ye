@@ -21,7 +21,7 @@ import {
     parseSlash,
     setExtraCommands,
     setMarkdownCommands,
-    startsTurn,
+    waitsForChain,
     type OutputSink,
     type PickerPayload,
     type SlashCommand,
@@ -2440,7 +2440,7 @@ export const App = ({
 
         const slash = parseSlash(text);
         if (slash) {
-            if (streamingRef.current && startsTurn(slash)) {
+            if (streamingRef.current && waitsForChain(slash)) {
                 queueRef.current.push({ kind: "slash", id: newChatItemId(), text });
                 syncQueueDisplay();
                 return;

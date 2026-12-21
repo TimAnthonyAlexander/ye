@@ -4,6 +4,7 @@ import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./ty
 export const CopyCommand: SlashCommand = {
     name: "copy",
     description: "Copy the last assistant message to the system clipboard.",
+    waitsForReply: true,
     execute: async (_args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const text = ctx.getLastAssistantText();
         if (text === null || text.length === 0) {

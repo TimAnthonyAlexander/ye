@@ -124,6 +124,9 @@ export interface SlashCommand {
     // True when these args send the model a prompt: typed mid-chain, the
     // command then waits in the queue like a message instead of running now.
     startsTurn?(args: string): boolean;
+    // Acts on the finished reply (/copy, /export): typed mid-reply, it waits in
+    // the queue too, or it would act on the message before the one being written.
+    readonly waitsForReply?: boolean;
     execute(
         args: string,
         ctx: SlashCommandContext,

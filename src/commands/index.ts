@@ -143,6 +143,10 @@ export const getCommand = (name: string): SlashCommand | undefined =>
 export const startsTurn = (parsed: ParsedSlash): boolean =>
     getCommand(parsed.name)?.startsTurn?.(parsed.args) === true;
 
+// Typed while a reply is being written, the command waits for it in the queue.
+export const waitsForChain = (parsed: ParsedSlash): boolean =>
+    startsTurn(parsed) || getCommand(parsed.name)?.waitsForReply === true;
+
 export const listCommands = (): readonly SlashCommand[] => {
     const registry = buildRegistry();
     const seen = new Set<string>();
