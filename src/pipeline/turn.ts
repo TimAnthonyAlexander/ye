@@ -25,6 +25,7 @@ import { changedFilesNote } from "./changedFiles.ts";
 import { gitStatusNote } from "./gitStatus.ts";
 import { addNote } from "./notes.ts";
 import { saveSeenFiles } from "./seenFiles.ts";
+import { stoppedTurnNote, type StoppedTurn } from "./stoppedTurn.ts";
 import { systemNote } from "./systemNote.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
@@ -127,6 +128,19 @@ const isToolReadOnly = (toolName: string): boolean => {
 // turn.end fires with a non-loop stop reason.
 export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason> {
     const { provider, config, session, state, turnState, turnIndex, maxTurns, signal } = deps;
+
+    // Recorded, so a resume keeps it: without it the model never learns it was
+    // stopped and tries the same thing again on the next prompt.
+    async function* endStopped(stopped: StoppedTurn): AsyncGenerator<Event, StopReason> {
+        await addNote(state, session, stoppedTurnNote(stopped));
+        const cancelEvent: Event = { type: "turn.end", stopReason: "user_cancel" };
+        await saveSeenFiles(state, session);
+        yield cancelEvent;
+        await session.appendEvent(transcriptable(cancelEvent));
+        clearSkillScope(state.sessionId);
+        clearVerifyChain(state.sessionId);
+        return "user_cancel";
+    }
 
     // Reset per-turn flags. Capture (then clear) the plan-just-approved flag
     // before the tool loop can re-set it: it must reflect the *previous* turn's
@@ -333,6 +347,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     let toolCalls: readonly CollectedToolCall[] = [];
     let reasoningDetails: readonly ReasoningDetail[] | undefined;
     let cutOff = false;
+    // What was in flight, for the note a stop leaves (stoppedTurn.ts).
+    let reasoning = "";
+    let writing: string | undefined;
 
     while (true) {
         const next = await recoveryGen.next();
@@ -365,14 +382,27 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
                 return "error";
             }
             if (out.result.stopReason === "abort") {
-                const cancelEvent: Event = { type: "turn.end", stopReason: "user_cancel" };
-                yield cancelEvent;
-                await session.appendEvent(transcriptable(cancelEvent));
-                clearSkillScope(state.sessionId);
-                clearVerifyChain(state.sessionId);
-                return "user_cancel";
+                // The text the user saw stays as the reply; calls that never ran
+                // do not, since they have no results. Replay builds the same.
+                if (out.result.text.length > 0 || out.result.reasoningDetails !== undefined) {
+                    state.history.push(
+                        buildAssistantMessage(out.result.text, [], out.result.reasoningDetails),
+                    );
+                }
+                return yield* endStopped({
+                    reasoning,
+                    ...(writing !== undefined ? { writing } : {}),
+                    unrun: out.result.toolCalls,
+                });
             }
             break;
+        }
+        if (next.value.type === "model.reasoning") {
+            reasoning = (reasoning + next.value.delta).slice(-4000);
+        } else if (next.value.type === "model.toolCall.starting") {
+            writing = next.value.name;
+        } else if (next.value.type === "model.toolCall") {
+            writing = undefined;
         }
         yield next.value;
         if (next.value.type !== "model.toolCall.starting") {
@@ -449,6 +479,12 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
             }
             yield next.value;
         }
+    }
+
+    // Stopped while the tools ran: the chain is over, so no verify or goal
+    // check, and the model must learn what it was doing when it was stopped.
+    if (signal.aborted) {
+        return yield* endStopped({ reasoning: "", running: toolCalls });
     }
 
     if (state.goal !== undefined && toolCalls.length > 0) state.goal.workSinceCheck += 1;

@@ -291,7 +291,10 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
             }
             case NOTE_EVENT: {
                 // In the place it was added: before the turn's model call, or
-                // after its tool results.
+                // after its tool results. Calls still pending here were streamed
+                // by a reply the user stopped and never ran, so the stop note
+                // follows the reply's text alone, as it does live.
+                if (!assistantPushed) pendingToolCalls = [];
                 commitAssistant();
                 if (typeof evt.content === "string") {
                     history.push({ role: "user", content: evt.content });
