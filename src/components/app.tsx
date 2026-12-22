@@ -97,6 +97,7 @@ import { needsWelcome, runWelcome, type WelcomeSurface } from "../onboarding/wel
 import { WelcomeScreen, welcomeFit, type WelcomeLine } from "./welcome.tsx";
 import {
     anyBackgroundPending,
+    anyBackgroundWorking,
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
 } from "../pipeline/backgroundWakeup.ts";
@@ -2298,7 +2299,7 @@ export const App = ({
         const sessionId = stateRef.current?.sessionId;
         if (chainError !== null) reportStatus({ state: "error", msg: chainError });
         else if (failed) reportStatus({ state: "idle" });
-        else if (sessionId !== undefined && anyBackgroundPending(sessionId)) {
+        else if (sessionId !== undefined && anyBackgroundWorking(sessionId)) {
             reportStatus({ state: "working", msg: "Waiting on background work" });
         } else reportStatus({ state: "done", msg: replyStatusLine(transcript.lastReply) });
 

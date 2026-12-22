@@ -53,6 +53,15 @@ export const anyBackgroundPending = (sessionId: string): boolean =>
     hasPendingWakeup(sessionId) ||
     KINDS.some((kind) => UNDELIVERED[kind](sessionId));
 
+// Pending work that is doing something now. A monitor waiting only for a clock
+// time and a scheduled wakeup still wake the session, but until then nothing
+// runs, so the session reads as done and does not keep the machine awake.
+export const anyBackgroundWorking = (sessionId: string): boolean =>
+    getBackgroundManager(sessionId).hasRunning() ||
+    getBackgroundSubagentManager(sessionId).hasRunning() ||
+    getMonitorManager(sessionId).pollingCount() > 0 ||
+    KINDS.some((kind) => UNDELIVERED[kind](sessionId));
+
 // Resolves as soon as ANY background kind has a result waiting. Awaiting the
 // managers in sequence instead would pin a finished subagent behind an
 // unrelated long-running shell command — the subagent's wakeup could not fire

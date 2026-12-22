@@ -28,6 +28,7 @@ export interface MonitorManager {
     kill(id: string): boolean;
     list(): readonly MonitorTask[];
     runningCount(): number;
+    pollingCount(): number;
     drainCompleted(): readonly MonitorTask[];
     hasUndelivered(): boolean;
 }
@@ -119,6 +120,7 @@ export const monitorCompletionNotice = (task: MonitorTask): string => {
 
 type MonitorRecord = { -readonly [K in keyof MonitorTask]: MonitorTask[K] } & {
     delivered: boolean;
+    readonly polling: boolean;
 };
 
 type PollResult =
@@ -161,6 +163,7 @@ class Manager implements MonitorManager {
             polls: 0,
             output: "",
             delivered: false,
+            polling: spec.condition !== undefined,
         };
         this.records.set(id, record);
         void this.run(record, spec, cwd, atMs);
@@ -184,6 +187,14 @@ class Manager implements MonitorManager {
         let count = 0;
         for (const record of this.records.values()) {
             if (record.status === "running") count += 1;
+        }
+        return count;
+    }
+
+    pollingCount(): number {
+        let count = 0;
+        for (const record of this.records.values()) {
+            if (record.status === "running" && record.polling) count += 1;
         }
         return count;
     }

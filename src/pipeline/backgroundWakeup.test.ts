@@ -21,10 +21,12 @@ import {
 } from "../monitors/index.ts";
 import {
     anyBackgroundPending,
+    anyBackgroundWorking,
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
     type BackgroundKind,
 } from "./backgroundWakeup.ts";
+import { cancelScheduledWakeup, scheduleWakeup } from "./scheduledWakeup.ts";
 
 const stubProvider: Provider = {
     id: "stub",
@@ -130,6 +132,46 @@ describe("anyBackgroundPending", () => {
         expect(anyBackgroundPending(sessionId)).toBe(true);
         getBackgroundSubagentManager(sessionId).drainCompleted();
         expect(anyBackgroundPending(sessionId)).toBe(false);
+    });
+});
+
+describe("anyBackgroundWorking", () => {
+    const inAnHour = new Date(Date.now() + 3_600_000).toISOString();
+
+    // The regression: a noon timer set at 2am held the status at working, and
+    // with it the keep-awake hold, for ten hours while nothing ran.
+    test("a monitor waiting only for a clock time is pending but not working", () => {
+        getMonitorManager(sessionId).start({ reason: "noon", at: inAnHour }, ".");
+        expect(anyBackgroundPending(sessionId)).toBe(true);
+        expect(anyBackgroundWorking(sessionId)).toBe(false);
+    });
+
+    test("a scheduled wakeup is pending but not working", () => {
+        scheduleWakeup(sessionId, { reason: "later", delaySeconds: 600 }, Date.now());
+        try {
+            expect(anyBackgroundPending(sessionId)).toBe(true);
+            expect(anyBackgroundWorking(sessionId)).toBe(false);
+        } finally {
+            cancelScheduledWakeup(sessionId);
+        }
+    });
+
+    test("a monitor that polls a condition is working, with or without an at time", () => {
+        getMonitorManager(sessionId).start({ reason: "ci", condition: "false", at: inAnHour }, ".");
+        expect(anyBackgroundWorking(sessionId)).toBe(true);
+    });
+
+    test("running shells and subagents are working", () => {
+        startLongBashTask();
+        expect(anyBackgroundWorking(sessionId)).toBe(true);
+        destroyBackgroundManager(sessionId);
+        startSubagent();
+        expect(anyBackgroundWorking(sessionId)).toBe(true);
+    });
+
+    test("a result waiting to be delivered is working", () => {
+        finishSubagent(startSubagent());
+        expect(anyBackgroundWorking(sessionId)).toBe(true);
     });
 });
 
