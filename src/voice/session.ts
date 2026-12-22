@@ -11,7 +11,7 @@ import {
 import { engineEnv, threadCount } from "./install.ts";
 import { claimMic, otherHolder, ownsMic, releaseMic } from "./micLock.ts";
 import type { Frame } from "./frames.ts";
-import { WarmStream, type StreamListener } from "./stream.ts";
+import { CLOSED_REASON, exitError, WarmStream, type StreamListener } from "./stream.ts";
 
 // sherpa-onnx-microphone-offline loads the model, opens the microphone and
 // toggles with Enter on stdin: Enter starts a recording, Enter stops it and the
@@ -75,17 +75,6 @@ const watchdog = (cmd: readonly string[]): readonly string[] => [
     ...cmd,
 ];
 
-const failureOf = (lines: readonly string[], code: number | null): Error => {
-    const tail = lines
-        .map(logText)
-        .filter((line) => line.length > 0)
-        .slice(-3)
-        .join(" · ");
-    return new Error(
-        `the microphone program exited${code === null ? "" : ` ${code}`}${tail ? `: ${tail}` : ""}`,
-    );
-};
-
 interface Pending {
     // Not the user's: an empty recording that only clears the sample buffer.
     readonly flush: boolean;
@@ -110,6 +99,7 @@ class WarmMic {
     private awaitingResult = false;
     private readonly flushTimer: ReturnType<typeof setInterval>;
     private readonly onExit = (): void => this.close();
+    private closeReason = CLOSED_REASON;
     dead = false;
 
     constructor(
@@ -184,9 +174,10 @@ class WarmMic {
         };
     }
 
-    close(): void {
+    close(reason: string = CLOSED_REASON): void {
         if (this.dead) return;
         this.dead = true;
+        this.closeReason = reason;
         clearInterval(this.flushTimer);
         process.removeListener("exit", this.onExit);
         killGroup(this.proc, "SIGKILL");
@@ -260,7 +251,9 @@ class WarmMic {
             }
         }
         const code = await this.proc.exited;
-        const err = failureOf(this.lines, code);
+        const err = this.dead
+            ? new Error(this.closeReason)
+            : exitError(this.lines.map(logText), code);
         this.close();
         for (const rec of [this.active, this.waiting]) {
             if (rec === null) continue;
@@ -292,7 +285,7 @@ const watchLock = (): void => {
         const lost = warm;
         warm = null;
         stopWatching();
-        lost.close();
+        lost.close("another Ye window took the microphone");
     }, LOCK_CHECK_MS);
     lockTimer.unref?.();
 };
@@ -417,7 +410,9 @@ export const recordVoice = (
     }
     // A hold always takes the microphone; with hands-free on, this window then
     // listens for the wake phrase and the other one waits.
-    claimMic(wake !== null ? "wake" : "hold");
+    // Only a "hold" claim takes it from another window; "wake" then relabels it.
+    claimMic("hold");
+    if (wake !== null) claimMic("wake");
     warm ??= command.streaming ? new WarmStream(key, command) : new WarmMic(key, command);
     watchLock();
     const recording = warm.record(onText);

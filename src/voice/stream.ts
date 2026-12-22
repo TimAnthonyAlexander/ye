@@ -36,6 +36,22 @@ const wrapper = (cmd: readonly string[]): readonly string[] => [
     ...cmd,
 ];
 
+export const CLOSED_REASON = "the microphone was closed";
+
+// The program prints its whole configuration at startup, pages of it.
+const CONFIG_DUMP = /^\w+Config\(/;
+
+export const exitError = (lines: readonly string[], code: number | null): Error => {
+    const tail = lines
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0 && !PID.test(line) && !CONFIG_DUMP.test(line))
+        .slice(-3)
+        .join(" · ");
+    return new Error(
+        `the microphone program exited${code === null ? "" : ` ${code}`}${tail ? `: ${tail}` : ""}`,
+    );
+};
+
 interface StreamRec {
     // Index of the first phrase that belongs to this recording.
     readonly base: number;
@@ -85,6 +101,7 @@ export class WarmStream {
     private carry: { readonly index: number; readonly text: string } | null = null;
     private listener: StreamListener | null = null;
     private readonly onExit = (): void => this.close();
+    private closeReason = CLOSED_REASON;
     dead = false;
 
     constructor(
@@ -168,7 +185,8 @@ export class WarmStream {
         this.pauseIfIdle();
     }
 
-    close(): void {
+    close(reason: string = CLOSED_REASON): void {
+        if (!this.dead) this.closeReason = reason;
         this.shut(null);
     }
 
@@ -343,14 +361,7 @@ export class WarmStream {
     }
 
     private onDied(code: number | null): void {
-        const tail = this.lines
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0 && !line.startsWith("YE_VOICE_PID"))
-            .slice(-3)
-            .join(" · ");
-        const err = new Error(
-            `the microphone program exited${code === null ? "" : ` ${code}`}${tail ? `: ${tail}` : ""}`,
-        );
+        const err = this.dead ? new Error(this.closeReason) : exitError(this.lines, code);
         this.shut(err);
         this.rejectReady(err);
         const rec = this.active;

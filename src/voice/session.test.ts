@@ -1,13 +1,20 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _setMicLockDir } from "./micLock.ts";
-import { closeVoice, logText, recordVoice, type SessionCommand } from "./session.ts";
+import { _setMicLockDir, ownsMic } from "./micLock.ts";
+import { closeVoice, listenForWake, logText, recordVoice, type SessionCommand } from "./session.ts";
+import { exitError } from "./stream.ts";
 
 // A recording takes the lock; the real one would take the microphone from the
 // Ye windows running on this machine.
-_setMicLockDir(mkdtempSync(join(tmpdir(), "ye-session-lock-")));
+const lockDir = mkdtempSync(join(tmpdir(), "ye-session-lock-"));
+_setMicLockDir(lockDir);
+
+const otherWindow = Bun.spawn(["sleep", "60"]);
+afterAll(() => otherWindow.kill());
+const otherWindowTakesMic = (): void =>
+    writeFileSync(join(lockDir, "mic.lock"), `${otherWindow.pid} wake`);
 
 const fake = (env: Record<string, string> = {}): SessionCommand => ({
     cmd: [process.execPath, join(import.meta.dir, "fixtures", "fakeMic.ts")],
@@ -70,6 +77,61 @@ describe("recordVoice on a streaming model", () => {
 });
 
 afterEach(() => closeVoice());
+
+describe("two Ye windows", () => {
+    test("a hold takes the microphone from another hands-free window and keeps it", async () => {
+        otherWindowTakesMic();
+        const command = fakeStream({ FAKE_STREAM_WORDS: "add a test" });
+        const holders: (number | null)[] = [];
+        listenForWake(command, {
+            frame: () => {},
+            interrupted: () => {},
+            idle: () => true,
+            failed: () => {},
+            elsewhere: (pid) => holders.push(pid),
+        });
+        expect(holders).toEqual([otherWindow.pid]);
+
+        let last = "";
+        const rec = recordVoice(command, (text) => (last = text));
+        expect(ownsMic()).toBe(true);
+        expect(holders).toEqual([otherWindow.pid, null]);
+        await rec.listening;
+        // Past the lock check, which closes the program of a window without it.
+        await Bun.sleep(700);
+        await until(() => last === "add a test");
+        expect(await rec.stop()).toBe("add a test");
+        expect(ownsMic()).toBe(true);
+    });
+
+    for (const [name, command] of [
+        ["streaming", fakeStream({ FAKE_STREAM_WORDS: "" })],
+        ["batch", fake({ FAKE_MIC_TEXT: "lost" })],
+    ] as const) {
+        test(`losing it in the middle of a ${name} recording says so`, async () => {
+            const rec = recordVoice(command);
+            await rec.listening;
+            otherWindowTakesMic();
+            await Bun.sleep(400);
+            const stopped = name === "batch" ? Bun.sleep(400).then(() => rec.stop()) : rec.stop();
+            expect(await stopped.catch((err: Error) => err.message)).toBe(
+                "another Ye window took the microphone",
+            );
+        });
+    }
+});
+
+test("exitError leaves out the configuration the program prints", () => {
+    const lines = [
+        "YE_VOICE_PID 12",
+        'VadModelConfig(silero_vad=SileroVadModelConfig(model="x"))',
+        "OfflineRecognizerConfig(feat_config=FeatureExtractorConfig())",
+        "Creating recognizer ...",
+    ];
+    expect(exitError(lines, 1).message).toBe(
+        "the microphone program exited 1: Creating recognizer ...",
+    );
+});
 
 describe("logText", () => {
     test("strips sherpa-onnx's source location", () => {
