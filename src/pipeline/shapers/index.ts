@@ -7,6 +7,7 @@ import type { SessionState } from "../state.ts";
 import { autoCompact } from "./autoCompact.ts";
 import { budgetReduction, clampBudget } from "./budgetReduction.ts";
 import { contextCollapse } from "./contextCollapse.ts";
+import { imageTrim } from "./imageTrim.ts";
 import { microcompact } from "./microcompact.ts";
 import { snip } from "./snip.ts";
 import type { RequestBudget, Shaper, ShaperContext } from "./types.ts";
@@ -25,6 +26,7 @@ const MAX_SHAPER_APPLIED_PER_TURN = 4;
 // returns "skip" if it has nothing to do. Order is the architectural piece —
 // adding Snip / Microcompact / Context Collapse later is one entry per file.
 const SHAPERS: readonly Shaper[] = [
+    imageTrim,
     budgetReduction,
     snip,
     microcompact,

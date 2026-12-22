@@ -79,8 +79,12 @@ export const createAnthropicProvider = (deps: AnthropicDeps): Provider => {
                 const text = await res.text().catch(() => "");
                 let msg = `Anthropic ${res.status}`;
                 try {
-                    const json = JSON.parse(text) as { error?: { message?: string } };
-                    if (json.error?.message) msg = json.error.message;
+                    const json = JSON.parse(text) as { error?: { message?: string } | string };
+                    if (typeof json.error === "object" && json.error.message) {
+                        msg = json.error.message;
+                    } else if (text.length > 0) {
+                        msg = `${msg}: ${text}`;
+                    }
                 } catch {
                     if (text.length > 0) msg = `${msg}: ${text}`;
                 }
