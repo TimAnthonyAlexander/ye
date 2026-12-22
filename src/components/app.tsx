@@ -194,7 +194,7 @@ import { shutdownMcp } from "../mcp/index.ts";
 import { GenerationSpeed } from "./genSpeed.ts";
 import { QueuedMessage } from "./message.tsx";
 import { HomeBelow, HomeHero, HOME_MIN_COLS, HOME_MIN_ROWS, heroWidth } from "./home.tsx";
-import { PANEL_CHROME_COLS } from "./panel.tsx";
+import { EDGE_MARGIN, LINE_INDENT, PANEL_CHROME_COLS } from "./panel.tsx";
 import { LspOffer } from "./lspOffer.tsx";
 import { pickTip } from "./homeTips.ts";
 import { KeyPrompt } from "./keyPrompt.tsx";
@@ -220,6 +220,8 @@ import type { ToolRefusal } from "../pipeline/events.ts";
 import { UserQuestion, type UserQuestionPayload } from "./userQuestion.tsx";
 import { theme } from "../ui/theme.ts";
 import { columnsOf, rowsOf, ttyStdin } from "../ui/tty.ts";
+
+const TEXT_COLUMN = EDGE_MARGIN + LINE_INDENT;
 
 type QueuedSend =
     | {
@@ -2910,19 +2912,24 @@ export const App = ({
         >
             <>
                 {error !== null && (
-                    <Box marginBottom={1}>
+                    <Box marginBottom={1} paddingLeft={TEXT_COLUMN} paddingRight={EDGE_MARGIN}>
                         <Text color={theme.danger}>error: {error}</Text>
                     </Box>
                 )}
                 {viewed && stopArmed === viewed.id && viewed.status === "running" && (
-                    <Box marginBottom={1}>
+                    <Box marginBottom={1} paddingLeft={TEXT_COLUMN} paddingRight={EDGE_MARGIN}>
                         <Text color={theme.warning}>
                             Press Ctrl+C again to stop this agent ({viewed.id})
                         </Text>
                     </Box>
                 )}
                 {viewed && viewed.mailbox.rejected().length > 0 && (
-                    <Box flexDirection="column" marginBottom={1}>
+                    <Box
+                        flexDirection="column"
+                        marginBottom={1}
+                        paddingLeft={TEXT_COLUMN}
+                        paddingRight={EDGE_MARGIN}
+                    >
                         {viewed.mailbox.rejected().map((m) => (
                             <Text key={m.id} color={theme.danger}>
                                 ↳ {m.text} — {m.rejection}
