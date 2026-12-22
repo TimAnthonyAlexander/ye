@@ -112,7 +112,7 @@ describe("runWelcome", () => {
             ],
         });
         expect(s.steps).toEqual(["Provider", "Model", "API key"]);
-        expect(s.asked[1]?.initialId).toBe("claude-opus-5-5");
+        expect(s.asked[1]?.initialId).toBe("claude-opus-5-6");
     });
 
     test("a refused key says so and asks again", async () => {

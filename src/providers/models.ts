@@ -12,8 +12,8 @@ export interface ModelInfo {
 const MODELS: readonly ModelInfo[] = [
     // The first entry per provider is what defaultModelFor picks on a provider
     // switch. OpenRouter's stays the cheap Gemini alias that is also the
-    // product default; Opus 5.5 leads anthropic, dario and the OpenRouter
-    // Claude group; GPT-6.2 Sol is OpenAI's go-to.
+    // product default; Opus 5.6 leads anthropic and dario, Opus 5.5 the
+    // OpenRouter Claude group; GPT-6.2 Sol is OpenAI's go-to.
     { provider: "openrouter", id: "~google/gemini-flash-latest", label: "Gemini Flash (latest)" },
     { provider: "openrouter", id: "google/gemini-4-carbon", label: "Gemini 4 Carbon" },
     { provider: "openrouter", id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
@@ -39,7 +39,9 @@ const MODELS: readonly ModelInfo[] = [
     { provider: "openrouter", id: "google/gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite" },
     { provider: "deepseek", id: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
     { provider: "deepseek", id: "deepseek-flash", label: "DeepSeek Flash" },
+    { provider: "anthropic", id: "claude-opus-5-6", label: "Opus 5.6" },
     { provider: "anthropic", id: "claude-opus-5-5", label: "Opus 5.5" },
+    { provider: "anthropic", id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
     { provider: "anthropic", id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
     { provider: "anthropic", id: "claude-haiku-5-5", label: "Haiku 5.5" },
     { provider: "anthropic", id: "claude-fable-5-2", label: "Fable 5.2" },
@@ -47,7 +49,10 @@ const MODELS: readonly ModelInfo[] = [
     // Subscription models via the local dario proxy, in the same order as the
     // anthropic provider. `[1m]` is dario's long-context label, not an upstream
     // model id, and dario offers no 1M haiku.
+    { provider: "dario", id: "claude-opus-5-6[1m]", label: "Opus 5.6 · 1M (Subscription)" },
     { provider: "dario", id: "claude-opus-5-5[1m]", label: "Opus 5.5 · 1M (Subscription)" },
+    { provider: "dario", id: "claude-sonnet-5-6[1m]", label: "Sonnet 5.6 · 1M (Subscription)" },
+    { provider: "dario", id: "claude-sonnet-5-6", label: "Sonnet 5.6 · 200K (Subscription)" },
     { provider: "dario", id: "claude-sonnet-5-5[1m]", label: "Sonnet 5.5 · 1M (Subscription)" },
     { provider: "dario", id: "claude-sonnet-5-5", label: "Sonnet 5.5 · 200K (Subscription)" },
     { provider: "dario", id: "claude-haiku-5-5", label: "Haiku 5.5 (Subscription)" },

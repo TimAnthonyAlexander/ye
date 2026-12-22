@@ -9,11 +9,13 @@ export const ANTHROPIC_CONTEXT_SIZES: Readonly<Record<string, number>> = {
     "claude-fable-5-2": 1_000_000,
     "claude-fable-5-1": 1_000_000,
     "claude-fable-5": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
     "claude-opus-5-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-opus-4-8": 1_000_000,
     "claude-opus-4-7": 1_000_000,
     "claude-opus-4-6": 1_000_000,
+    "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
     "claude-sonnet-5": 1_000_000,
     "claude-sonnet-4-6": 1_000_000,
@@ -70,7 +72,7 @@ export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 //                   at effort high or below, which the off path (effort low)
 //                   always satisfies.
 //   between_tools — Sonnet 5.5's replacement for disabled, which it rejects.
-//   omit          — thinking cannot be turned off (Opus 5.5, Fable); leave the
+//   omit          — thinking cannot be turned off (Opus 5.5+, Sonnet 5.6, Fable); leave the
 //                   field out and let effort low keep it short.
 export type ThinkingOff = "disabled" | "between_tools" | "omit";
 
@@ -112,6 +114,7 @@ const THINKING_SPECS: Readonly<Record<string, ClaudeThinkingSpec>> = {
     "claude-fable-5-2": adaptive("omit"),
     "claude-fable-5-1": adaptive("omit"),
     "claude-fable-5": adaptive("omit"),
+    "claude-opus-5-6": adaptive("omit"),
     "claude-opus-5-5": adaptive("omit"),
     "claude-opus-5": adaptive("disabled"),
     "claude-opus-4-8": adaptive("disabled"),
@@ -120,6 +123,7 @@ const THINKING_SPECS: Readonly<Record<string, ClaudeThinkingSpec>> = {
     // there buys nothing and risks a 400.
     "claude-opus-4-6": adaptive("disabled", false, NO_XHIGH),
     "claude-sonnet-4-6": adaptive("disabled", false, NO_XHIGH),
+    "claude-sonnet-5-6": adaptive("omit"),
     "claude-sonnet-5-5": adaptive("between_tools"),
     "claude-sonnet-5": adaptive("disabled"),
     "claude-haiku-5-5": adaptive("disabled"),
@@ -161,8 +165,10 @@ export const isClaudeEffort = (value: unknown): value is ClaudeEffort =>
 // Server-side refusal fallbacks exist only for these models, and only on the
 // Claude API itself.
 const SERVER_FALLBACK_MODELS: ReadonlySet<string> = new Set([
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-fable-5-2",
     "claude-fable-5-1",
