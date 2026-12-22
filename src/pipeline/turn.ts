@@ -4,10 +4,9 @@ import { decide } from "../permissions/index.ts";
 import type { Message, Provider, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
 import type { SessionHandle } from "../storage/index.ts";
 import { memorySelectedEvent } from "../storage/memoryPick.ts";
-import { assembleToolPool, getTool, type ToolResult, type TurnState } from "../tools/index.ts";
+import { getTool, type ToolResult, type TurnState } from "../tools/index.ts";
 import { applyArgAliases } from "../tools/argAliases.ts";
 import { refreshMcp, waitForMcp } from "../mcp/manager.ts";
-import { narrowAllowedTools } from "../tools/pool.ts";
 import { normalizePathArg } from "../tools/paths.ts";
 import { resolveToolAlias } from "../tools/toolAliases.ts";
 import { clearSkillScope, getSkillScope } from "../skills/scope.ts";
@@ -19,6 +18,7 @@ import {
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
 import { getMonitorManager, monitorCompletionNotice } from "../monitors/index.ts";
 import { assemble } from "./assemble.ts";
+import { chainTools } from "./chainTools.ts";
 import { type CollectedToolCall } from "./dispatch.ts";
 import { transcriptable, type Event, type StopReason } from "./events.ts";
 import { changedFilesNote } from "./changedFiles.ts";
@@ -31,7 +31,6 @@ import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
 import { runShapers } from "./shapers/index.ts";
 import { resetShapingFlags, type SessionState } from "./state.ts";
-import { usesSmallPrompt } from "./systemPrompt.ts";
 import { executeToolCalls } from "./executeToolCalls.ts";
 import {
     evaluateBudgetStop,
@@ -307,23 +306,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     }
 
     // Step 5 + start of step 6: model call + tool-call collection.
-    const webSearchAvailable =
-        provider.capabilities.serverSideWebSearch ||
-        (config.webTools?.searchFallback ?? "duckduckgo") !== "off";
-    const allowedTools = narrowAllowedTools(state.allowedTools, skillScope?.allowedTools);
-    const tools = assembleToolPool({
-        mode: state.mode,
-        rules: [...(config.permissions?.rules ?? []), ...state.sessionRules],
-        webSearchAvailable,
-        headless: state.headless,
-        omitMcp: usesSmallPrompt({
-            providerId: provider.id,
-            model: activeModel,
-            contextWindow: state.contextWindow,
-        }),
-        ...(allowedTools ? { allowedTools } : {}),
-        ...(skillScope?.disallowedTools ? { disallowedTools: skillScope.disallowedTools } : {}),
-    });
+    const tools = chainTools(state, config, provider, activeModel);
     const providerOptions = resolveProviderOptions(config, state, activeModel);
     const leadingSystem: string[] = [];
     for (const m of messages) {

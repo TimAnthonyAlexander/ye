@@ -41,6 +41,8 @@ describe("waitsForChain", () => {
         expect(waits("/copy")).toBe(true);
         expect(waits("/export out.txt")).toBe(true);
         expect(waits("/init")).toBe(true);
+        expect(waits("/compact")).toBe(true);
+        expect(waits("/btw where are we")).toBe(false);
         expect(waits("/status")).toBe(false);
         expect(waits("/clear")).toBe(false);
     });

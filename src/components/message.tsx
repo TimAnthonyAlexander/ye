@@ -39,6 +39,20 @@ export const QueuedMessage = ({ text, hint }: { text: string; hint: string }) =>
     </Panel>
 );
 
+export const MarkdownBody = ({ content, width }: { content: string; width: number }) => (
+    <>
+        {splitBlocks(content).map((block, i) =>
+            block.kind === "text" ? (
+                <Text key={i}>
+                    <InlineMarkdown content={block.text} />
+                </Text>
+            ) : (
+                <MarkdownTable key={i} table={block.table} width={width} />
+            ),
+        )}
+    </>
+);
+
 // Shared by committed assistant messages AND the in-progress streaming view
 // in chat.tsx — keep a single source of truth so the two paths can't drift.
 export const AssistantLine = ({
@@ -53,15 +67,7 @@ export const AssistantLine = ({
     return (
         <Box marginBottom={1}>
             <Box flexDirection="column" width={width}>
-                {splitBlocks(content).map((block, i) =>
-                    block.kind === "text" ? (
-                        <Text key={i}>
-                            <InlineMarkdown content={block.text} />
-                        </Text>
-                    ) : (
-                        <MarkdownTable key={i} table={block.table} width={width} />
-                    ),
-                )}
+                <MarkdownBody content={content} width={width} />
                 {footer !== undefined && (
                     <Box marginTop={1}>
                         <Text dimColor>{footer}</Text>

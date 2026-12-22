@@ -69,6 +69,9 @@ export interface ReplayedSession {
 
 const MODES: readonly unknown[] = ["NORMAL", "AUTO", "PLAN"];
 
+const NO_RESULT =
+    "No result was recorded: the call was cut off before it finished, and may have run in part.";
+
 interface RawEvent {
     readonly type?: string;
     readonly [key: string]: unknown;
@@ -137,6 +140,20 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
     let pendingReasoningDetails: readonly ReasoningDetail[] | null = null;
     let assistantPushed = false;
 
+    // Calls in `history` without a result yet. The APIs refuse a call that is
+    // not answered right after it, so one that a crash or a second prompt cut
+    // off gets a stand-in, which its real result replaces if it was recorded
+    // later.
+    const openCalls = new Map<string, ToolCallRequest>();
+    const standIns = new Map<string, { at: number; call: ToolCallRequest }>();
+    const answerOpenCalls = (): void => {
+        for (const [id, call] of openCalls) {
+            standIns.set(id, { at: history.length, call });
+            history.push({ role: "tool", tool_call_id: id, content: NO_RESULT });
+        }
+        openCalls.clear();
+    };
+
     const commitAssistant = (): void => {
         if (assistantPushed) return;
         if (
@@ -158,7 +175,9 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                       ...reasoning,
                   }
                 : { role: "assistant", content: pendingText, ...reasoning };
+        answerOpenCalls();
         history.push(msg);
+        for (const call of pendingToolCalls) openCalls.set(call.id, call);
         assistantPushed = true;
     };
 
@@ -169,6 +188,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         switch (evt.type) {
             case "user.message": {
                 commitAssistant();
+                answerOpenCalls();
                 if (typeof evt.content === "string") {
                     const images = Array.isArray(evt.images) ? evt.images.filter(isImageRef) : [];
                     const msg: Message = {
@@ -235,12 +255,16 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 if (typeof evt.id === "string") {
                     const result = asToolResult(evt.result);
                     const { ok, text } = renderResultText(result);
-                    history.push(
-                        result
-                            ? toolResultMessage(evt.id, result)
-                            : { role: "tool", tool_call_id: evt.id, content: text },
-                    );
-                    const matchingCall = pendingToolCalls.find((tc) => tc.id === evt.id);
+                    const msg: Message = result
+                        ? toolResultMessage(evt.id, result)
+                        : { role: "tool", tool_call_id: evt.id, content: text };
+                    const standIn = standIns.get(evt.id);
+                    if (standIn) history[standIn.at] = msg;
+                    else history.push(msg);
+                    openCalls.delete(evt.id);
+                    standIns.delete(evt.id);
+                    const matchingCall =
+                        standIn?.call ?? pendingToolCalls.find((tc) => tc.id === evt.id);
                     toolCalls.push({
                         id: evt.id,
                         name:
@@ -296,6 +320,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 // follows the reply's text alone, as it does live.
                 if (!assistantPushed) pendingToolCalls = [];
                 commitAssistant();
+                answerOpenCalls();
                 if (typeof evt.content === "string") {
                     history.push({ role: "user", content: evt.content });
                 }
@@ -342,6 +367,8 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                     // /rewind forgets every file read, since the reads are rewound.
                     seenFiles.clear();
                     history.splice(target.historyIdx);
+                    openCalls.clear();
+                    standIns.clear();
                     prompts.splice(ordinal);
                     for (let i = sessionRules.length - 1; i >= 0; i--) {
                         if (sessionRules[i]!.promptOrdinal >= ordinal) sessionRules.splice(i, 1);
@@ -370,6 +397,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
     }
 
     commitAssistant();
+    answerOpenCalls();
 
     // Refine maxGlobalTurnIndex by looking at consecutive prompt boundaries:
     // the turn before prompt[k+1].firstTurnGlobalIdx is the last turn of

@@ -48,6 +48,65 @@ describe("replaySessionFile", () => {
         expect((await replaySessionFile(never)).memory).toBeNull();
     });
 
+    // A session once took a second prompt while a call ran, and every request
+    // after it, resumed or not, was refused for the unanswered call.
+    test("a call cut off by another prompt is answered in place, by its result once it came", async () => {
+        const call = (id: string) => ({ type: "model.toolCall", id, name: "Bash", args: { id } });
+        const cutOff = [
+            { type: "user.message", content: "go" },
+            { type: "prompt.start", firstTurnGlobalIdx: 1 },
+            { type: "turn.start", turnIndex: 0 },
+            call("a"),
+            call("b"),
+            { type: "tool.start", id: "a", name: "Bash", args: {} },
+            { type: "user.message", content: "how far?" },
+            { type: "prompt.start", firstTurnGlobalIdx: 2 },
+            { type: "turn.start", turnIndex: 0 },
+            { type: "note", content: "git status" },
+            { type: "turn.end", stopReason: "error" },
+        ];
+        const shape = (m: { role: string; content: string | null; tool_call_id?: string }) => [
+            m.role,
+            m.tool_call_id ?? m.content,
+        ];
+        const order = [
+            ["user", "go"],
+            ["assistant", null],
+            ["tool", "a"],
+            ["tool", "b"],
+            ["user", "how far?"],
+            ["user", "git status"],
+        ];
+        const out = await replaySessionFile(await writeJsonl(cutOff));
+        expect(out.history.map(shape)).toEqual(order);
+        expect(out.history[2]?.content).toContain("No result was recorded");
+        expect(out.prompts[1]?.historyIdx).toBe(4);
+
+        const late = await replaySessionFile(
+            await writeJsonl([
+                ...cutOff,
+                { type: "tool.end", id: "a", name: "Bash", result: { ok: true, value: "built" } },
+            ]),
+        );
+        expect(late.history.map(shape)).toEqual(order);
+        expect(late.history[2]?.content).toBe("built");
+        expect(late.toolCalls).toEqual([
+            { id: "a", name: "Bash", args: { id: "a" }, resultOk: true, resultText: "built" },
+        ]);
+    });
+
+    test("a call still running when the session died is answered at the end", async () => {
+        const out = await replaySessionFile(
+            await writeJsonl([
+                { type: "user.message", content: "go" },
+                { type: "turn.start", turnIndex: 0 },
+                { type: "model.toolCall", id: "a", name: "Bash", args: {} },
+                { type: "tool.start", id: "a", name: "Bash", args: {} },
+            ]),
+        );
+        expect(out.history.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+    });
+
     test("notes come back where they were added, so history matches what was sent", async () => {
         const path = await writeJsonl([
             { type: "user.message", content: "go" },

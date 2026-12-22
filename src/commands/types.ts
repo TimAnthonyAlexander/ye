@@ -96,10 +96,10 @@ export interface SlashCommandContext {
     // Summarize older history on demand. `focus` steers what the summary keeps;
     // empty string means no steer.
     compact(focus: string): Promise<ManualCompactResult>;
-    // Ask a question the conversation never learns about: streams an answer to
-    // the chat, then discards both sides. Nothing reaches history or the
-    // session file.
-    askAside(question: string): Promise<void>;
+    // Ask a question the conversation never learns about: opens a panel that
+    // shows the answer until it is closed. Nothing reaches the transcript,
+    // history or the session file. Returns at once; errors show in the panel.
+    askAside(question: string): void;
     // One call to the session's model with these messages and nothing of the
     // conversation; resolves with the reply's text. Rejects when the call fails.
     callModel(messages: readonly Message[], callKind: UsageCallKind): Promise<string>;
@@ -126,7 +126,11 @@ export interface SlashCommand {
     startsTurn?(args: string): boolean;
     // Acts on the finished reply (/copy, /export): typed mid-reply, it waits in
     // the queue too, or it would act on the message before the one being written.
+    // /compact waits because it swaps history for a summary, and results the
+    // running turn adds meanwhile would be lost.
     readonly waitsForReply?: boolean;
+    // The typed command gets no bubble in the chat (/btw).
+    readonly offTranscript?: boolean;
     execute(
         args: string,
         ctx: SlashCommandContext,

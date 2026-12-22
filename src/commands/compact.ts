@@ -4,6 +4,7 @@ export const CompactCommand: SlashCommand = {
     name: "compact",
     description: "Summarize older history now, optionally steered by a focus.",
     usage: "/compact [focus text]",
+    waitsForReply: true,
     execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
         const focus = args.trim();
         let result;

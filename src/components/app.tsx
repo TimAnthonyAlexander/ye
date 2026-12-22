@@ -16,6 +16,7 @@ import pkg from "../../package.json" with { type: "json" };
 import {
     completeCommand,
     dispatch,
+    getCommand,
     loadMarkdownCommands,
     matchCommands,
     parseSlash,
@@ -94,6 +95,7 @@ import { resetConversation, resetShapingFlags } from "../pipeline/state.ts";
 import { callModel } from "../commands/callModel.ts";
 import { setExitNote } from "../onboarding/exitNote.ts";
 import { needsWelcome, runWelcome, type WelcomeSurface } from "../onboarding/welcome.ts";
+import { type Aside, AsidePanel } from "./asidePanel.tsx";
 import { WelcomeScreen, welcomeFit, type WelcomeLine } from "./welcome.tsx";
 import {
     anyBackgroundPending,
@@ -450,12 +452,17 @@ export const App = ({
     const [pendingConfigEditor, setPendingConfigEditor] = useState<PendingConfigEditor | null>(
         null,
     );
+    // The /btw panel: open over the input until it is closed.
+    const [aside, setAside] = useState<Aside | null>(null);
     const promptOpen =
+        aside !== null ||
         pendingPrompt !== null ||
         pendingUserQuestion !== null ||
         pendingPicker !== null ||
         pendingKeyPrompt !== null ||
         pendingConfigEditor !== null;
+    // A prompt the running turn raises covers the panel until it is answered.
+    const asideShown = aside !== null && pendingPrompt === null && pendingUserQuestion === null;
     // At most one language-server install offer, surfaced once per session
     // start. Never a queue: the second one waits for the next session.
     const [lspOffer, setLspOffer] = useState<InstallOffer | null>(null);
@@ -532,6 +539,7 @@ export const App = ({
     const streamingRef = useRef(false);
     const queueRef = useRef<QueuedSend[]>([]);
     const abortRef = useRef<AbortController | null>(null);
+    const asideAbortRef = useRef<AbortController | null>(null);
     const bgWakeupRef = useRef<AbortController | null>(null);
     const chainsRef = useRef(new Set<Promise<void>>());
     const stoppingChainRef = useRef(false);
@@ -1515,72 +1523,54 @@ export const App = ({
         if (result.kind === "error") setError(result.message);
     };
 
-    const askAside = async (question: string): Promise<void> => {
+    // Runs beside whatever the main chat is doing and touches none of its state:
+    // sharing the chain's streaming flag and abort controller once let the next
+    // message start a second chain on the same history.
+    const askAside = (question: string): void => {
         const state = stateRef.current;
         const provider = providerRef.current;
         if (!state || !provider) throw new Error("session not ready");
 
         const ctrl = new AbortController();
-        abortRef.current = ctrl;
-        streamingRef.current = true;
-        setStreaming(true);
-        setStreamingText("");
+        asideAbortRef.current = ctrl;
+        setAside({ question, answer: "", status: "asking", error: "" });
+        const update = (change: Partial<Aside>): void => {
+            if (!ctrl.signal.aborted) setAside((a) => (a === null ? null : { ...a, ...change }));
+        };
 
         let text = "";
         let flush: ReturnType<typeof setTimeout> | null = null;
-        const scheduleFlush = (): void => {
-            if (flush !== null) return;
-            flush = setTimeout(() => {
-                flush = null;
-                setStreamingText(text);
-            }, 16);
-        };
-
-        try {
-            const answer = await runAside({
-                state,
-                provider,
-                config: cfgRef.current,
-                model: state.activeModel ?? cfgRef.current.defaultModel.model,
-                question,
-                signal: ctrl.signal,
-                onDelta: (delta) => {
-                    text += delta;
-                    scheduleFlush();
-                },
+        runAside({
+            state,
+            provider,
+            config: cfgRef.current,
+            question,
+            signal: ctrl.signal,
+            onDelta: (delta) => {
+                text += delta;
+                flush ??= setTimeout(() => {
+                    flush = null;
+                    update({ answer: text });
+                }, 16);
+            },
+        })
+            .then(
+                (answer) => update({ answer, status: "done" }),
+                (e: unknown) =>
+                    update({
+                        status: "failed",
+                        error: e instanceof Error ? e.message : String(e),
+                    }),
+            )
+            .finally(() => {
+                if (flush !== null) clearTimeout(flush);
             });
-            if (answer.length > 0) {
-                applyTranscript({
-                    items: (prev) => [
-                        ...prev,
-                        {
-                            kind: "message",
-                            id: newChatItemId(),
-                            role: "assistant",
-                            content: answer,
-                        },
-                        {
-                            kind: "system",
-                            id: newChatItemId(),
-                            content: "(off the record — not added to conversation history)",
-                        },
-                    ],
-                    streaming: "",
-                });
-            }
-        } catch (e) {
-            if (!ctrl.signal.aborted) throw e;
-        } finally {
-            if (flush !== null) clearTimeout(flush);
-            streamingRef.current = false;
-            abortRef.current = null;
-            setStreaming(false);
-            setStreamingText("");
-        }
+    };
 
-        // Queued sends only drain at the end of a stream, and an aside holds the
-        // same streaming flag — without this they would sit there forever.
-        await drainQueue();
+    const closeAside = (): void => {
+        asideAbortRef.current?.abort();
+        asideAbortRef.current = null;
+        setAside(null);
     };
 
     const runSlash = async (text: string): Promise<void> => {
@@ -1591,10 +1581,18 @@ export const App = ({
             setError("session not ready");
             return;
         }
-        setItems((prev) => [
-            ...prev,
-            { kind: "message", id: newChatItemId(), role: "user", content: text, mode: state.mode },
-        ]);
+        if (getCommand(parsed.name)?.offTranscript !== true) {
+            setItems((prev) => [
+                ...prev,
+                {
+                    kind: "message",
+                    id: newChatItemId(),
+                    role: "user",
+                    content: text,
+                    mode: state.mode,
+                },
+            ]);
+        }
         const ctx: SlashCommandContext = {
             cwd: process.cwd(),
             projectRoot: state.projectRoot,
@@ -2036,6 +2034,11 @@ export const App = ({
             // otherwise fall through and abort a live stream.
             if (chatInputRef.current?.isSearching()) {
                 chatInputRef.current.cancelSearch();
+                return;
+            }
+            // The panel on screen is what it closes, not the turn behind it.
+            if (asideShown) {
+                closeAside();
                 return;
             }
             if (currentInput.length > 0) {
@@ -2804,6 +2807,7 @@ export const App = ({
     const showHome =
         viewed === undefined &&
         items.length === 0 &&
+        aside === null &&
         !pendingPrompt &&
         !pendingUserQuestion &&
         !pendingPicker &&
@@ -2975,6 +2979,13 @@ export const App = ({
                     <ConfigEditor
                         rows={pendingConfigEditor.rows}
                         onClose={pendingConfigEditor.respond}
+                    />
+                ) : aside ? (
+                    <AsidePanel
+                        aside={aside}
+                        columns={termCols}
+                        rows={termRows}
+                        onClose={closeAside}
                     />
                 ) : null}
                 {!promptOpen && (

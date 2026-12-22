@@ -2,21 +2,15 @@ import type { SlashCommand, SlashCommandContext, SlashCommandResult } from "./ty
 
 export const BtwCommand: SlashCommand = {
     name: "btw",
-    description: "Ask a side question. Neither it nor the answer enters history.",
+    description: "Ask a side question. Neither it nor the answer enters the chat.",
     usage: "/btw <question>",
-    execute: async (args: string, ctx: SlashCommandContext): Promise<SlashCommandResult> => {
+    offTranscript: true,
+    execute: (args: string, ctx: SlashCommandContext): SlashCommandResult => {
         const question = args.trim();
         if (question.length === 0) {
             return { kind: "error", message: "Usage: /btw <question>" };
         }
-        try {
-            await ctx.askAside(question);
-        } catch (e) {
-            return {
-                kind: "error",
-                message: `Side question failed: ${e instanceof Error ? e.message : String(e)}`,
-            };
-        }
+        ctx.askAside(question);
         return { kind: "ok" };
     },
 };
