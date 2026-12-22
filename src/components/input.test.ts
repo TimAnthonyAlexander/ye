@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import {
     buildVisualRows,
+    caretCell,
     findCursorRow,
     killToLineEnd,
     killToLineStart,
@@ -300,5 +301,24 @@ describe("findCursorRow", () => {
     test("cursor beyond last row returns last row", () => {
         const rows = buildVisualRows("hello", 10);
         expect(findCursorRow(rows, 100)).toBe(0);
+    });
+});
+
+describe("caretCell", () => {
+    test("the column is the text before the cursor on its visual row", () => {
+        expect(caretCell("", 0, 20)).toEqual({ x: 0, y: 0 });
+        expect(caretCell("hello", 5, 20)).toEqual({ x: 5, y: 0 });
+        expect(caretCell("ab\ncd", 4, 20)).toEqual({ x: 1, y: 1 });
+        expect(caretCell("abcdefghij", 7, 4)).toEqual({ x: 3, y: 1 });
+    });
+
+    test("wide characters count their cells", () => {
+        expect(caretCell("日本x", 2, 20)).toEqual({ x: 4, y: 0 });
+    });
+
+    test("a long draft counts from its first shown row, under the ↑ line", () => {
+        const value = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+        const cursor = value.indexOf("line 20") + 2;
+        expect(caretCell(value, cursor, 40)).toEqual({ x: 2, y: 6 });
     });
 });

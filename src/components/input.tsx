@@ -1,4 +1,13 @@
-import { Box, Text, useInput, useStdin, useWindowSize, type Key } from "ink";
+import {
+    Box,
+    Text,
+    useCursor,
+    useInput,
+    useStdin,
+    useWindowSize,
+    type DOMElement,
+    type Key,
+} from "ink";
 import {
     forwardRef,
     useEffect,
@@ -18,7 +27,9 @@ import { theme } from "../ui/theme.ts";
 import { ultrathinkSpans } from "../pipeline/ultrathink.ts";
 import { letterStyle, rowSegments } from "./ultrathinkText.tsx";
 import { ttyStdin } from "../ui/tty.ts";
-import { onMainScreen } from "../ui/screen.ts";
+import { isFullscreen, onFrame, onMainScreen } from "../ui/screen.ts";
+import { sameCell, screenPosition, type Cell } from "../ui/layout.ts";
+import { cellWidth } from "../ui/textWidth.ts";
 import { Panel, PANEL_CHROME_COLS } from "./panel.tsx";
 import { useVoiceAlways, type AlwaysStatus } from "./voiceAlways.ts";
 import { useVoiceHold, type VoiceStatus } from "./voiceHold.ts";
@@ -852,7 +863,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     // Only the hero (which sets a width) keeps a row between the input and what
     // follows; in the chat the status bar sits right under the panel's half row.
     const gapBelow = width !== undefined ? 1 : 0;
+
+    // The caret is the terminal's own cursor, so the terminal's cursor effects
+    // (a shader trail, a blink, its shape) apply. Where it goes comes from the
+    // last frame's layout; a frame that moves the draft draws it again here.
+    const { setCursorPosition } = useCursor();
+    const draftRef = useRef<DOMElement>(null);
+    const [, relayout] = useState(0);
+    const origin = screenPosition(draftRef.current);
+    const originRef = useRef<Cell | null>(origin);
+    originRef.current = origin;
+    useEffect(
+        () =>
+            onFrame(() => {
+                if (sameCell(screenPosition(draftRef.current), originRef.current)) return;
+                setImmediate(() => relayout((n) => n + 1));
+            }),
+        [],
+    );
+    const realCaret = isFullscreen();
+
     if (search) {
+        setCursorPosition(undefined);
         const matches = searchHistory(history ?? [], search.query);
         return (
             <Panel bar={theme.highlight} marginBottom={gapBelow}>
@@ -885,6 +917,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         voiceAlways.status.kind === "waiting"
             ? `say "${voiceAlways.status.phrase}" to talk`
             : undefined;
+    const draftShown = ghostText === null && !(value === "" && voicePlaceholder !== undefined);
+    const caret = disabled ? null : draftShown ? caretCell(value, cursor, inner) : { x: 0, y: 0 };
+    setCursorPosition(
+        realCaret && caret !== null && origin !== null
+            ? { x: origin.x + caret.x, y: origin.y + caret.y }
+            : undefined,
+    );
+    const block = !realCaret;
 
     return (
         <Panel bar={accent} marginBottom={gapBelow}>
@@ -893,17 +933,20 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                     {header}
                 </Box>
             )}
-            {ghostText !== null
-                ? renderGhost(ghostText)
-                : value === "" && voicePlaceholder !== undefined
-                  ? renderPlaceholder(voicePlaceholder)
-                  : renderWithCursor(
-                        value,
-                        cursor,
-                        disabled,
-                        inner,
-                        bang ? theme.warning : undefined,
-                    )}
+            <Box ref={draftRef} flexDirection="column">
+                {ghostText !== null
+                    ? renderGhost(ghostText, block)
+                    : value === "" && voicePlaceholder !== undefined
+                      ? renderPlaceholder(voicePlaceholder, block)
+                      : renderWithCursor(
+                            value,
+                            cursor,
+                            disabled,
+                            inner,
+                            block,
+                            bang ? theme.warning : undefined,
+                        )}
+            </Box>
             {voiceHold.status.kind === "idle"
                 ? renderAlwaysStatus(voiceAlways.status, answerAloud === true, alwaysAloud === true)
                 : renderVoiceStatus(voiceHold.status)}
@@ -1025,16 +1068,18 @@ const renderAlwaysStatus = (status: AlwaysStatus, answerAloud: boolean, alwaysAl
 
 // Cursor block first, ghost text dimmed after it: the buffer really is empty,
 // and dim-after-cursor is what separates a prediction from typed input.
-const renderGhost = (text: string) => (
+// `block` draws the cursor as an inverted cell, for when the terminal's own
+// cursor is not placed on it.
+const renderGhost = (text: string, block: boolean) => (
     <Text wrap="truncate">
-        <Text inverse> </Text>
+        <Text inverse={block}> </Text>
         <Text dimColor>{`${text}  ·  tab`}</Text>
     </Text>
 );
 
-const renderPlaceholder = (text: string) => (
+const renderPlaceholder = (text: string, block: boolean) => (
     <Text wrap="truncate">
-        <Text inverse> </Text>
+        <Text inverse={block}> </Text>
         <Text dimColor>{text}</Text>
     </Text>
 );
@@ -1137,11 +1182,33 @@ export const moveVertical = (
 // leave Ink's erase a row short.
 export const innerWidth = (columns: number): number => Math.max(8, columns - PANEL_CHROME_COLS - 1);
 
+// The rows drawn, at most MAX_VISIBLE_ROWS of them around the cursor's.
+const visibleWindow = (count: number, focusRow: number): { start: number; end: number } => {
+    if (count <= MAX_VISIBLE_ROWS) return { start: 0, end: count };
+    const half = Math.floor(MAX_VISIBLE_ROWS / 2);
+    const end = Math.min(count, Math.max(0, focusRow - half) + MAX_VISIBLE_ROWS);
+    return { start: Math.max(0, end - MAX_VISIBLE_ROWS), end };
+};
+
+// The cursor's cell within the drawn draft: its row below the first one shown
+// (and the "↑ N more rows" line, when there is one), its column in cells.
+export const caretCell = (value: string, cursor: number, width: number): Cell => {
+    const rows = buildVisualRows(value, width);
+    const focusRow = findCursorRow(rows, cursor);
+    const { start } = visibleWindow(rows.length, focusRow);
+    const row = rows[focusRow]!;
+    return {
+        x: cellWidth(row.text.slice(0, cursor - row.startInValue)),
+        y: focusRow - start + (start > 0 ? 1 : 0),
+    };
+};
+
 const renderWithCursor = (
     value: string,
     cursor: number,
     disabled: boolean,
     width: number,
+    block: boolean,
     color?: string,
 ) => {
     if (disabled) {
@@ -1152,14 +1219,7 @@ const renderWithCursor = (
     const focusRow = findCursorRow(rows, cursor);
     const spans = ultrathinkSpans(value);
 
-    let start = 0;
-    let end = rows.length;
-    if (rows.length > MAX_VISIBLE_ROWS) {
-        const half = Math.floor(MAX_VISIBLE_ROWS / 2);
-        start = Math.max(0, focusRow - half);
-        end = Math.min(rows.length, start + MAX_VISIBLE_ROWS);
-        start = Math.max(0, end - MAX_VISIBLE_ROWS);
-    }
+    const { start, end } = visibleWindow(rows.length, focusRow);
     const above = start;
     const below = rows.length - end;
     const visible = rows.slice(start, end);
@@ -1173,7 +1233,8 @@ const renderWithCursor = (
             )}
             {visible.map((row, idx) => {
                 const absoluteIdx = start + idx;
-                const cursorOffset = absoluteIdx === focusRow ? cursor - row.startInValue : null;
+                const cursorOffset =
+                    block && absoluteIdx === focusRow ? cursor - row.startInValue : null;
                 return renderRow(row, cursorOffset, absoluteIdx, color, spans);
             })}
             {below > 0 && (

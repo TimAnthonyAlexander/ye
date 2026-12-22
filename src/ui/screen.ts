@@ -38,6 +38,8 @@ export const setScreenBackground = (hex: string): void => {
     background = `\x1b]11;${hex}\x07`;
 };
 
+export const isFullscreen = (): boolean => active;
+
 export const enterFullscreen = (): void => {
     if (active || !process.stdout.isTTY) return;
     writeOut(ENTER + background);
@@ -92,26 +94,62 @@ export const restoreOnCrash = (): void => {
 // skips writing a frame identical to the last one, so after the screen has been
 // blanked under it the only way back is to write this one again.
 let lastFrame = "";
-const ERASE_PREFIX = /^(?:\x1b\[(?:2K|1A|G|2J|3J|H))*/;
+// With the input's caret shown as the terminal's own cursor (useCursor), Ink
+// hides it and walks back to the frame's bottom before a frame, and after it
+// moves up to the caret and shows it again. Both are cursor moves, not frame.
+const ERASE_PREFIX = /^(?:\x1b\[(?:2K|\d*A|\d*B|\d*G|2J|3J|H|\?25l))*/;
+const CURSOR_SUFFIX = /(?:\x1b\[\d+A)?\x1b\[\d+G\x1b\[\?25h$/;
 const CONTROL_SEQUENCE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const SHOW_CURSOR = "\x1b[?25h";
+const HIDE_CURSOR = "\x1b[?25l";
+
+// The moves that put the cursor on the caret from the frame's bottom row, as
+// Ink last wrote them, or "" while the cursor is hidden.
+let caretMove = "";
+
+const trackCursor = (chunk: string): void => {
+    const shown = chunk.lastIndexOf(SHOW_CURSOR);
+    const hidden = chunk.lastIndexOf(HIDE_CURSOR);
+    if (shown > hidden) caretMove = CURSOR_SUFFIX.exec(chunk)?.[0] ?? caretMove;
+    else if (hidden >= 0) caretMove = "";
+};
 
 // The frame in a write, or null for a write that is no frame: Ink also writes
-// bare control sequences (cli-cursor's hide), which drawn alone show nothing.
+// bare control sequences (the cursor's hide, show and moves), which drawn alone
+// show nothing.
 export const frameOf = (chunk: string): string | null => {
-    const frame = chunk.replace(ERASE_PREFIX, "");
+    const frame = chunk.replace(ERASE_PREFIX, "").replace(CURSOR_SUFFIX, "");
     return frame.replace(CONTROL_SEQUENCE, "").length > 0 ? frame : null;
 };
+
+const frameListeners = new Set<() => void>();
+
+// Called after each frame is written, when Ink's layout matches the screen.
+export const onFrame = (listener: () => void): (() => void) => {
+    frameListeners.add(listener);
+    return () => {
+        frameListeners.delete(listener);
+    };
+};
+
+// A sequence that moves the cursor, hidden while it moves when it is shown:
+// a terminal's cursor trail would otherwise draw every move.
+const whileHidden = (sequence: string): string =>
+    sequence.length === 0 || caretMove === "" ? sequence : HIDE_CURSOR + sequence + SHOW_CURSOR;
 
 // What Ink is given as stdout: process.stdout, with every frame recorded and
 // the selection painted again over it, since a frame overwrites every row.
 export const inkStdout = (): NodeJS.WriteStream => {
     const out = process.stdout;
     const write = (chunk: string, callback?: (error?: Error | null) => void): boolean => {
+        trackCursor(chunk);
         const frame = frameOf(chunk);
         if (frame === null) return out.write(chunk, callback);
         lastFrame = frame;
         painted = [];
-        return out.write(chunk + repaint(), callback);
+        const written = out.write(chunk + whileHidden(repaint()), callback);
+        for (const listener of frameListeners) listener();
+        return written;
     };
     return new Proxy(out, {
         get(target, prop) {
@@ -129,7 +167,8 @@ export const redrawScreen = (): void => {
     if (!active) return;
     selection = null;
     painted = [];
-    writeOut(`\x1b[2J\x1b[H${lastFrame}`);
+    // Ink keeps placing the cursor relative to where it left it, on the caret.
+    writeOut(`${caretMove === "" ? "" : HIDE_CURSOR}\x1b[2J\x1b[H${lastFrame}${caretMove}`);
 };
 
 // Runs `fn` on the normal screen, for a child that takes over the terminal
@@ -182,7 +221,7 @@ const select = (next: Range | null): void => {
     const restore = restoreRows(frameLines(), painted);
     painted = [];
     selection = next;
-    const sequence = withSavedCursor(restore) + repaint();
+    const sequence = whileHidden(withSavedCursor(restore) + repaint());
     if (active && sequence.length > 0) process.stdout.write(sequence);
 };
 

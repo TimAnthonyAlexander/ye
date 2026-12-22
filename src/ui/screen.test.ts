@@ -15,6 +15,14 @@ describe("frameOf", () => {
     test("styling inside a frame is kept", () => {
         expect(frameOf("\x1b[1mbold\x1b[22m\n")).toBe("\x1b[1mbold\x1b[22m\n");
     });
+
+    test("the cursor's walk to the bottom and back to the caret is no part of the frame", () => {
+        const back = "\x1b[?25l\x1b[3B\x1b[1G";
+        const erase = "\x1b[2K\x1b[1A\x1b[2K\x1b[G";
+        const toCaret = "\x1b[4A\x1b[7G\x1b[?25h";
+        expect(frameOf(`${back}${erase}a\nb\n${toCaret}`)).toBe("a\nb\n");
+        expect(frameOf(`\x1b[?25l\x1b[3B\x1b[1G${toCaret}`)).toBeNull();
+    });
 });
 
 describe("consumeMouse", () => {
