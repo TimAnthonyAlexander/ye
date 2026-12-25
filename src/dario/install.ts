@@ -172,9 +172,13 @@ export interface SpawnedProxy {
     readonly error?: string;
 }
 
-export type DetachedSpawn = (argv: readonly string[]) => void;
+// `env` is added to Ye's own environment.
+export type DetachedSpawn = (
+    argv: readonly string[],
+    env: Readonly<Record<string, string>>,
+) => void;
 
-const defaultDetachedSpawn: DetachedSpawn = (argv) => {
+export const spawnDetached: DetachedSpawn = (argv, env) => {
     const [command, ...args] = argv;
     if (command === undefined) return;
     // Detached and unref'd on purpose: the proxy is a daemon the user also
@@ -182,6 +186,7 @@ const defaultDetachedSpawn: DetachedSpawn = (argv) => {
     // than dying with it.
     const proc = Bun.spawn({
         cmd: [command, ...args],
+        env: { ...process.env, ...env },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
@@ -197,13 +202,21 @@ export const proxyArgs = (claudeAuth: boolean): readonly string[] =>
     claudeAuth ? ["proxy"] : ["proxy", "--no-claude-auth"];
 
 export const startDarioProxy = (
-    opts: { which?: Which; spawn?: DetachedSpawn; claudeAuth?: boolean } = {},
+    opts: {
+        which?: Which;
+        spawn?: DetachedSpawn;
+        claudeAuth?: boolean;
+        env?: Readonly<Record<string, string>>;
+    } = {},
 ): SpawnedProxy => {
     const which = opts.which ?? defaultWhich;
     const path = which(DARIO_BINARY);
     if (path === null) return { ok: false, error: `\`${DARIO_BINARY}\` is not on PATH` };
     try {
-        (opts.spawn ?? defaultDetachedSpawn)([path, ...proxyArgs(opts.claudeAuth !== false)]);
+        (opts.spawn ?? spawnDetached)(
+            [path, ...proxyArgs(opts.claudeAuth !== false)],
+            opts.env ?? {},
+        );
         return { ok: true };
     } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };

@@ -28,12 +28,15 @@ const fakeDeps = (
         serviceFails?: boolean;
         // The spawned dario quits on a port something else took.
         spawnedQuits?: boolean;
+        adminToken?: string;
     } = {},
 ) => {
     const alive = new Set(Object.keys(procs).map(Number));
     const stopped: number[] = [];
     const spawned: string[][] = [];
     const services: string[] = [];
+    const envs: Readonly<Record<string, string>>[] = [];
+    const primed: string[] = [];
     const installed = opts.installed ?? "6.32.2";
     let current: string | null = opts.running === undefined ? "6.30.5" : opts.running;
     const deps: RestartDeps = {
@@ -62,8 +65,14 @@ const fakeDeps = (
         probe: async (): Promise<ProbeResult> =>
             current === null ? { status: "unreachable" } : { status: "running", version: current },
         installedVersion: async () => installed,
-        spawn: (argv) => {
+        adminToken: () => opts.adminToken ?? null,
+        prime: async (_baseUrl, token) => {
+            primed.push(token);
+            return "New chats use work first.";
+        },
+        spawn: (argv, env) => {
             spawned.push([...argv]);
+            envs.push(env);
             if (!opts.spawnedQuits) current = installed;
         },
         which: () => "/usr/local/bin/dario",
@@ -75,6 +84,8 @@ const fakeDeps = (
         stopped,
         spawned,
         services,
+        envs,
+        primed,
         // A supervisor bringing the old one back right after the stop.
         bringBack: (version: string) => {
             current = version;
@@ -130,6 +141,22 @@ describe("restartDarioProxy", () => {
         });
         expect(f.stopped).toEqual([43640]);
         expect(f.spawned).toEqual([["/usr/local/bin/dario", "proxy", "--pool-fallback"]]);
+        expect(f.envs).toEqual([{}]);
+        expect(f.primed).toEqual([]);
+    });
+
+    test("with several accounts it starts in admin mode and reads each one", async () => {
+        const f = fakeDeps(
+            { 7: { command: "dario proxy", port: 3456 } },
+            { adminToken: "tok", installed: "6.30.5" },
+        );
+        const result = await restartDarioProxy("http://localhost:3456", f.deps);
+        expect(f.envs).toEqual([{ DARIO_ADMIN: "1", DARIO_ADMIN_TOKEN: "tok" }]);
+        expect(f.primed).toEqual(["tok"]);
+        expect(result).toEqual({
+            ok: true,
+            note: "dario 6.30.5 restarted (`dario proxy`).\nNew chats use work first.",
+        });
     });
 
     test("stops the Node wrapper too when dario relaunched itself under Bun", async () => {

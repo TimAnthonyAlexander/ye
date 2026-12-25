@@ -19,6 +19,7 @@ import {
     type SpawnedProxy,
     startDarioProxy,
 } from "./install.ts";
+import { adminEnv, adminTokenFor, primeAccounts } from "./prime.ts";
 import {
     isOlderThan,
     MIN_DARIO_VERSION,
@@ -54,7 +55,9 @@ export interface DarioRuntime {
     upgradePlan(): UpgradePlan | null;
     upgrade(plan: UpgradePlan, onProgress: (line: string) => void): Promise<UpgradeResult>;
     probe(baseUrl: string): Promise<ProbeResult>;
-    startProxy(claudeAuth: boolean): SpawnedProxy;
+    adminToken(): string | null;
+    startProxy(claudeAuth: boolean, adminToken: string | null): SpawnedProxy;
+    prime(baseUrl: string, adminToken: string): Promise<string | null>;
     login(): { ok: boolean; error?: string };
     addChatGpt(): { ok: boolean; error?: string };
     hasClaudeLogin(): boolean;
@@ -71,7 +74,9 @@ export const defaultRuntime: DarioRuntime = {
     upgradePlan: () => upgradePlan(),
     upgrade: (plan, onProgress) => upgradeDario(plan, { onProgress }),
     probe: (baseUrl) => probeDario(baseUrl),
-    startProxy: (claudeAuth) => startDarioProxy({ claudeAuth }),
+    adminToken: () => adminTokenFor(),
+    startProxy: (claudeAuth, token) => startDarioProxy({ claudeAuth, env: adminEnv(token) }),
+    prime: (baseUrl, token) => primeAccounts(baseUrl, token),
     login: () => loginDario(),
     addChatGpt: () => addChatGptAccount(),
     hasClaudeLogin: () => hasClaudeLogin(),
@@ -204,13 +209,19 @@ const offerStart = async (
     });
     if (choice !== "start") return { status: "unreachable" };
 
-    const spawned = rt.startProxy(claudeAuth);
+    const token = claudeAuth ? rt.adminToken() : null;
+    const spawned = rt.startProxy(claudeAuth, token);
     if (!spawned.ok) {
         surface.addSystemMessage(`Could not start the dario proxy: ${spawned.error}`);
         return { status: "unreachable" };
     }
     surface.addSystemMessage("Starting the dario proxy…");
-    return waitForProxy(baseUrl, rt);
+    const probe = await waitForProxy(baseUrl, rt);
+    if (token !== null && probe.status === "running") {
+        const primed = await rt.prime(baseUrl, token);
+        if (primed !== null) surface.addSystemMessage(primed);
+    }
+    return probe;
 };
 
 const offerLogin = async (

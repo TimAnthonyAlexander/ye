@@ -51,7 +51,7 @@ export const parseClaudeAccounts = (body: unknown): readonly ClaudeAccount[] | n
     return out;
 };
 
-const headers = (apiKey: string | undefined): Record<string, string> =>
+export const accountHeaders = (apiKey: string | undefined): Record<string, string> =>
     apiKey ? { "x-api-key": apiKey } : {};
 
 // GET /accounts: the running proxy's own view of each Claude account, what
@@ -63,7 +63,7 @@ export const fetchClaudeAccounts = async (
     const f = opts.fetch ?? ((url, init) => fetch(url, init));
     try {
         const res = await f(`${baseUrl}/accounts`, {
-            headers: headers(opts.apiKey),
+            headers: accountHeaders(opts.apiKey),
             signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
         });
         if (!res.ok) return null;
@@ -104,10 +104,16 @@ export type TestResult =
 
 // One tiny request through the proxy, to whichever account dario picks. dario
 // cannot be told which account to use without its admin mode, so this proves
-// that at least one answers, not that each does.
+// that at least one answers, not that each does. `pin` names the account, for a
+// proxy running in admin mode with that token.
 export const testClaude = async (
     baseUrl: string,
-    opts: { fetch?: Fetcher; apiKey?: string; now?: () => number } = {},
+    opts: {
+        fetch?: Fetcher;
+        apiKey?: string;
+        now?: () => number;
+        pin?: { readonly alias: string; readonly token: string };
+    } = {},
 ): Promise<TestResult> => {
     const f = opts.fetch ?? ((url, init) => fetch(url, init));
     const now = opts.now ?? (() => performance.now());
@@ -121,6 +127,12 @@ export const testClaude = async (
                 "anthropic-version": "2023-06-01",
                 "x-dario-consumer": "ye",
                 "x-api-key": opts.apiKey ?? "dario",
+                ...(opts.pin
+                    ? {
+                          "x-dario-account": opts.pin.alias,
+                          "x-dario-admin-token": opts.pin.token,
+                      }
+                    : {}),
             },
             body: JSON.stringify({
                 model: TEST_MODEL,

@@ -44,6 +44,7 @@ interface RuntimeSpec {
     readonly upgrade?: UpgradeResult;
     readonly claudeLogin?: boolean;
     readonly localChatGpt?: boolean;
+    readonly adminToken?: string;
     readonly seats?: readonly (readonly ChatGptSeat[] | null)[];
 }
 
@@ -84,6 +85,11 @@ const runtimeOf = (spec: RuntimeSpec): RecordedRuntime => {
             probe: async () => {
                 log.push("probe");
                 return next(probes);
+            },
+            adminToken: () => spec.adminToken ?? null,
+            prime: async (_baseUrl, token) => {
+                log.push(`prime ${token}`);
+                return "New chats use work first.";
             },
             startProxy: (claudeAuth) => {
                 log.push(claudeAuth ? "startProxy" : "startProxy --no-claude-auth");
@@ -158,6 +164,17 @@ describe("ensureDarioReady", () => {
         const result = await ensureDarioReady(surface, rt, BASE);
         expect(result).toEqual({ ok: true, note: "dario proxy reachable." });
         expect(log).toEqual(["install", "probe", "startProxy", "probe", "login", "probe"]);
+    });
+
+    test("a start with several accounts reads them once the proxy serves", async () => {
+        const { surface, messages } = surfaceOf(["start"]);
+        const { rt, log } = runtimeOf({
+            adminToken: "tok",
+            probes: [{ status: "unreachable" }, { status: "running" }],
+        });
+        await ensureDarioReady(surface, rt, BASE);
+        expect(log).toEqual(["probe", "startProxy", "probe", "prime tok"]);
+        expect(messages).toContain("New chats use work first.");
     });
 
     test("declining the start still switches, with a hint", async () => {

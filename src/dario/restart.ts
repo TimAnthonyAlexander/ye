@@ -5,10 +5,12 @@ import {
     defaultWhich,
     probeDario,
     proxyArgs,
+    spawnDetached,
     type DetachedSpawn,
     type ProbeResult,
     type Which,
 } from "./install.ts";
+import { adminEnv, adminTokenFor, primeAccounts } from "./prime.ts";
 import { readDarioVersion } from "./upgrade.ts";
 
 export interface Service {
@@ -34,6 +36,8 @@ export interface RestartDeps {
     spawn: DetachedSpawn;
     which: Which;
     claudeLogin(): boolean;
+    adminToken(): string | null;
+    prime(baseUrl: string, token: string): Promise<string | null>;
     sleep(ms: number): Promise<void>;
 }
 
@@ -44,19 +48,6 @@ const run = (cmd: readonly string[]): string => {
     } catch {
         return "";
     }
-};
-
-const defaultSpawn: DetachedSpawn = (argv) => {
-    const [command, ...args] = argv;
-    if (command === undefined) return;
-    // Detached: the proxy has to outlive Ye.
-    Bun.spawn({
-        cmd: [command, ...args],
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-        detached: true,
-    }).unref();
 };
 
 const pidsOf = (lines: string): number[] =>
@@ -141,9 +132,11 @@ export const defaultRestartDeps: RestartDeps = {
     },
     probe: (baseUrl) => probeDario(baseUrl),
     installedVersion: () => readDarioVersion(),
-    spawn: defaultSpawn,
+    spawn: spawnDetached,
     which: defaultWhich,
     claudeLogin: () => hasClaudeLogin(),
+    adminToken: () => adminTokenFor(),
+    prime: (baseUrl, token) => primeAccounts(baseUrl, token),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
@@ -283,7 +276,8 @@ export const restartDarioProxy = async (
     }
 
     const startArgs = args ?? proxyArgs(deps.claudeLogin());
-    deps.spawn([binary, ...startArgs]);
+    const token = deps.adminToken();
+    deps.spawn([binary, ...startArgs], adminEnv(token));
     const answered = await waitForAnswer(baseUrl, deps, installed);
     if (!answered.ok) {
         return {
@@ -295,11 +289,10 @@ export const restartDarioProxy = async (
     }
     const version = answered.version !== undefined ? ` ${answered.version}` : "";
     const how = `\`dario ${startArgs.join(" ")}\``;
+    const done = stopping.length > 0 ? "restarted" : "started";
+    const primed = token === null ? null : await deps.prime(baseUrl, token);
     return {
         ok: true,
-        note:
-            stopping.length > 0
-                ? `dario${version} restarted (${how}).`
-                : `dario${version} started (${how}).`,
+        note: `dario${version} ${done} (${how}).${primed === null ? "" : `\n${primed}`}`,
     };
 };
