@@ -77,6 +77,26 @@ describe("auto-memory", () => {
         expect(without[1]?.role).toBe("user");
     });
 
+    test("lists every memory, loaded or not; the small prompt gets only the loaded ones", async () => {
+        const { systemPromptOverride: _, parentSessionId: __, ...main } = subagentState(false);
+        const state: SessionState = {
+            ...main,
+            memoryIndex: [
+                { path: "/m/a.md", title: "A", hook: "hook a" },
+                { path: "/m/b.md", title: "B", hook: "never run the hook" },
+            ],
+            selectedMemory: [{ path: "/m/a.md", title: "A", content: "remember a" }],
+        };
+        const full = await assemble({ state, model: "m", providerId: "x" });
+        expect(full[1]?.content).toContain(
+            "In /m:\n- A (a.md): hook a\n- B (b.md): never run the hook",
+        );
+        expect(full[1]?.content).toContain("remember a");
+        const small = await assemble({ state, model: "qwen", providerId: "llama" });
+        expect(small[1]?.content).toContain("remember a");
+        expect(small[1]?.content).not.toContain("never run the hook");
+    });
+
     test("a fork's list of system blocks is sent as that many blocks", async () => {
         const messages = await assemble({
             state: { ...subagentState(false), systemPromptOverride: ["main", "memory"] },

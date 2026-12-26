@@ -9,7 +9,7 @@ import { addNote } from "./notes.ts";
 import { newShapingFlags, newTurnState, type SessionState } from "./state.ts";
 import { runTurn } from "./turn.ts";
 import { steerNote } from "./steerNote.ts";
-import { systemNote } from "./systemNote.ts";
+import { stripNotes, systemNote } from "./systemNote.ts";
 import { ULTRATHINK_NOTE } from "./ultrathink.ts";
 
 const FINAL_TURN_NOTE = systemNote(
@@ -178,6 +178,15 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             await addNote(input.state, input.session, FINAL_TURN_NOTE);
         }
 
+        // A wakeup starts a chain with a note as its prompt: nothing typed.
+        const userText = [
+            ...(turnIndex === 0 ? [input.userPrompt] : []),
+            ...steers.map((s) => s.text),
+        ]
+            .map(stripNotes)
+            .filter((text) => text.length > 0)
+            .join("\n\n");
+
         const turn = runTurn({
             provider: input.provider,
             config: input.config,
@@ -187,6 +196,7 @@ export async function* queryLoop(input: QueryLoopInput): AsyncGenerator<Event> {
             turnIndex,
             maxTurns,
             signal,
+            ...(userText.length > 0 ? { userText } : {}),
         });
 
         // A turn that read a message the user sent answers that message, not

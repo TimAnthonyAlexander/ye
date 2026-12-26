@@ -49,7 +49,7 @@ import { runManualCompact } from "../pipeline/shapers/manualCompact.ts";
 import { idleCompactDelayMs, runIdleCompact } from "../pipeline/shapers/idleCompact.ts";
 import { cancelScheduledWakeup } from "../pipeline/scheduledWakeup.ts";
 import { restoreSeenFiles } from "../pipeline/seenFiles.ts";
-import { loadPickedMemory } from "../storage/memoryPick.ts";
+import { restoreAutoMemory } from "../pipeline/autoMemory.ts";
 import { hasUltrathink } from "../pipeline/ultrathink.ts";
 import { GOAL_CLEARED_EVENT, GOAL_SET_EVENT, goalStatusText, newGoal } from "../pipeline/goal.ts";
 import {
@@ -1166,11 +1166,7 @@ export const App = ({
         state.history = [...(replayed.history as Message[])];
         state.sessionRules = restoredSessionRules(cfgRef.current, replayed.sessionRules);
         await restoreSeenFiles(state, replayed.seenFiles);
-        // The resumed session keeps its own memory pick, and with it the system
-        // prompt its cache was written with; one that never recorded a pick
-        // picks again on its next prompt.
-        state.selectedMemory =
-            replayed.memory === null ? null : await loadPickedMemory(replayed.memory);
+        await restoreAutoMemory(state, replayed.memory);
         state.lastGitStatusHash = undefined;
         // The goal comes back with its timer and check count reset.
         state.goal = replayed.goal === null ? undefined : newGoal(replayed.goal);

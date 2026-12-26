@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Config } from "../config/index.ts";
-import * as memoryIndex from "../memory/memoryIndex.ts";
 import { ensureSelectedMemory } from "../memory/select.ts";
 import { runSummarizeAndReplace } from "../pipeline/shapers/summarize.ts";
 import type { SessionState } from "../pipeline/state.ts";
@@ -68,7 +67,6 @@ const makeState = (): SessionState =>
 
 let usageCalls: UsageArgs[] = [];
 let restoreUsage: () => void = () => {};
-let restoreIndex: () => void = () => {};
 
 beforeEach(() => {
     usageCalls = [];
@@ -76,15 +74,10 @@ beforeEach(() => {
         usageCalls.push(rec);
     });
     restoreUsage = () => usageSpy.mockRestore();
-    const indexSpy = spyOn(memoryIndex, "parseMemoryIndex").mockResolvedValue([
-        { path: "/tmp/ye-test-memory.md", title: "Notes", hook: "when testing" },
-    ]);
-    restoreIndex = () => indexSpy.mockRestore();
 });
 
 afterEach(() => {
     restoreUsage();
-    restoreIndex();
 });
 
 describe("internal call routing", () => {
@@ -116,6 +109,7 @@ describe("internal call routing", () => {
             projectId: "p",
             sessionId: "s",
             query: "how do shapers work",
+            indices: [{ path: "/tmp/ye-test-memory.md", title: "Notes", hook: "when testing" }],
             provider,
             config: makeConfig(),
         });

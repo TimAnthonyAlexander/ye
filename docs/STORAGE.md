@@ -96,7 +96,7 @@ Global `~/.ye/MEMORY.md` is an *index*, not memory itself: one-line entries poin
 
 Per-project memory mirrors this under `~/.ye/projects/<hash>/memory/` with its own `MEMORY.md` (or starts as a flat folder; the index is added when the per-project memory grows).
 
-Auto-memory retrieval (Phase 2) is an LLM-based scan of memory-file headers, top-N relevant (≤ 5). **No embeddings. No vector DB.** Files are inspectable, editable, version-controllable.
+Every title and hook is listed in the system prompt. On top of that, a small model scans those lines for each message the user sends and loads the relevant files (≤ 5): the first message's into the system prompt, later ones into the conversation. **No embeddings. No vector DB.** Files are inspectable, editable, version-controllable.
 
 ## Session JSONL transcript
 
@@ -172,6 +172,7 @@ src/memory/
 ├── notesFile.ts        # the CLAUDE.md/YE.md/AGENTS.md resolver — THE centralizer; nested-notes lookup for Read
 ├── hierarchy.ts        # 4-level concat (Phase 2)
 ├── memoryIndex.ts      # MEMORY.md parsing (Phase 2)
+├── render.ts           # the memory list and loaded files as the model sees them
 └── select.ts           # auto-memory LLM-based selection (Phase 2)
 ```
 

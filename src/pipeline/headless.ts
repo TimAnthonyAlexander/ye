@@ -26,8 +26,8 @@ import { shutdownBrowser } from "../browser/index.ts";
 import { shutdownMcp } from "../mcp/index.ts";
 import { buildSkillToolDescription, loadSkillRegistry } from "../skills/index.ts";
 import { setSkillRegistry } from "../tools/skill/index.ts";
-import { loadPickedMemory } from "../storage/memoryPick.ts";
 import { holdAwake, stopKeepAwake } from "../ui/keepAwake.ts";
+import { restoreAutoMemory } from "./autoMemory.ts";
 import {
     anyBackgroundPending,
     waitForAnyBackgroundCompletion,
@@ -169,9 +169,7 @@ export const runHeadless = async (
 
     if (replayed !== null) {
         await restoreSeenFiles(state, replayed.seenFiles);
-        if (replayed.memory !== null) {
-            state.selectedMemory = await loadPickedMemory(replayed.memory);
-        }
+        await restoreAutoMemory(state, replayed.memory);
     }
 
     const signal = new AbortController().signal;

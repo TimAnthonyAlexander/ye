@@ -79,10 +79,11 @@ export const SaveMemoryTool: Tool<SaveMemoryArgs, SaveMemoryResult> = {
     description:
         "Save a memory to the current project's memory store. Writes a new markdown file " +
         "under the project's memory directory and appends an index entry to MEMORY.md, so " +
-        "the memory becomes available for auto-selection in future sessions on this project. " +
+        "every future session on this project sees its title and hook. " +
         "Use this for facts, preferences, or feedback that should outlive the current session. " +
-        "Args: `title` (short label, becomes the filename), `hook` (one-line summary used to " +
-        "decide relevance later), `content` (the memory body in markdown), `global` (optional: " +
+        "When a saved memory already covers it, Edit that file instead of saving another. " +
+        "Args: `title` (short label, becomes the filename), `hook` (one line that is always in " +
+        "view: state the rule itself), `content` (the memory body in markdown), `global` (optional: " +
         "true saves it for every project instead, in ~/.ye/memory. Leave it out unless the " +
         "user asks for the memory to apply globally or across all projects).",
     annotations: { readOnlyHint: false },

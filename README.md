@@ -219,7 +219,7 @@ dario is independent, unofficial and third-party — not an Anthropic product, a
 Everything Ye writes lives under `~/.ye/`:
 
 - **Notes hierarchy** — managed (`/etc/ye/CLAUDE.md`) → user (`~/.ye/CLAUDE.md`) → project (first of `CLAUDE.md`, `YE.md`, `AGENTS.md`) → local (`YE.local.md`, gitignored). Concatenated into context in order.
-- **Auto-memory** — LLM-based selection of relevant memory files at turn start. No embeddings, no vector DB. Plain Markdown, version-controllable.
+- **Auto-memory** — Ye always sees a one-line summary of everything you told it to remember, and loads the full notes that fit each message. No embeddings, no vector DB. Plain Markdown, version-controllable.
 - **Sessions** — append-only JSONL per session under `~/.ye/projects/<hash>/sessions/`. One event per line; replays are exact.
 - **Plans** — saved as `<word>-<word>.md` for memorability.
 - **Cross-session prompt history** — `~/.ye/history.jsonl`, scrollable with up-arrow.

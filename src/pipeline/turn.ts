@@ -1,9 +1,7 @@
 import type { Config } from "../config/index.ts";
-import { ensureSelectedMemory } from "../memory/index.ts";
 import { decide } from "../permissions/index.ts";
 import type { Message, Provider, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
 import type { SessionHandle } from "../storage/index.ts";
-import { memorySelectedEvent } from "../storage/memoryPick.ts";
 import { getTool, type ToolResult, type TurnState } from "../tools/index.ts";
 import { applyArgAliases } from "../tools/argAliases.ts";
 import { refreshMcp, waitForMcp } from "../mcp/manager.ts";
@@ -18,6 +16,7 @@ import {
 import { getBackgroundSubagentManager } from "../subagents/background.ts";
 import { getMonitorManager, monitorCompletionNotice } from "../monitors/index.ts";
 import { assemble } from "./assemble.ts";
+import { loadAutoMemory } from "./autoMemory.ts";
 import { chainTools } from "./chainTools.ts";
 import { type CollectedToolCall } from "./dispatch.ts";
 import { transcriptable, type Event, type StopReason } from "./events.ts";
@@ -69,6 +68,9 @@ export interface TurnDeps {
     readonly turnIndex: number;
     readonly maxTurns: number;
     readonly signal: AbortSignal;
+    // What the user typed since the last turn, for the memory pick. Absent on
+    // turns nothing new was typed for.
+    readonly userText?: string;
     // Injectable so budget tests can supply a spend figure without writing to
     // the real ~/.ye/usage.jsonl.
     readonly loadSpentUsd?: (sessionId: string) => Promise<number>;
@@ -181,21 +183,14 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         }
     }
 
-    // Auto-memory: populate once per session, gated on a non-empty user query.
-    if (state.selectedMemory === null) {
-        const lastUser = [...state.history].reverse().find((m) => m.role === "user");
-        const queryText = lastUser && typeof lastUser.content === "string" ? lastUser.content : "";
-        if (queryText.length > 0) {
-            state.selectedMemory = await ensureSelectedMemory({
-                projectId: state.projectId,
-                sessionId: state.sessionId,
-                query: queryText,
-                provider,
-                config,
-            });
-            await session.appendEvent(memorySelectedEvent(state.selectedMemory));
-        }
-    }
+    await loadAutoMemory({
+        state,
+        session,
+        provider,
+        config,
+        signal,
+        ...(deps.userText !== undefined ? { userText: deps.userText } : {}),
+    });
 
     // The plan was accepted during the previous turn. Say so before the model
     // call, not after it stalls: the ExitPlanMode tool result the model reads

@@ -432,12 +432,12 @@ Rules:
 
 ## SaveMemory
 
-Persists a memory note for this project. Writes a new markdown file under the project's memory directory and appends an index entry to \`MEMORY.md\` so the memory can be auto-selected into context in future sessions.
+Persists a memory note for this project. Writes a new markdown file under the project's memory directory and appends an index entry to \`MEMORY.md\`. Every future session sees the title and hook of every memory in its system prompt (the "Auto-memory" block); the body is loaded when a message calls for it.
 
 Schema:
 - \`title\` (string, required) — short label; becomes the filename via \`slugify(title).md\` and shows as the link text in \`MEMORY.md\`.
-- \`hook\` (string, required) — one-line summary used by the auto-memory selector to decide relevance. Be specific.
-- \`content\` (string, required) — the memory body in markdown. The auto-selection layer reads this file when the hook matches, so write what a future session would actually need.
+- \`hook\` (string, required) — one line that is always in view, so state the rule itself, not only its topic: "Frontend-only commits: always --no-verify", not "How to commit".
+- \`content\` (string, required) — the memory body in markdown: the details and reasons a future session would need beyond the hook.
 - \`global\` (boolean, optional) — \`true\` saves the memory for every project instead: the file goes to \`~/.ye/memory/\` and the entry to \`~/.ye/MEMORY.md\`. Leave it out unless the user asks for the memory to apply globally or across all projects; left out, the memory is saved for this project only. Never hand-write the global memory files: use this flag.
 
 Behavior:
@@ -446,13 +446,14 @@ Behavior:
 - SaveMemory is state-modifying: prompted in NORMAL, allowed in AUTO, blocked in PLAN.
 
 When to use:
+- First check the Auto-memory list. When a memory already covers it, do not save a second one: Edit that file, and its line in \`MEMORY.md\` if the hook changes. If the user is repeating a rule that is already saved, the rule was missed, not lost, so saving it again fixes nothing.
 - The user explicitly asks you to remember something.
 - You learn a non-obvious fact, preference, or piece of project context the user has signaled is durable (validated approach, recurring correction, external system pointer).
 - Skip for ephemeral session details, code that the repo already documents, or anything derivable from \`git log\` / file reads.
 
 ## ForgetMemory
 
-Deletes a memory this project saved: removes the markdown file and its \`MEMORY.md\` entry together, so it stops being offered to the auto-memory selector.
+Deletes a memory this project saved: removes the markdown file and its \`MEMORY.md\` entry together, so later sessions no longer see it. The list in this session's system prompt keeps its line until the session ends.
 
 Schema:
 - \`title\` (string, required) — the title the memory was saved under, or its filename as it appears in \`MEMORY.md\`. Both resolve to the same file.
@@ -466,7 +467,7 @@ Behavior:
 When to use:
 - A memory turned out to be wrong, or the thing it described has changed.
 - You saved something throwaway (a test note, a one-off) and it should not outlive the session.
-- To revise a memory: edit the file directly with Edit, and only use ForgetMemory when the title or hook itself is wrong, since the index line is written by SaveMemory.
+- To revise a memory, Edit its file, and its line in \`MEMORY.md\` when the hook changes. ForgetMemory is for one that should be gone.
 
 ## SessionSearch
 

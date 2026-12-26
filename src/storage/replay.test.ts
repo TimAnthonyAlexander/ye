@@ -23,29 +23,28 @@ const writeJsonl = async (events: ReadonlyArray<Record<string, unknown>>): Promi
 };
 
 describe("replaySessionFile", () => {
-    test("the memory pick comes back, read again; a session that never picked has none", async () => {
+    test("the memory list and pick come back, files read again; a session without a list has none", async () => {
         const kept = join(workDir, "kept.md");
+        const gone = join(workDir, "gone.md");
         await writeFile(kept, "remember this", "utf8");
+        const entries = [
+            { path: kept, title: "kept" },
+            { path: gone, title: "gone" },
+        ];
+        const index = entries.map((e) => ({ ...e, hook: `about ${e.title}` }));
         const path = await writeJsonl([
             { type: "user.message", content: "go" },
-            {
-                type: "memory.selected",
-                entries: [
-                    { path: kept, title: "kept" },
-                    { path: join(workDir, "gone.md"), title: "gone" },
-                ],
-            },
+            { type: "memory.selected", entries, index },
         ]);
         const out = await replaySessionFile(path);
-        expect(out.memory).toEqual([
-            { path: kept, title: "kept" },
-            { path: join(workDir, "gone.md"), title: "gone" },
-        ]);
-        expect(await loadPickedMemory(out.memory!)).toEqual([
+        expect(out.memory).toEqual({ picks: entries, index });
+        expect(await loadPickedMemory(out.memory!.picks)).toEqual([
             { path: kept, title: "kept", content: "remember this" },
         ]);
         const never = await writeJsonl([{ type: "user.message", content: "go" }]);
         expect((await replaySessionFile(never)).memory).toBeNull();
+        const older = await writeJsonl([{ type: "memory.selected", entries }]);
+        expect((await replaySessionFile(older)).memory).toBeNull();
     });
 
     // A session once took a second prompt while a call ran, and every request

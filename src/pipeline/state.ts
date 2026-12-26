@@ -1,4 +1,5 @@
 import type { PermissionMode, PermissionRule, ReasoningEffort } from "../config/index.ts";
+import type { MemoryEntry } from "../memory/memoryIndex.ts";
 import type { Message } from "../providers/index.ts";
 import type { TurnState } from "../tools/index.ts";
 import type { GitInfo } from "./gitStatus.ts";
@@ -62,9 +63,12 @@ export interface SessionState {
     // event for a given model and pins subsequent requests for that model to
     // the same upstream. /model and /provider switches clear this entirely.
     pinnedUpstream?: Readonly<Record<string, string>>;
-    // Auto-memory cache: populated lazily on first turn that has a user query.
-    // null = not yet selected; [] = no memory available; non-empty = active.
+    // The memory files picked for the session's first message, in the system
+    // prompt. null = not picked yet; a subagent has [] and never picks.
     selectedMemory: readonly SelectedMemoryEntry[] | null;
+    // The memory list as it stood at that pick. Kept for the whole session: it
+    // is part of the system prompt, and a change would drop the prompt cache.
+    memoryIndex?: readonly MemoryEntry[];
     // Persistent across user prompts within a session: Read/Edit/Write hash
     // tracking and TodoWrite list. Confusingly named "turnState" for backwards
     // compatibility with how tools consume it via ToolContext, but the lifetime
@@ -152,6 +156,7 @@ export const resetConversation = (state: SessionState): void => {
     state.lastGitStatusHash = undefined;
     // A new conversation picks the memory its own first prompt needs.
     state.selectedMemory = null;
+    state.memoryIndex = undefined;
     state.sessionRules = [];
     state.denialTrail = null;
     state.compactedThisTurn = false;

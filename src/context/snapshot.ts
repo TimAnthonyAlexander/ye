@@ -1,5 +1,6 @@
 import { DEFAULT_COMPACT_THRESHOLD, type Config } from "../config/index.ts";
 import { isMcpToolName } from "../mcp/tools.ts";
+import { renderMemoryList } from "../memory/render.ts";
 import { loadProjectNotes } from "../pipeline/assemble.ts";
 import type { SessionState } from "../pipeline/state.ts";
 import { estimateTokens } from "../pipeline/shapers/tokens.ts";
@@ -94,6 +95,11 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
     if (notes.length > 0) {
         const t = tokensOf(notes);
         memoryFiles.push({ path: "project notes (CLAUDE.md / YE.md)", tokens: t });
+        memoryTokens += t;
+    }
+    if (!small && state.memoryIndex && state.memoryIndex.length > 0) {
+        const t = tokensOf(renderMemoryList(state.memoryIndex));
+        memoryFiles.push({ path: `memory list (${state.memoryIndex.length} saved)`, tokens: t });
         memoryTokens += t;
     }
     if (state.selectedMemory) {

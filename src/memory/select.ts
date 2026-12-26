@@ -51,6 +51,7 @@ export interface SelectMemoryInput {
     readonly max?: number;
     readonly sessionId: string;
     readonly projectId: string;
+    readonly signal?: AbortSignal;
 }
 
 export const selectMemoryFiles = async (
@@ -76,6 +77,7 @@ export const selectMemoryFiles = async (
                 { role: "user", content: userMsg },
             ],
             ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+            ...(input.signal ? { signal: input.signal } : {}),
         })) {
             if (evt.type === "text.delta") text += evt.text;
             else if (evt.type === "usage") {
@@ -126,15 +128,15 @@ export interface EnsureMemoryInput {
     readonly projectId: string;
     readonly sessionId: string;
     readonly query: string;
+    readonly indices: readonly MemoryEntry[];
     readonly provider: Provider;
     readonly config: Config;
+    readonly signal?: AbortSignal;
 }
 
 export const ensureSelectedMemory = async (
     input: EnsureMemoryInput,
 ): Promise<readonly MemoryFile[]> => {
-    const indices = await readAllMemoryIndices(input.projectId);
-    if (indices.length === 0) return [];
     const target = resolveInternalCall({
         config: input.config,
         kind: "memory",
@@ -151,8 +153,9 @@ export const ensureSelectedMemory = async (
         model: target.model,
         providerOptions: target.providerOptions,
         query: input.query,
-        indices,
+        indices: input.indices,
         sessionId: input.sessionId,
         projectId: input.projectId,
+        ...(input.signal ? { signal: input.signal } : {}),
     });
 };

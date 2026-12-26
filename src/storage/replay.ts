@@ -8,7 +8,7 @@ import type { Message, ReasoningDetail, ToolCallRequest } from "../providers/ind
 import type { ToolResult } from "../tools/types.ts";
 import { getProjectSessionsDir } from "./paths.ts";
 import { applySeenFilesEvent, FILES_SEEN_EVENT, type SeenFile } from "./seenFiles.ts";
-import { MEMORY_SELECTED_EVENT, parseMemorySelected, type MemoryPick } from "./memoryPick.ts";
+import { MEMORY_SELECTED_EVENT, parseMemorySelected, type RecordedMemory } from "./memoryPick.ts";
 import { NOTE_EVENT } from "./notes.ts";
 import type { ToolRefusal } from "../pipeline/events.ts";
 
@@ -62,9 +62,9 @@ export interface ReplayedSession {
     // Each file the model had read or written as the session last recorded it,
     // for restoreSeenFiles.
     readonly seenFiles: readonly SeenFile[];
-    // The memory files the session picked, or null when it never picked (a
-    // session from before the pick was recorded): the resume picks then.
-    readonly memory: readonly MemoryPick[] | null;
+    // The session's memory list and first pick, or null when it recorded none
+    // (an older session): the resume picks then.
+    readonly memory: RecordedMemory | null;
 }
 
 const MODES: readonly unknown[] = ["NORMAL", "AUTO", "PLAN"];
@@ -133,7 +133,7 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
     const promptedIds = new Set<string>();
     const userModes = new Map<Message, PermissionMode>();
     const seenFiles = new Map<string, SeenFile>();
-    let memory: readonly MemoryPick[] | null = null;
+    let memory: RecordedMemory | null = null;
 
     let pendingText = "";
     let pendingToolCalls: ToolCallRequest[] = [];

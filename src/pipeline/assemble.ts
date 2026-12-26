@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { mcpInstructions } from "../mcp/manager.ts";
 import { isDefaultStyle, loadOutputStyles, resolveOutputStyle } from "../outputStyles/index.ts";
 import { readNotesHierarchy } from "../memory/index.ts";
+import { buildMemoryBlock } from "../memory/render.ts";
 import type { Message } from "../providers/index.ts";
 import { USER_PLAN_FILE } from "../storage/paths.ts";
 import { userShell } from "../tools/bash/shell.ts";
-import type { SelectedMemoryEntry, SessionState } from "./state.ts";
+import type { SessionState } from "./state.ts";
 import { buildSystemPrompt, usesSmallPrompt } from "./systemPrompt.ts";
 
 const safeUsername = (): string | undefined => {
@@ -63,14 +64,6 @@ const readPlanOverride = async (projectRoot: string): Promise<string | null> => 
     );
 };
 
-const buildMemoryBlock = (selected: readonly SelectedMemoryEntry[] | null): string | null => {
-    if (!selected || selected.length === 0) return null;
-    const sections = selected.map(
-        (entry) => `----- ${entry.title} (${entry.path}) -----\n\n${entry.content}`,
-    );
-    return `# Auto-memory\n\n${sections.join("\n\n")}`;
-};
-
 export interface AssembleInput {
     readonly state: SessionState;
     readonly model: string;
@@ -78,7 +71,8 @@ export interface AssembleInput {
 }
 
 // Step 3: build the messages array sent to the model.
-// Parent: full system prompt + project notes hierarchy + auto-memory selection.
+// Parent: full system prompt + project notes hierarchy + auto-memory (the list
+// of every memory, except under the small prompt, and the first pick).
 // Subagent: honor `systemPromptOverride` (never auto-memory) so the subagent
 // gets exactly the role/tool framing its kind specifies. A custom agent also
 // gets the notes hierarchy unless its file opts out with `omitClaudeMd`.
@@ -114,7 +108,10 @@ export const assemble = async ({ state, model, providerId }: AssembleInput): Pro
         ...(outputStyle ? { outputStyle } : {}),
     });
     const notes = await buildNotesBlock(state.projectRoot, small);
-    const memory = buildMemoryBlock(state.selectedMemory);
+    const memory = buildMemoryBlock(
+        small ? [] : (state.memoryIndex ?? []),
+        state.selectedMemory ?? [],
+    );
 
     const mcp = small ? null : mcpInstructions();
 
