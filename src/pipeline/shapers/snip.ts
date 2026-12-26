@@ -1,6 +1,6 @@
 import type { Message } from "../../providers/index.ts";
 import { isClaudeRoute } from "../../providers/promptCache.ts";
-import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
+import { estimateMessageTokens, isPast, requestTokens, tokenScale } from "./tokens.ts";
 import { describeToolCall } from "./toolCallLookup.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
@@ -29,7 +29,7 @@ interface Candidate {
 // protected tail, sized largest-first; we stop once the projected token count
 // falls below snipFloor or we hit snipMaxPerTurn.
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
-    const { state, messages, config, budget } = ctx;
+    const { state, config, budget } = ctx;
     if (state.shapingFlags.snip) return "skip";
     // Each snip re-sends half the window at the write rate, which cheap Claude
     // cache reads take 30–120 calls to earn back; compaction breaks it less often.
@@ -40,8 +40,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     const protectedTail = config.compact?.snipProtectedTail ?? DEFAULT_PROTECTED_TAIL;
     const maxPerTurn = config.compact?.snipMaxPerTurn ?? DEFAULT_MAX_PER_TURN;
 
-    const tokens = estimateTokens(messages);
-    if (tokens / state.contextWindow < threshold) return "skip";
+    if (!isPast(state, threshold)) return "skip";
 
     const protectedStart = state.history.length - protectedTail;
     if (protectedStart <= 0) return "skip";
@@ -59,7 +58,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     candidates.sort((a, b) => b.size - a.size);
 
     const floorTokens = floor * state.contextWindow;
-    let current = tokens;
+    let current = requestTokens(state);
     let snipped = 0;
     let freed = 0;
 
@@ -74,7 +73,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
             content: snipStub(describeToolCall(state.history, m.tool_call_id)),
         };
         state.history[cand.index] = stub;
-        const delta = cand.size - estimateMessageTokens(stub);
+        const delta = Math.round((cand.size - estimateMessageTokens(stub)) * tokenScale(state));
         current -= delta;
         freed += delta;
         snipped += 1;

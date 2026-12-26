@@ -91,6 +91,8 @@ export interface SlashCommandContext {
     // Live conversation history and the permission rules granted during this
     // session (config rules live on `config`).
     getHistory(): readonly Message[];
+    // The size of the next request, as the compaction trigger counts it.
+    getUsedTokens(): number;
     getSessionRules(): readonly PermissionRule[];
     getBackgroundTaskCount(): number;
     // Summarize older history on demand. `focus` steers what the summary keeps;

@@ -40,6 +40,7 @@ import { restoreSeenFiles } from "./seenFiles.ts";
 import { queryLoop } from "./index.ts";
 import { hasUltrathink } from "./ultrathink.ts";
 import { GOAL_SET_EVENT, goalDirective, newGoal, parseGoalArgs } from "./goal.ts";
+import { meterFromReplay } from "./shapers/tokens.ts";
 import type { SessionState } from "./state.ts";
 
 // Backstop so a subagent that keeps spawning background work, or a model that
@@ -168,6 +169,7 @@ export const runHeadless = async (
     };
 
     if (replayed !== null) {
+        state.tokenMeter = meterFromReplay(state.history, replayed.promptTokens);
         await restoreSeenFiles(state, replayed.seenFiles);
         await restoreAutoMemory(state, replayed.memory);
     }

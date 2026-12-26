@@ -1,5 +1,5 @@
 import { runSummarizeAndReplace } from "./summarize.ts";
-import { estimateTokens } from "./tokens.ts";
+import { isPast } from "./tokens.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
 const DEFAULT_THRESHOLD = 0.78;
@@ -12,13 +12,13 @@ const DEFAULT_PRESERVE_RECENT = 12;
 // single system message. The shared helper handles the tool-call/tool-result
 // boundary-pairing guard.
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
-    const { state, messages, config, budget } = ctx;
+    const { state, config, budget } = ctx;
     if (state.shapingFlags.contextCollapse) return "skip";
 
     const threshold = config.compact?.collapseThreshold ?? DEFAULT_THRESHOLD;
     const preserveRecent = config.compact?.collapsePreserveRecent ?? DEFAULT_PRESERVE_RECENT;
 
-    if (estimateTokens(messages) / state.contextWindow < threshold) return "skip";
+    if (!isPast(state, threshold)) return "skip";
     if (state.history.length <= preserveRecent) return "skip";
 
     const { result, freedTokens } = await runSummarizeAndReplace(ctx, {

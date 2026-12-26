@@ -10,9 +10,9 @@ import { contextCollapse } from "./contextCollapse.ts";
 import { imageTrim } from "./imageTrim.ts";
 import { microcompact } from "./microcompact.ts";
 import { snip } from "./snip.ts";
-import type { RequestBudget, Shaper, ShaperContext } from "./types.ts";
+import type { RequestBudget, SessionLog, Shaper, ShaperContext } from "./types.ts";
 
-export type { RequestBudget, Shaper, ShaperContext } from "./types.ts";
+export type { RequestBudget, SessionLog, Shaper, ShaperContext } from "./types.ts";
 
 const DEFAULT_MAX_TOKENS = 32_000;
 
@@ -36,6 +36,7 @@ const SHAPERS: readonly Shaper[] = [
 
 export interface RunShapersInput {
     readonly state: SessionState;
+    readonly session: SessionLog;
     readonly initialMessages: Message[];
     readonly provider: Provider;
     readonly config: Config;
@@ -76,9 +77,10 @@ export async function* runShapers(input: RunShapersInput): AsyncGenerator<Event,
         tokensFreedThisTurn: 0,
     };
 
+    let messages = input.initialMessages;
     const ctx: ShaperContext = {
         state: input.state,
-        messages: input.initialMessages,
+        session: input.session,
         provider: input.provider,
         config: input.config,
         model: input.model,
@@ -95,7 +97,7 @@ export async function* runShapers(input: RunShapersInput): AsyncGenerator<Event,
             appliedCount += 1;
             const tokensFreed = budget.tokensFreedThisTurn - tokensBefore;
             yield { type: "shaper.applied", name: shaper.name, tokensFreed };
-            ctx.messages = await assemble({
+            messages = await assemble({
                 state: input.state,
                 model: input.model,
                 providerId: input.provider.id,
@@ -107,5 +109,5 @@ export async function* runShapers(input: RunShapersInput): AsyncGenerator<Event,
     // larger reply budget than the first budgetReduction pass allowed.
     if (appliedCount > 0) clampBudget(ctx);
 
-    return { messages: ctx.messages, budget };
+    return { messages, budget };
 }

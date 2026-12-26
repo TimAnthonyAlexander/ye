@@ -20,6 +20,9 @@ export const CompactCommand: SlashCommand = {
         if (result.status === "blocked") {
             return { kind: "error", message: "Compaction blocked by a PreCompact hook." };
         }
+        if (result.status === "failed") {
+            return { kind: "error", message: `Compaction failed: ${result.error}` };
+        }
         if (result.status === "skipped") {
             ctx.addSystemMessage("Nothing to compact — not enough older history yet.");
             return { kind: "ok" };

@@ -89,7 +89,7 @@ describe("internal call routing", () => {
                 provider,
                 config: makeConfig(),
                 model: "expensive/model",
-                messages: [],
+                session: { appendEvent: async () => {} },
                 budget: { maxTokens: 0, initialMaxTokens: 0, tokensFreedThisTurn: 0 },
             },
             { preserveRecent: 4, promptStyle: "auto-compact" },

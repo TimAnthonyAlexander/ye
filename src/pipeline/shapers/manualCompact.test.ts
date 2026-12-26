@@ -55,6 +55,7 @@ describe("runManualCompact", () => {
         const result = await runManualCompact({
             state,
             provider: provider("the summary"),
+            session: { appendEvent: async () => {} },
             config,
             model: "m",
             focus: "",
@@ -71,6 +72,7 @@ describe("runManualCompact", () => {
         await runManualCompact({
             state: makeState(longHistory()),
             provider: provider("summary"),
+            session: { appendEvent: async () => {} },
             config,
             model: "m",
             focus: "the auth refactor",
@@ -83,6 +85,7 @@ describe("runManualCompact", () => {
         const result = await runManualCompact({
             state,
             provider: provider("summary"),
+            session: { appendEvent: async () => {} },
             config,
             model: "m",
             focus: "",
@@ -106,6 +109,7 @@ describe("runManualCompact", () => {
         const result = await runManualCompact({
             state,
             provider: aborting,
+            session: { appendEvent: async () => {} },
             config,
             model: "m",
             focus: "",

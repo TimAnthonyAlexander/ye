@@ -1,6 +1,6 @@
 import type { Message } from "../../providers/index.ts";
 import { isClaudeRoute } from "../../providers/promptCache.ts";
-import { estimateMessageTokens, estimateTokens } from "./tokens.ts";
+import { estimateMessageTokens, isPast, tokenScale } from "./tokens.ts";
 import { SNIP_PREFIX } from "./snip.ts";
 import { describeToolCall } from "./toolCallLookup.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
@@ -23,7 +23,7 @@ const isAlreadyShaped = (content: string): boolean =>
 // size. Preserves tool_call_id so providers don't reject orphaned tool results.
 // No model call.
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
-    const { state, messages, config, budget } = ctx;
+    const { state, config, budget } = ctx;
     if (state.shapingFlags.microcompact) return "skip";
     // Same cache cost as snip; see there.
     if (isClaudeRoute(ctx.provider.id, ctx.model)) return "skip";
@@ -32,8 +32,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     const hotTail = config.compact?.microcompactHotTail ?? DEFAULT_HOT_TAIL;
     const minBytes = config.compact?.microcompactMinBytes ?? DEFAULT_MIN_BYTES;
 
-    const tokens = estimateTokens(messages);
-    if (tokens / state.contextWindow < threshold) return "skip";
+    if (!isPast(state, threshold)) return "skip";
 
     const protectedStart = state.history.length - hotTail;
     if (protectedStart <= 0) return "skip";
@@ -63,7 +62,7 @@ const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
     if (truncated === 0) return "skip";
 
     state.shapingFlags.microcompact = true;
-    budget.tokensFreedThisTurn += freed;
+    budget.tokensFreedThisTurn += Math.round(freed * tokenScale(state));
     return "applied";
 };
 

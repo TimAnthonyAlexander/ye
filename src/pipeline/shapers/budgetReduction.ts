@@ -1,5 +1,5 @@
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
-import { estimateTokens } from "./tokens.ts";
+import { requestTokens } from "./tokens.ts";
 
 // Small buffer between the prompt+reply estimate and the hard context window,
 // to absorb tokenizer-estimate drift. Cheap insurance.
@@ -14,10 +14,10 @@ export type ClampOutcome = "raised" | "lowered" | "skipped" | "infeasible";
 // budget.maxTokens = min(initialMaxTokens, ceiling - promptTokens), bounded
 // below by minReplyTokens. Never raises past the initial budget.
 export const clampBudget = (ctx: ShaperContext): ClampOutcome => {
-    const { state, messages, config, budget } = ctx;
+    const { state, config, budget } = ctx;
     const minReplyTokens = config.compact?.minReplyTokens ?? DEFAULT_MIN_REPLY_TOKENS;
 
-    const promptTokens = estimateTokens(messages);
+    const promptTokens = requestTokens(state);
     const ceiling = state.contextWindow - SAFETY_MARGIN;
     const available = ceiling - promptTokens;
 

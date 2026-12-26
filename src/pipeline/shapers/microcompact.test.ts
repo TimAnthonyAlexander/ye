@@ -46,7 +46,7 @@ const TEST_CONFIG = {
 
 const makeCtx = (state: SessionState, config: Config = TEST_CONFIG): ShaperContext => ({
     state,
-    messages: state.history,
+    session: { appendEvent: async () => {} },
     provider: stubProvider,
     config,
     model: "test",

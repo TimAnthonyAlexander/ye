@@ -19,6 +19,8 @@ const baseConfig: Config = {
     },
 };
 
+const noLog = { appendEvent: async () => {} };
+
 const mkState = (): SessionState => ({
     sessionId: "s",
     projectId: "p",
@@ -99,6 +101,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -129,6 +132,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -166,6 +170,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state,
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -182,6 +187,37 @@ describe("runModelCallWithRecovery", () => {
         expect(state.history.some((m) => m.reasoning_details !== undefined)).toBe(false);
         const retry = events.find((e) => e.type === "recovery.retry");
         expect(retry?.type === "recovery.retry" && retry.action).toBe("dropped_thinking");
+    });
+
+    test("a prompt too long to shrink says why the summary failed", async () => {
+        const log: ProviderInput[] = [];
+        const provider = scriptedProvider(
+            [{ events: [runError("prompt_too_long")] }, { events: [runError("overloaded")] }],
+            log,
+        );
+        const state = mkState();
+        for (let i = 0; i < 6; i++) state.history.push({ role: "user", content: `m${i}` });
+        const gen = runModelCallWithRecovery({
+            state,
+            session: noLog,
+            config: baseConfig,
+            initialProvider: provider,
+            initialModel: "model-a",
+            budget: { maxTokens: 4000, initialMaxTokens: 4000, tokensFreedThisTurn: 0 },
+            initialMessages: [...state.history],
+            tools: [],
+            signal: new AbortController().signal,
+            providerOptions: {},
+        });
+        const { out } = (await collect(gen)) as {
+            events: Event[];
+            out: { result: { error?: ProviderError } };
+        };
+        expect(log.length).toBe(2);
+        expect(out.result.error?.kind).toBe("prompt_too_long");
+        expect(out.result.error?.message).toBe(
+            "prompt_too_long. Summarizing the older messages to make room failed too: overloaded",
+        );
     });
 
     test("non-retryable auth error surfaces immediately", async () => {
@@ -203,6 +239,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -236,6 +273,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -268,6 +306,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -302,6 +341,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: baseConfig,
             initialProvider: provider,
             initialModel: "model-a",
@@ -346,6 +386,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: cfg,
             initialProvider: provider,
             initialModel: "model-a",
@@ -388,6 +429,7 @@ describe("runModelCallWithRecovery", () => {
             // maxRetries=2 would have terminated a general retry loop long
             // before 9 attempts — rate_limit must use its own budget.
             state: mkState(),
+            session: noLog,
             config: { ...baseConfig, recovery: { ...baseConfig.recovery, maxRetries: 2 } },
             initialProvider: provider,
             initialModel: "model-a",
@@ -426,6 +468,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: {
                 ...baseConfig,
                 recovery: {
@@ -464,6 +507,7 @@ describe("runModelCallWithRecovery", () => {
 
         const gen = runModelCallWithRecovery({
             state: mkState(),
+            session: noLog,
             config: { ...baseConfig, recovery: { ...baseConfig.recovery, maxRetries: 2 } },
             initialProvider: provider,
             initialModel: "model-a",

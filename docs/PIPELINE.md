@@ -44,6 +44,8 @@ Current chain (cheapest → most expensive):
 4. **Context Collapse** — one model call. Fires at `compact.collapseThreshold` (default 0.78). Mechanically identical to Auto-Compact but with a wider preserve-recent window (`compact.collapsePreserveRecent`, default 12) and a slightly lighter summary prompt (≤200 words). Uses the shared `summarize.ts` helper, which carries the boundary-pairing guard.
 5. **Auto-Compact** — last-resort. Fires when `currentTokens / contextWindow >= config.compact.threshold` (default 0.8). Preserves only the last 4 messages. Same shared `summarize.ts` helper.
 
+Every summarising compaction is recorded in the session JSONL as `history.compacted`, so a resume starts from the summary. A history larger than the model's window is summarised in halves, split again while a part is still too long.
+
 Outside the chain, **idle compaction** (`shapers/idleCompact.ts`, interactive only) runs the `/compact` summariser after `compact.idleMinutes` of no turn and no input (unset, it defaults to the prompt-cache lifetime: 5 minutes on anthropic and Claude via OpenRouter, 60 on dario, 54 everywhere else), when the estimate is at least `min(compact.idleMinTokens = 200K, contextWindow × threshold)`. It saves the next prompt from re-sending a huge prefix to a cold cache. A keystroke or any new turn aborts it, and an aborted summary replaces nothing.
 
 Each history-mutating shaper carries a one-shot `state.shapingFlags.<name>` flag, reset at turn start. The orchestrator caps total `"applied"` count at `MAX_SHAPER_APPLIED_PER_TURN = 4` per turn — belt-and-suspenders against the leaked-Claude-Code retry-loop bug. After the chain ends, a finalizer re-runs `clampBudget()` to take advantage of any space prompt-shrinking shapers freed.
@@ -52,7 +54,7 @@ Each `"applied"` emits a `shaper.applied` event (`name`, `tokensFreed`) — pick
 
 ### Auto-compact logic
 
-1. At step 4, compute `currentTokens` (sum of message token counts; estimate via `provider.countTokens?` if available, else heuristic).
+1. At step 4, compute `currentTokens` (`requestTokens` in `shapers/tokens.ts`: chars/4 over history, system prompt and tools, scaled by how far that guess was off on the last request).
 2. Compare against `contextWindow`, which is cached in `SessionState` from a one-time `provider.getContextSize(model)` call at session start. Fallback when the call fails: 128K.
 3. If `currentTokens / contextWindow >= config.compact.threshold` (default 0.8), run the auto-compact: a model-summary call that replaces older messages with a single summary message, preserving the system prompt and the most recent N turns intact.
 4. Each turn fires the shaper at most once (the same anti-runaway-loop rule as Claude Code's reactive compaction).

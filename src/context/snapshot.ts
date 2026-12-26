@@ -3,17 +3,17 @@ import { isMcpToolName } from "../mcp/tools.ts";
 import { renderMemoryList } from "../memory/render.ts";
 import { loadProjectNotes } from "../pipeline/assemble.ts";
 import type { SessionState } from "../pipeline/state.ts";
-import { estimateTokens } from "../pipeline/shapers/tokens.ts";
+import { estimateTokens, tokenScale } from "../pipeline/shapers/tokens.ts";
 import { buildSystemPrompt, usesSmallPrompt } from "../pipeline/systemPrompt.ts";
 import { findModelLabel } from "../providers/models.ts";
 import type { SkillRegistry, SkillTier } from "../skills/types.ts";
 import { listTools } from "../tools/registry.ts";
 import { toToolDefinition } from "../tools/types.ts";
 
-// Same chars/4 yardstick used by the shaper chain (pipeline/shapers/tokens.ts).
-// /context numbers MUST match what the shapers see — otherwise users will see
-// "OK" here while a shaper triggers, or vice versa. If a provider gains a real
-// countTokens later, we can switch this whole module over in one place.
+// Same yardstick as the shaper chain (pipeline/shapers/tokens.ts): chars/4,
+// scaled at the end by what the last request measured. /context numbers MUST
+// match what the shapers see — otherwise users will see "OK" here while a
+// shaper triggers, or vice versa.
 const tokensOf = (s: string): number => Math.ceil(s.length / 4);
 const tokensOfJson = (v: unknown): number => Math.ceil(JSON.stringify(v).length / 4);
 
@@ -125,7 +125,21 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
 
     const messagesTokens = estimateTokens(state.history);
 
-    const totalUsed = systemTokens + toolsTokens + memoryTokens + skillsTokens + messagesTokens;
+    const scale = tokenScale(state);
+    const scaled = <T extends { readonly tokens: number }>(entry: T): T => ({
+        ...entry,
+        tokens: Math.ceil(entry.tokens * scale),
+    });
+    const segments = (
+        [
+            { key: "system", label: "System prompt", tokens: systemTokens },
+            { key: "tools", label: "System tools", tokens: toolsTokens },
+            { key: "memory", label: "Memory files", tokens: memoryTokens },
+            { key: "skills", label: "Skills", tokens: skillsTokens },
+            { key: "messages", label: "Messages", tokens: messagesTokens },
+        ] as const
+    ).map(scaled);
+    const totalUsed = segments.reduce((n, s) => n + s.tokens, 0);
     const contextWindow = state.contextWindow;
     const threshold = config.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD;
     const autocompactWindow = Math.floor(contextWindow * threshold);
@@ -142,17 +156,11 @@ export const buildContextSnapshot = async (input: BuildSnapshotInput): Promise<C
         contextWindow,
         autocompactThreshold: threshold,
         autocompactWindow,
-        segments: [
-            { key: "system", label: "System prompt", tokens: systemTokens },
-            { key: "tools", label: "System tools", tokens: toolsTokens },
-            { key: "memory", label: "Memory files", tokens: memoryTokens },
-            { key: "skills", label: "Skills", tokens: skillsTokens },
-            { key: "messages", label: "Messages", tokens: messagesTokens },
-        ],
+        segments,
         totalUsed,
         free,
         outputReserve,
-        memoryFiles,
-        skills,
+        memoryFiles: memoryFiles.map(scaled),
+        skills: skills.map(scaled),
     };
 };

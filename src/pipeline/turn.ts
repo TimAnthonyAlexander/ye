@@ -1,6 +1,7 @@
 import type { Config } from "../config/index.ts";
 import { decide } from "../permissions/index.ts";
 import type { Message, Provider, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
+import { promptTokensOf } from "../providers/promptTokens.ts";
 import type { SessionHandle } from "../storage/index.ts";
 import { getTool, type ToolResult, type TurnState } from "../tools/index.ts";
 import { applyArgAliases } from "../tools/argAliases.ts";
@@ -29,6 +30,7 @@ import { systemNote } from "./systemNote.ts";
 import { runModelCallWithRecovery } from "./recovery.ts";
 import { capturePinnedUpstream, resolveProviderOptions } from "./routing.ts";
 import { runShapers } from "./shapers/index.ts";
+import { estimateTokens, measureRequest, setRequestOverhead } from "./shapers/tokens.ts";
 import { resetShapingFlags, type SessionState } from "./state.ts";
 import { executeToolCalls } from "./executeToolCalls.ts";
 import {
@@ -280,8 +282,16 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
         model: activeModel,
         providerId: provider.id,
     });
+    const tools = chainTools(state, config, provider, activeModel);
+    setRequestOverhead(
+        state,
+        estimateTokens(initialMessages) -
+            estimateTokens(state.history) +
+            Math.ceil(JSON.stringify(tools).length / 4),
+    );
     const shaperGen = runShapers({
         state,
+        session,
         initialMessages,
         provider,
         config,
@@ -301,7 +311,6 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     }
 
     // Step 5 + start of step 6: model call + tool-call collection.
-    const tools = chainTools(state, config, provider, activeModel);
     const providerOptions = resolveProviderOptions(config, state, activeModel);
     const leadingSystem: string[] = [];
     for (const m of messages) {
@@ -318,6 +327,7 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
     }
     const recoveryGen = runModelCallWithRecovery({
         state,
+        session,
         config,
         initialProvider: provider,
         initialModel: activeModel,
@@ -348,6 +358,9 @@ export async function* runTurn(deps: TurnDeps): AsyncGenerator<Event, StopReason
             // the rest of the turn (and the next turn) sees the new state.
             if (out.finalModel !== activeModel) {
                 state.activeModel = out.finalModel;
+            }
+            if (out.result.usage) {
+                measureRequest(state, promptTokensOf(out.finalProvider.id, out.result.usage));
             }
             // For sticky routing: pin this model to whichever upstream served
             // the first turn. Subsequent turns will route there explicitly.

@@ -1,5 +1,5 @@
 import { DEFAULT_COMPACT_THRESHOLD } from "../../config/index.ts";
-import { estimateTokens } from "./tokens.ts";
+import { isPast } from "./tokens.ts";
 import { runSummarizeAndReplace } from "./summarize.ts";
 import type { Shaper, ShaperContext, ShaperResult } from "./types.ts";
 
@@ -9,13 +9,12 @@ const PRESERVE_RECENT = 4;
 // single message. After Phase 4's cheaper shapers (Snip, Microcompact, Context
 // Collapse) run in front of this, autoCompact should rarely fire.
 const run = async (ctx: ShaperContext): Promise<ShaperResult> => {
-    const { state, messages, config, budget } = ctx;
+    const { state, config, budget } = ctx;
 
     if (state.compactedThisTurn || state.shapingFlags.autoCompact) return "skip";
 
     const threshold = config.compact?.threshold ?? DEFAULT_COMPACT_THRESHOLD;
-    const tokens = estimateTokens(messages);
-    if (tokens / state.contextWindow < threshold) return "skip";
+    if (!isPast(state, threshold)) return "skip";
 
     const { result, freedTokens } = await runSummarizeAndReplace(ctx, {
         preserveRecent: PRESERVE_RECENT,

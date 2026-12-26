@@ -39,7 +39,7 @@ const shot = (id: string, ref: ImageRef): Message => ({
 
 const ctxFor = (history: Message[], vision = true): ShaperContext => ({
     state: { history } as unknown as SessionState,
-    messages: history,
+    session: { appendEvent: async () => {} },
     provider: { capabilities: { vision } } as unknown as Provider,
     config: {} as Config,
     model: "claude-opus-5-6",

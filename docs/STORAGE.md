@@ -102,7 +102,7 @@ Every title and hook is listed in the system prompt. On top of that, a small mod
 
 One file per session, append-only, JSONL: `~/.ye/projects/<hash>/sessions/<sessionId>.jsonl`. One line per *event* (not per message). Events use the same shape as the pipeline's stream events — easier to replay.
 
-Compaction boundary records are **not implemented yet** (see the Phase 4 checklist): the planned design records `headUuid`, `anchorUuid`, `tailUuid` on a "compact boundary" event and patches the chain at load time, but today no such event is written and `replay.ts` does no patching. **Disk is never destructively edited.**
+A compaction appends a `history.compacted` event (`storage/compaction.ts`): the summary and how many of the newest messages stayed. `replay.ts` returns the history after the last one (`history`: summary plus kept messages) and every message (`transcript`, for the chat view). A `rewind` to a prompt a compaction covered drops that compaction. **Disk is never destructively edited.**
 
 ## Cross-session prompt history (Phase 4 — shipped)
 
@@ -183,7 +183,7 @@ src/memory/
 - **One resolver function for project notes.** No code outside `notesFile.ts` decides between `CLAUDE.md` and `YE.md`. Lint-enforceable.
 - **No SQLite, no vector DB, no Redis.** Plain files, JSONL, JSON config. Inspectable, editable, version-controllable. (Same call Claude Code made.)
 - **One event per JSONL line, not one message.** Replays are exact, including tool execution timing and permission decisions.
-- **Compaction never destructively edits disk.** Original transcript stays intact. (Boundary records + load-time chain patching are the planned mechanism; not built yet.)
+- **Compaction never destructively edits disk.** The original transcript stays intact; a `history.compacted` event marks what a resume leaves out.
 
 ## Checklist
 
@@ -215,4 +215,4 @@ src/memory/
 - [x] `openExistingSession()` — append-mode handle for the resumed JSONL
 - [x] `ye --resume [<sessionId>]` flag + `/resume` slash command (originally no permissions restored; session allow rules now restore unless `permissions.persistSessionRules` is false)
 - [x] `/rewind` slash command — files via `rewindToTurn`, history via append-only `rewind` marker honored at replay time
-- [ ] Compact-boundary events on session JSONL; load-time chain patching in `session.ts` (Phase 4.5; needs message UUIDs)
+- [x] Compaction events on session JSONL (`history.compacted`), applied by `replay.ts`

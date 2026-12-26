@@ -3,6 +3,7 @@ import type { MemoryEntry } from "../memory/memoryIndex.ts";
 import type { Message } from "../providers/index.ts";
 import type { TurnState } from "../tools/index.ts";
 import type { GitInfo } from "./gitStatus.ts";
+import type { TokenMeter } from "./shapers/tokens.ts";
 import type { ForkBase } from "../subagents/types.ts";
 import type { FinishedGoal, GoalState } from "./goal.ts";
 
@@ -37,6 +38,9 @@ export interface SessionState {
     readonly projectRoot: string;
     mode: PermissionMode;
     contextWindow: number;
+    // How far the chars/4 token guess is off for this model, measured on the
+    // last request. Unset before one, and after a model switch.
+    tokenMeter?: TokenMeter;
     history: Message[];
     sessionRules: PermissionRule[];
     denialTrail: DenialTrail | null;
@@ -150,6 +154,7 @@ export const resetShapingFlags = (state: SessionState): void => {
 // including which files it has read, or it could edit files it never saw.
 export const resetConversation = (state: SessionState): void => {
     state.history = [];
+    state.tokenMeter = undefined;
     state.turnState = newTurnState();
     // The new transcript has recorded no files and shown no git status yet.
     state.savedSeenFiles = new Map();

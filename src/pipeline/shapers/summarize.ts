@@ -1,7 +1,13 @@
-import { type Message, type Provider, resolveInternalCall } from "../../providers/index.ts";
+import {
+    type Message,
+    type Provider,
+    type ProviderError,
+    resolveInternalCall,
+} from "../../providers/index.ts";
 import type { Config } from "../../config/index.ts";
 import { appendUsageRecord } from "../../storage/index.ts";
-import { estimateTokens } from "./tokens.ts";
+import { compactedEvent, findCleanBoundary, summaryMessage } from "../../storage/compaction.ts";
+import { estimateMessageTokens, estimateTokens, tokenScale } from "./tokens.ts";
 import type { ShaperContext, ShaperResult } from "./types.ts";
 
 export type SummaryPromptStyle = "auto-compact" | "collapse";
@@ -20,6 +26,8 @@ export interface SummarizeOptions {
 export interface SummarizeOutcome {
     readonly result: ShaperResult;
     readonly freedTokens: number;
+    // Why the summary call failed, on a "skip" that is a failure.
+    readonly error?: string;
 }
 
 const PROMPT_AUTO_COMPACT =
@@ -37,49 +45,24 @@ const promptFor = (style: SummaryPromptStyle, focus: string | undefined): string
     return `${base} Keep everything relevant to this in full detail: ${focus.trim()}`;
 };
 
-const hasToolCalls = (m: Message): boolean =>
-    m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
-
-// Walk the proposed boundary backwards (shrinking `older`, growing `recent`)
-// until the cut won't orphan a tool-call/tool-result pair across the divide.
-// Returns the adjusted boundary index, or 0 if no clean cut exists in this
-// history (caller treats that as "skip"). Two bad cases we move past:
-//   1. recent[0] is a tool message — its paired assistant is in older.
-//   2. older's last message is an assistant with tool_calls — its results
-//      are now in recent.
-// Both produce "orphaned tool result"-style provider rejections.
-const findCleanBoundary = (history: readonly Message[], proposed: number): number => {
-    let i = Math.max(0, Math.min(proposed, history.length));
-    while (i > 0) {
-        const recentHead = history[i];
-        const olderTail = history[i - 1];
-        if (recentHead && recentHead.role === "tool") {
-            i -= 1;
-            continue;
-        }
-        if (olderTail && hasToolCalls(olderTail)) {
-            i -= 1;
-            continue;
-        }
-        break;
+class SummaryError extends Error {
+    constructor(readonly error: ProviderError) {
+        super(error.message);
+        this.name = "SummaryError";
     }
-    return i;
-};
+}
 
-const summarize = async (
-    provider: Provider,
-    config: Config,
-    toCompact: readonly Message[],
-    style: SummaryPromptStyle,
-    focus: string | undefined,
-    sessionId: string,
-    projectId: string,
-    signal: AbortSignal | undefined,
-): Promise<string> => {
-    const summarizationMessages: Message[] = [
-        ...toCompact,
-        { role: "user", content: promptFor(style, focus) },
-    ];
+interface SummaryCall {
+    readonly provider: Provider;
+    readonly config: Config;
+    readonly prompt: string;
+    readonly sessionId: string;
+    readonly projectId: string;
+    readonly signal: AbortSignal | undefined;
+}
+
+const summarize = async (call: SummaryCall, toCompact: readonly Message[]): Promise<string> => {
+    const { provider, config, sessionId, projectId, signal } = call;
     let summary = "";
     const target = resolveInternalCall({
         config,
@@ -94,7 +77,7 @@ const summarize = async (
     });
     for await (const evt of target.provider.stream({
         model: target.model,
-        messages: summarizationMessages,
+        messages: [...toCompact, { role: "user", content: call.prompt }],
         providerOptions: target.providerOptions,
         ...(signal ? { signal } : {}),
     })) {
@@ -121,9 +104,42 @@ const summarize = async (
                 // best-effort
             }
         }
-        if (evt.type === "stop") break;
+        if (evt.type === "stop") {
+            if (evt.reason === "error" && evt.error) throw new SummaryError(evt.error);
+            break;
+        }
     }
     return summary.trim();
+};
+
+// The index that puts about half the tokens on either side without separating a
+// tool call from its result, or 0 when there is none.
+const halfway = (messages: readonly Message[]): number => {
+    const sizes = messages.map(estimateMessageTokens);
+    const half = sizes.reduce((n, s) => n + s, 0) / 2;
+    let seen = 0;
+    const middle = sizes.findIndex((s) => (seen += s) >= half);
+    return findCleanBoundary(messages, Math.max(1, middle));
+};
+
+// History can be larger than the model that has to summarize it. Then it is
+// summarized in halves, each split again for as long as it is still too long.
+const summarizeInParts = async (
+    call: SummaryCall,
+    messages: readonly Message[],
+): Promise<string> => {
+    try {
+        return await summarize(call, messages);
+    } catch (e) {
+        if (!(e instanceof SummaryError) || e.error.kind !== "prompt_too_long") throw e;
+        const cut = halfway(messages);
+        if (cut === 0 || cut >= messages.length) throw e;
+        const older = await summarizeInParts(call, messages.slice(0, cut));
+        if (call.signal?.aborted === true) return "";
+        const newer = await summarizeInParts(call, messages.slice(cut));
+        // Half a summary would silently lose the other half.
+        return older.length > 0 && newer.length > 0 ? `${older}\n\n${newer}` : "";
+    }
 };
 
 // Slice older history at a clean boundary, summarize it via a model call, and
@@ -133,14 +149,13 @@ export const runSummarizeAndReplace = async (
     ctx: ShaperContext,
     opts: SummarizeOptions,
 ): Promise<SummarizeOutcome> => {
-    const { state, provider, config } = ctx;
+    const { state, session, provider, config } = ctx;
 
     if (state.history.length <= opts.preserveRecent) {
         return { result: "skip", freedTokens: 0 };
     }
 
-    const proposed = state.history.length - opts.preserveRecent;
-    const boundary = findCleanBoundary(state.history, proposed);
+    const boundary = findCleanBoundary(state.history, state.history.length - opts.preserveRecent);
     if (boundary <= 0) {
         return { result: "skip", freedTokens: 0 };
     }
@@ -148,31 +163,36 @@ export const runSummarizeAndReplace = async (
     const olderHistory = state.history.slice(0, boundary);
     const recentHistory = state.history.slice(boundary);
 
-    const beforeTokens = estimateTokens(olderHistory);
-
-    const summary = await summarize(
-        provider,
-        config,
-        olderHistory,
-        opts.promptStyle,
-        opts.focus,
-        state.sessionId,
-        state.projectId,
-        opts.signal,
-    );
+    let summary: string;
+    try {
+        summary = await summarizeInParts(
+            {
+                provider,
+                config,
+                prompt: promptFor(opts.promptStyle, opts.focus),
+                sessionId: state.sessionId,
+                projectId: state.projectId,
+                signal: opts.signal,
+            },
+            olderHistory,
+        );
+    } catch (e) {
+        if (!(e instanceof SummaryError)) throw e;
+        return { result: "skip", freedTokens: 0, error: e.message };
+    }
     if (summary.length === 0 || opts.signal?.aborted === true) {
         return { result: "skip", freedTokens: 0 };
     }
 
-    const summaryMessage: Message = {
-        role: "system",
-        content: `Earlier conversation summary:\n${summary}`,
-    };
-    const afterTokens = estimateTokens([summaryMessage]);
-    const freedTokens = Math.max(0, beforeTokens - afterTokens);
+    const replacement = summaryMessage(summary);
+    const freed = estimateTokens(olderHistory) - estimateTokens([replacement]);
 
-    state.history = [summaryMessage, ...recentHistory];
+    state.history = [replacement, ...recentHistory];
     // The status shown earlier may have been summarised away; show it again.
     state.lastGitStatusHash = undefined;
-    return { result: "applied", freedTokens };
+    await session.appendEvent(compactedEvent(summary, recentHistory.length));
+    return {
+        result: "applied",
+        freedTokens: Math.max(0, Math.round(freed * tokenScale(state))),
+    };
 };

@@ -4,8 +4,20 @@ import type { PermissionMode, PermissionRule } from "../config/index.ts";
 import { parseSessionRuleEvent, SESSION_RULE_EVENT } from "../permissions/index.ts";
 import { toolResultMessage } from "../images/messages.ts";
 import { isImageRef, isImageToolValue } from "../images/types.ts";
-import type { Message, ReasoningDetail, ToolCallRequest } from "../providers/index.ts";
+import type {
+    Message,
+    ProviderUsage,
+    ReasoningDetail,
+    ToolCallRequest,
+} from "../providers/index.ts";
+import { promptTokensOf } from "../providers/promptTokens.ts";
 import type { ToolResult } from "../tools/types.ts";
+import {
+    COMPACTED_EVENT,
+    findCleanBoundary,
+    parseCompacted,
+    summaryMessage,
+} from "./compaction.ts";
 import { getProjectSessionsDir } from "./paths.ts";
 import { applySeenFilesEvent, FILES_SEEN_EVENT, type SeenFile } from "./seenFiles.ts";
 import { MEMORY_SELECTED_EVENT, parseMemorySelected, type RecordedMemory } from "./memoryPick.ts";
@@ -20,13 +32,19 @@ export interface PromptStartEntry {
     readonly firstTurnGlobalIdx: number;
     readonly preview: string;
     readonly ts: string;
-    // Index in the replayed history[] array of this prompt's user message.
-    // Used by /rewind to truncate state.history to before this prompt.
+    // Index in transcript[] of this prompt's user message.
     readonly historyIdx: number;
 }
 
 export interface ReplayedSession {
+    // What the model has: the last compaction's summary, then every message
+    // after its cut.
     readonly history: readonly Message[];
+    // Every message, compacted ones included, for the chat view.
+    readonly transcript: readonly Message[];
+    // The size of the last request as the provider counted it, or null when
+    // none was made since the last compaction or rewind.
+    readonly promptTokens: number | null;
     readonly mode: PermissionMode | null;
     readonly turnsCompleted: number;
     // Maximum globalTurnIndex observed in the JSONL. Restored into
@@ -134,6 +152,10 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
     const userModes = new Map<Message, PermissionMode>();
     const seenFiles = new Map<string, SeenFile>();
     let memory: RecordedMemory | null = null;
+    // `cut` is an index into `history`, which stays whole here so that a rewind
+    // to a prompt a compaction covered gets the messages themselves back.
+    const compactions: Array<{ readonly summary: string; readonly cut: number }> = [];
+    let promptTokens: number | null = null;
 
     let pendingText = "";
     let pendingToolCalls: ToolCallRequest[] = [];
@@ -326,6 +348,21 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                 }
                 break;
             }
+            case COMPACTED_EVENT: {
+                const compaction = parseCompacted(evt);
+                if (!compaction) break;
+                compactions.push({
+                    summary: compaction.summary,
+                    cut: findCleanBoundary(history, history.length - compaction.kept),
+                });
+                promptTokens = null;
+                break;
+            }
+            case "model.usage": {
+                const tokens = promptTokensOf(String(evt.provider), evt.usage as ProviderUsage);
+                if (tokens > 0) promptTokens = tokens;
+                break;
+            }
             case "goal.set": {
                 if (typeof evt.condition === "string") goal = evt.condition;
                 break;
@@ -367,6 +404,8 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
                     // /rewind forgets every file read, since the reads are rewound.
                     seenFiles.clear();
                     history.splice(target.historyIdx);
+                    while ((compactions.at(-1)?.cut ?? 0) > history.length) compactions.pop();
+                    promptTokens = null;
                     openCalls.clear();
                     standIns.clear();
                     prompts.splice(ordinal);
@@ -412,8 +451,13 @@ export const replaySessionFile = async (jsonlPath: string): Promise<ReplayedSess
         if (candidate > maxGlobalTurnIndex) maxGlobalTurnIndex = candidate;
     }
 
+    const compaction = compactions.at(-1);
     return {
-        history,
+        history: compaction
+            ? [summaryMessage(compaction.summary), ...history.slice(compaction.cut)]
+            : history,
+        transcript: history,
+        promptTokens,
         mode,
         turnsCompleted,
         maxGlobalTurnIndex,

@@ -3,7 +3,8 @@ import type { Provider } from "../../providers/index.ts";
 import { promptCacheTtlMs } from "../../providers/promptCache.ts";
 import type { SessionState } from "../state.ts";
 import { runManualCompact, type ManualCompactResult } from "./manualCompact.ts";
-import { estimateTokens } from "./tokens.ts";
+import { historyTokens } from "./tokens.ts";
+import type { SessionLog } from "./types.ts";
 
 // Once the prompt cache has expired, the next prompt re-sends the whole prefix
 // at full price, so that is when one summary call on the cheap model pays.
@@ -40,10 +41,11 @@ export const shouldIdleCompact = (
 ): boolean =>
     idleCompactDelayMs(config, providerId, model) !== null &&
     state.history.length > 0 &&
-    estimateTokens(state.history) >= idleCompactFloor(config, state.contextWindow);
+    historyTokens(state) >= idleCompactFloor(config, state.contextWindow);
 
 export interface IdleCompactInput {
     readonly state: SessionState;
+    readonly session: SessionLog;
     readonly provider: Provider;
     readonly config: Config;
     readonly model: string;

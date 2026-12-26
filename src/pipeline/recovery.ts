@@ -11,12 +11,13 @@ import { appendUsageRecord } from "../storage/index.ts";
 import { assemble } from "./assemble.ts";
 import { type CollectedToolCall, type ModelStreamResult, streamFromProvider } from "./dispatch.ts";
 import type { Event } from "./events.ts";
-import type { RequestBudget } from "./shapers/index.ts";
-import { runSummarizeAndReplace } from "./shapers/summarize.ts";
+import type { RequestBudget, SessionLog } from "./shapers/index.ts";
+import { runSummarizeAndReplace, type SummarizeOutcome } from "./shapers/summarize.ts";
 import type { SessionState } from "./state.ts";
 
 export interface RecoveryInput {
     readonly state: SessionState;
+    readonly session: SessionLog;
     readonly config: Config;
     readonly initialProvider: Provider;
     readonly initialModel: string;
@@ -63,20 +64,18 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
 // Force a summarize-and-replace run with a tight preserveRecent window. Bypasses
 // the per-shaper one-shot flags — the prompt-too-long recovery path may need to
 // shrink history even after a normal shaper already fired this turn.
-const forceShaperEscalation = async (
-    state: SessionState,
+const forceShaperEscalation = (
+    input: RecoveryInput,
     provider: Provider,
-    config: Config,
     model: string,
-): Promise<boolean> => {
-    if (state.history.length <= FORCE_SHAPER_PRESERVE_RECENT) return false;
-    const outcome = await runSummarizeAndReplace(
+): Promise<SummarizeOutcome> =>
+    runSummarizeAndReplace(
         {
-            state,
+            state: input.state,
+            session: input.session,
             provider,
-            config,
+            config: input.config,
             model,
-            messages: [],
             budget: {
                 maxTokens: 0,
                 initialMaxTokens: 0,
@@ -86,10 +85,9 @@ const forceShaperEscalation = async (
         {
             preserveRecent: FORCE_SHAPER_PRESERVE_RECENT,
             promptStyle: "auto-compact",
+            signal: input.signal,
         },
     );
-    return outcome.result === "applied";
-};
 
 const buildEmptyResult = (): ModelStreamResult => ({
     text: "",
@@ -241,10 +239,27 @@ export async function* runModelCallWithRecovery(
         // re-assemble, then retry.
         if (err.kind === "prompt_too_long" && !triedShaperEscalation) {
             triedShaperEscalation = true;
-            const forced = await forceShaperEscalation(input.state, provider, input.config, model);
-            if (!forced) {
+            const forced = await forceShaperEscalation(input, provider, model);
+            if (input.signal.aborted) {
                 return {
-                    result,
+                    result: { ...result, stopReason: "abort" },
+                    finalProvider: provider,
+                    finalModel: model,
+                    finalMessages: messages,
+                };
+            }
+            if (forced.result !== "applied") {
+                return {
+                    result:
+                        forced.error === undefined
+                            ? result
+                            : {
+                                  ...result,
+                                  error: {
+                                      ...err,
+                                      message: `${err.message}. Summarizing the older messages to make room failed too: ${forced.error}`,
+                                  },
+                              },
                     finalProvider: provider,
                     finalModel: model,
                     finalMessages: messages,

@@ -18,6 +18,9 @@ export interface SessionHandle {
 
 const handleAt = (sessionId: string, path: string): SessionHandle => {
     let closed = false;
+    // Appends land in the order they were made: a compaction counts the messages
+    // before it, so one written after the next prompt would cut off by one.
+    let last: Promise<void> = Promise.resolve();
 
     return {
         sessionId,
@@ -25,7 +28,8 @@ const handleAt = (sessionId: string, path: string): SessionHandle => {
         async appendEvent(event: SessionEvent): Promise<void> {
             if (closed) throw new Error("session closed");
             const line = `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`;
-            await appendFile(path, line);
+            last = last.catch(() => {}).then(() => appendFile(path, line));
+            await last;
         },
         async close(): Promise<void> {
             closed = true;
@@ -71,18 +75,5 @@ export const openExistingSession = async (
 ): Promise<SessionHandle> => {
     const dir = getProjectSessionsDir(projectId);
     await mkdir(dir, { recursive: true });
-    const path = join(dir, `${sessionId}.jsonl`);
-    let closed = false;
-    return {
-        sessionId,
-        path,
-        async appendEvent(event: SessionEvent): Promise<void> {
-            if (closed) throw new Error("session closed");
-            const line = `${JSON.stringify({ ts: new Date().toISOString(), ...event })}\n`;
-            await appendFile(path, line);
-        },
-        async close(): Promise<void> {
-            closed = true;
-        },
-    };
+    return handleAt(sessionId, join(dir, `${sessionId}.jsonl`));
 };

@@ -68,7 +68,7 @@ const baseConfig = (): Config =>
 
 const makeCtx = (state: SessionState, provider: Provider, config: Config): ShaperContext => ({
     state,
-    messages: state.history,
+    session: { appendEvent: async () => {} },
     provider,
     config,
     model: "test",

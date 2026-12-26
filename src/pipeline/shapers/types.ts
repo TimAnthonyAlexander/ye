@@ -1,5 +1,6 @@
 import type { Config } from "../../config/index.ts";
-import type { Message, Provider } from "../../providers/index.ts";
+import type { Provider } from "../../providers/index.ts";
+import type { SessionHandle } from "../../storage/index.ts";
 import type { SessionState } from "../state.ts";
 
 // Mutable reply-token budget that shapers can read and lower. Wrapped in an
@@ -12,15 +13,16 @@ export interface RequestBudget {
     initialMaxTokens: number;
     // Running tally of tokens freed by history-mutating shapers this turn.
     // Used for shaper.applied event payloads + observability. Not consulted by
-    // any trigger predicate — predicates stay self-contained on estimateTokens.
+    // any trigger predicate — predicates stay self-contained on requestTokens.
     tokensFreedThisTurn: number;
 }
 
+export type SessionLog = Pick<SessionHandle, "appendEvent">;
+
 export interface ShaperContext {
     readonly state: SessionState;
-    // Current assembled message list. The orchestrator swaps this for a
-    // freshly-assembled copy after any shaper that mutates state.history.
-    messages: Message[];
+    // Where a compaction is recorded, so a resume does not undo it.
+    readonly session: SessionLog;
     readonly provider: Provider;
     readonly config: Config;
     readonly model: string;

@@ -103,10 +103,10 @@ import {
     waitForAnyBackgroundCompletion,
     WAKEUP_REMINDERS,
 } from "../pipeline/backgroundWakeup.ts";
-import type { Message, ToolCallRequest } from "../providers/index.ts";
+import type { ToolCallRequest } from "../providers/index.ts";
 import type { ReplayedSession } from "../storage/index.ts";
 import { getToolOutputDir } from "../storage/paths.ts";
-import { estimateTokens } from "../pipeline/shapers/tokens.ts";
+import { meterFromReplay, requestTokens } from "../pipeline/shapers/tokens.ts";
 import {
     defaultModelFor,
     findModel,
@@ -346,7 +346,7 @@ const buildItemsFromReplay = (replayed: ReplayedSession): ChatItem[] => {
         });
     }
 
-    for (const msg of replayed.history as readonly Message[]) {
+    for (const msg of replayed.transcript) {
         if (msg.role === "user" && typeof msg.content === "string") {
             // The user never saw Ye's notes; a message that was nothing but one
             // (a background wakeup) gets no bubble, as it had none live.
@@ -1163,7 +1163,8 @@ export const App = ({
         setAgentsVersion((v) => v + 1);
         if (oldSession) await oldSession.close().catch(() => {});
 
-        state.history = [...(replayed.history as Message[])];
+        state.history = [...replayed.history];
+        state.tokenMeter = meterFromReplay(state.history, replayed.promptTokens);
         state.sessionRules = restoredSessionRules(cfgRef.current, replayed.sessionRules);
         await restoreSeenFiles(state, replayed.seenFiles);
         await restoreAutoMemory(state, replayed.memory);
@@ -1188,7 +1189,7 @@ export const App = ({
         jumpToBottom();
         setItems(replayItems);
         setError(null);
-        setUsedTokens(estimateTokens(state.history));
+        setUsedTokens(requestTokens(state));
         setSessionCost(NO_COST);
         const restoredTitle =
             replayed.title === null
@@ -1259,8 +1260,6 @@ export const App = ({
             firstTurnGlobalIdx: target.firstTurnGlobalIdx,
         });
 
-        // Truncate in-memory state to before the chosen prompt's user message.
-        state.history = state.history.slice(0, target.historyIdx);
         // The files were restored and the reads that saw them are gone, so a
         // later turn must neither diff them as changed nor edit them unread.
         state.turnState.readFiles.clear();
@@ -1272,10 +1271,11 @@ export const App = ({
         state.ghostWaitFiredThisPrompt = false;
         resetShapingFlags(state);
 
-        // Replace UI items with the post-truncation projection. Easiest path:
-        // re-replay the JSONL (which now has the rewind marker we just wrote)
-        // and rebuild items from scratch.
+        // Take history and UI items from a second replay, which has the rewind
+        // marker just written. The live history may be a summary that covers the
+        // chosen prompt, and only the file still has the messages behind it.
         const after = await replaySessionFile(session.path);
+        state.history = [...after.history];
         // Grants made under a rewound prompt are gone from the re-replay, so the
         // in-memory set is rebuilt from it rather than kept.
         state.sessionRules = restoredSessionRules(cfgRef.current, after.sessionRules);
@@ -1283,7 +1283,7 @@ export const App = ({
         jumpToBottom();
         setItems(newItems);
         setError(null);
-        setUsedTokens(estimateTokens(state.history));
+        setUsedTokens(requestTokens(state));
         return true;
     };
 
@@ -1355,6 +1355,7 @@ export const App = ({
             state.history.push(...stripped);
         }
         clearPinnedUpstreams(state);
+        state.tokenMeter = undefined;
         state.activeModel = nextModel;
         state.contextWindow = nextWindow;
         setProviderId(nextId);
@@ -1395,6 +1396,7 @@ export const App = ({
                 state.history.push(...stripped);
             }
             clearPinnedUpstreams(state);
+            state.tokenMeter = undefined;
         }
         state.activeModel = nextModel;
         state.contextWindow = nextWindow;
@@ -1693,6 +1695,7 @@ export const App = ({
                 if (stateRef.current) stateRef.current.sessionEffort = effort;
             },
             getHistory: () => stateRef.current?.history ?? [],
+            getUsedTokens: () => (stateRef.current ? requestTokens(stateRef.current) : 0),
             getSessionRules: () => stateRef.current?.sessionRules ?? [],
             getBackgroundTaskCount: () => {
                 const s = stateRef.current;
@@ -1704,16 +1707,18 @@ export const App = ({
             },
             compact: async (focus: string) => {
                 const s = stateRef.current;
+                const session = sessionRef.current;
                 const p = providerRef.current;
-                if (!s || !p) throw new Error("session not ready");
+                if (!s || !session || !p) throw new Error("session not ready");
                 const result = await runManualCompact({
                     state: s,
+                    session,
                     provider: p,
                     config: cfgRef.current,
                     model: s.activeModel ?? cfgRef.current.defaultModel.model,
                     focus,
                 });
-                setUsedTokens(estimateTokens(s.history));
+                setUsedTokens(requestTokens(s));
                 return result;
             },
             askAside,
@@ -1919,7 +1924,7 @@ export const App = ({
                 sessionRef.current = session;
                 setMode(state.mode);
                 setContextWindow(state.contextWindow);
-                setUsedTokens(estimateTokens(state.history));
+                setUsedTokens(requestTokens(state));
                 refreshHome(proj.id);
 
                 // One offer, once, at session start — this effect runs on mount
@@ -2273,7 +2278,7 @@ export const App = ({
             setStreaming(false);
             setStreamingText("");
             if (stateRef.current) {
-                setUsedTokens(estimateTokens(stateRef.current.history));
+                setUsedTokens(requestTokens(stateRef.current));
             }
             refreshBgCount();
         }
@@ -2592,13 +2597,16 @@ export const App = ({
     // run leaves history untouched.
     const compactWhileIdle = async (): Promise<void> => {
         const s = stateRef.current;
+        const session = sessionRef.current;
         const p = providerRef.current;
-        if (!s || !p || streamingRef.current || idleCompactRef.current !== null) return;
+        if (!s || !session || !p) return;
+        if (streamingRef.current || idleCompactRef.current !== null) return;
         const ctrl = new AbortController();
         idleCompactRef.current = ctrl;
         try {
             const result = await runIdleCompact({
                 state: s,
+                session,
                 provider: p,
                 config: cfgRef.current,
                 model: s.activeModel ?? cfgRef.current.defaultModel.model,
@@ -2617,7 +2625,7 @@ export const App = ({
                         Math.round(delay / 60_000),
                     ),
                 );
-                setUsedTokens(estimateTokens(s.history));
+                setUsedTokens(requestTokens(s));
             }
         } catch {
             // Aborted, or the summary call failed: either way nothing was replaced.
